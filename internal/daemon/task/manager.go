@@ -2,6 +2,7 @@
 package task
 
 import (
+	"strings"
 	"fmt"
 	"os"
 	"sort"
@@ -23,6 +24,10 @@ func NewManager() *Manager {
 type ListOptions struct {
 	Status         *string
 	IncludeDeleted bool
+	// QueueOnly drops tasks that were started by hand as sessions
+	// (kind: session). The run-all and wildfire schedulers set it so a
+	// hand-started session is never picked up as queue work.
+	QueueOnly bool
 }
 
 // CreateOptions contains options for creating a task.
@@ -33,6 +38,9 @@ type CreateOptions struct {
 	Agent              string
 	Status             string
 	Position           *int
+	Kind               string             // v11 — "" | "session"
+	Finish             string             // v11 — per-task finish action override
+	Source             *models.TaskSource // v11 — import origin
 }
 
 // UpdateOptions contains options for updating a task.
@@ -46,6 +54,7 @@ type UpdateOptions struct {
 	Success            *bool
 	FailureReason      *string
 	Position           *int
+	Finish             *string // v11 — per-task finish action override ("" clears it)
 }
 
 // ListTasks returns tasks for a project.
@@ -67,6 +76,16 @@ func (m *Manager) ListTasks(projectPath string, opts ListOptions) ([]*models.Tas
 		var filtered []*models.Task
 		for _, t := range tasks {
 			if string(t.Status) == *opts.Status {
+				filtered = append(filtered, t)
+			}
+		}
+		tasks = filtered
+	}
+
+	if opts.QueueOnly {
+		var filtered []*models.Task
+		for _, t := range tasks {
+			if !t.IsSession() {
 				filtered = append(filtered, t)
 			}
 		}
@@ -134,6 +153,16 @@ func (m *Manager) CreateTask(projectPath string, opts CreateOptions) (*models.Ta
 	if opts.Status != "" {
 		task.Status = models.TaskStatus(opts.Status)
 	}
+
+	// v11 — optional session / finish / import metadata.
+	if opts.Finish != "" {
+		if err := models.ValidateFinishAction(opts.Finish, false); err != nil {
+			return nil, err
+		}
+		task.Finish = opts.Finish
+	}
+	task.Kind = opts.Kind
+	task.Source = opts.Source
 
 	// Set position. Default: append to the bottom of the work queue
 	// (max(active.position)+1, or 1 if there are no active tasks). Using
@@ -257,6 +286,12 @@ func (m *Manager) UpdateTask(projectPath string, opts UpdateOptions) (*models.Ta
 	}
 	if opts.Agent != nil {
 		task.Agent = *opts.Agent
+	}
+	if opts.Finish != nil {
+		if err := models.ValidateFinishAction(*opts.Finish, true); err != nil {
+			return nil, err
+		}
+		task.Finish = *opts.Finish
 	}
 	if opts.Status != nil {
 		task.Status = models.TaskStatus(*opts.Status)
@@ -493,4 +528,22 @@ func generateTaskID() string {
 		b[i] = chars[(t>>uint(i*5))%int64(len(chars))]
 	}
 	return string(b)
+}
+
+// FindBySource returns the active task imported from the given source, or
+// nil. Used by issue import to skip issues that already have a task.
+func (m *Manager) FindBySource(projectPath string, src models.TaskSource) (*models.Task, error) {
+	tasks, err := config.LoadAllTasks(projectPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tasks {
+		if t.Source == nil || t.IsDeleted() {
+			continue
+		}
+		if t.Source.Kind == src.Kind && strings.EqualFold(t.Source.Repo, src.Repo) && t.Source.Number == src.Number {
+			return t, nil
+		}
+	}
+	return nil, nil
 }

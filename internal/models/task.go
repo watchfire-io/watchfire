@@ -38,6 +38,50 @@ type Task struct {
 	UpdatedAt          time.Time  `yaml:"updated_at"`
 	DeletedAt          *time.Time `yaml:"deleted_at,omitempty"`        // Soft delete timestamp
 	RetrofitArchived   bool       `yaml:"retrofit_archived,omitempty"` // v10 Torch — soft-deleted by the definition-retrofit archive (still counted in insights)
+
+	// v11 — sessions, finish actions and issue import. Every field below is
+	// optional and omitted when empty, so a v10 task file round-trips
+	// byte-for-byte and a v10 daemon reading a v11 file ignores them.
+	Kind         string      `yaml:"kind,omitempty"`          // "" (queue task) | "session" (started by hand, lives outside the queue)
+	Finish       string      `yaml:"finish,omitempty"`        // Per-task finish-action override; empty = project default
+	Source       *TaskSource `yaml:"source,omitempty"`        // Where the task was imported from (GitHub issue)
+	Branch       string      `yaml:"branch,omitempty"`        // Branch created for this task. Set once, never recomputed
+	WorktreePath string      `yaml:"worktree_path,omitempty"` // Absolute worktree path. Set once with Branch
+	FinishState  string      `yaml:"finish_state,omitempty"`  // "" | "pending" (work kept, waiting for a finish choice) | "finished"
+	FinishedWith string      `yaml:"finished_with,omitempty"` // Finish action that actually ran
+	PRURL        string      `yaml:"pr_url,omitempty"`        // PR opened by the finish action, if any
+	FinishError  string      `yaml:"finish_error,omitempty"`  // Why the last finish attempt fell back or failed
+}
+
+// Task kinds.
+const (
+	TaskKindQueue   = ""        // Ordinary queue task
+	TaskKindSession = "session" // Started by hand; excluded from run-all / wildfire
+)
+
+// Finish states.
+const (
+	FinishStatePending  = "pending"
+	FinishStateFinished = "finished"
+)
+
+// Task source kinds.
+const (
+	TaskSourceGitHubIssue = "github_issue"
+)
+
+// TaskSource records where an imported task came from so a re-import can
+// skip it and the PR can close the issue.
+type TaskSource struct {
+	Kind   string `yaml:"kind"`             // "github_issue"
+	Repo   string `yaml:"repo,omitempty"`   // owner/name
+	Number int    `yaml:"number,omitempty"` // Issue number
+	URL    string `yaml:"url,omitempty"`
+}
+
+// IsSession reports whether the task was started by hand as a session.
+func (t *Task) IsSession() bool {
+	return t.Kind == TaskKindSession
 }
 
 // NewTask creates a new task with default values. Position is left at the

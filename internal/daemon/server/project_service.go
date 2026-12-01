@@ -52,6 +52,8 @@ func (s *projectService) CreateProject(_ context.Context, req *pb.CreateProjectR
 		AutoMerge:        req.AutoMerge,
 		AutoDeleteBranch: req.AutoDeleteBranch,
 		AutoStartTasks:   req.AutoStartTasks,
+		GitExclude:       req.GitExclude,
+		Workflow:         projectWorkflowFromProto(req.Workflow),
 	})
 	if err != nil {
 		return nil, err
@@ -100,6 +102,8 @@ func (s *projectService) UpdateProject(_ context.Context, req *pb.UpdateProjectR
 		converted := projectNotificationsFromProto(req.Notifications)
 		opts.Notifications = &converted
 	}
+
+	opts.Workflow = projectWorkflowFromProto(req.Workflow)
 
 	pwe, err := s.manager.UpdateProject(opts)
 	if err != nil {

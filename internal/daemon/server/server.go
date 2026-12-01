@@ -152,15 +152,13 @@ func New(port int) (*Server, error) {
 		switch mode {
 		// Start-all mode: chain through ready tasks only
 		case agent.ModeStartAll:
-			readyStatus := string(models.TaskStatusReady)
-			tasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &readyStatus})
-			if err != nil {
-				return nil, err
-			}
-			if len(tasks) == 0 {
+			// v11 — skip tasks another session of this project is already
+			// working on (parallel lanes), and tasks that are sessions.
+			t := nextReadyTask(taskMgr, projectPath, agentMgr.BusyTasks(projectID))
+			if t == nil {
 				return nil, nil // No more ready tasks — start-all done
 			}
-			t := tasks[0]
+			userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
 			return &agent.StartOptions{
 				ProjectID:        projectID,
 				ProjectName:      proj.Name,
@@ -169,8 +167,8 @@ func New(port int) (*Server, error) {
 				Mode:             agent.ModeStartAll,
 				TaskNumber:       t.TaskNumber,
 				TaskTitle:        t.Title,
-				TaskPrompt:       prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title),
-				TaskSystemPrompt: prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria),
+				TaskPrompt:       userPrompt,
+				TaskSystemPrompt: systemPrompt,
 				Rows:             rows,
 				Cols:             cols,
 			}, nil
@@ -178,13 +176,8 @@ func New(port int) (*Server, error) {
 		// Wildfire mode: three-phase state machine
 		case agent.ModeWildfire:
 			// 1. Check for ready tasks → Execute phase
-			readyStatus := string(models.TaskStatusReady)
-			readyTasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &readyStatus})
-			if err != nil {
-				return nil, err
-			}
-			if len(readyTasks) > 0 {
-				t := readyTasks[0]
+			if t := nextReadyTask(taskMgr, projectPath, agentMgr.BusyTasks(projectID)); t != nil {
+				userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
 				return &agent.StartOptions{
 					ProjectID:        projectID,
 					ProjectName:      proj.Name,
@@ -194,8 +187,8 @@ func New(port int) (*Server, error) {
 					WildfirePhase:    agent.WildfirePhaseExecute,
 					TaskNumber:       t.TaskNumber,
 					TaskTitle:        t.Title,
-					TaskPrompt:       prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title),
-					TaskSystemPrompt: prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria),
+					TaskPrompt:       userPrompt,
+					TaskSystemPrompt: systemPrompt,
 					Rows:             rows,
 					Cols:             cols,
 				}, nil
@@ -203,7 +196,7 @@ func New(port int) (*Server, error) {
 
 			// 2. Check for draft tasks → Refine phase
 			draftStatus := string(models.TaskStatusDraft)
-			draftTasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &draftStatus})
+			draftTasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &draftStatus, QueueOnly: true})
 			if err != nil {
 				return nil, err
 			}
@@ -297,6 +290,7 @@ func New(port int) (*Server, error) {
 	pb.RegisterTaskServiceServer(grpcServer, &taskService{manager: taskMgr})
 	pb.RegisterDaemonServiceServer(grpcServer, &daemonService{server: srv})
 	pb.RegisterAgentServiceServer(grpcServer, &agentService{manager: agentMgr, watcher: w})
+	pb.RegisterSessionServiceServer(grpcServer, &sessionService{manager: agentMgr, tasks: taskMgr, watcher: w, bus: notifyBus})
 	pb.RegisterLogServiceServer(grpcServer, &logService{projectMgr: projectMgr})
 	pb.RegisterBranchServiceServer(grpcServer, &branchService{})
 	pb.RegisterSettingsServiceServer(grpcServer, &settingsService{})

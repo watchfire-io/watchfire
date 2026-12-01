@@ -43,6 +43,23 @@ message Project {
   ProjectNotifications notifications = 18;      // Per-project notification overrides
   ProjectIntegrations integrations = 19;        // v6 (#0091) per-project integration bindings
   int32 last_retrofit_task_number = 20;         // v10 Torch — definition-retrofit watermark (0 = never retrofitted)
+  ProjectWorkflow workflow = 21;                // v11 — finish action, branch/worktree naming, PR target. All-empty = v10 behaviour
+}
+
+// ProjectWorkflow (v11) groups the optional settings that control where a
+// session's work happens and what Watchfire does with it afterwards. Every
+// field is optional; a project with all of them empty behaves as in v10.
+message ProjectWorkflow {
+  string finish_action = 1;                     // "ask" | "pr" | "push" | "merge" | "keep_branch" | "keep_worktree"; "" = legacy auto_merge path
+  bool pr_draft = 2;                            // Open PRs as drafts
+  string base_ref = 3;                          // Ref new branches start from, e.g. "upstream/main"; "" = current HEAD
+  string branch_template = 4;                   // e.g. "fix/{issue}-{slug}"; "" = default naming
+  string push_remote = 5;                       // Remote branches are pushed to; "" = origin
+  string pr_base_repo = 6;                      // owner/name the PR targets; "" = the push remote's repo
+  string pr_base_branch = 7;                    // Branch the PR targets; "" = derived
+  string worktree_root = 8;                     // Directory worktrees are created under; "" = <project>/.watchfire/worktrees
+  string setup_command = 9;                     // Run once in each new worktree before the agent starts
+  int32 max_parallel = 10;                      // Default run-all lanes; 0 or 1 = one at a time
 }
 
 // ProjectIntegrations holds per-project bindings that override global
@@ -72,6 +89,9 @@ message ProjectEventPref {
 message ProjectId {
   RequestMeta meta = 1;
   string project_id = 2;
+  // v11 — when set on an AgentService call, addresses that session instead
+  // of the project's primary agent. Ignored by every other service.
+  string session_id = 3;
 }
 
 message ProjectList {
@@ -87,6 +107,11 @@ message CreateProjectRequest {
   bool auto_merge = 6;
   bool auto_delete_branch = 7;
   bool auto_start_tasks = 8;
+  // v11 — hide .watchfire/ through .git/info/exclude instead of appending
+  // to (and committing) the repository's .gitignore. For repositories the
+  // user does not own.
+  bool git_exclude = 9;
+  ProjectWorkflow workflow = 10;                // v11 — optional workflow settings
 }
 
 message UpdateProjectRequest {
@@ -109,6 +134,8 @@ message UpdateProjectRequest {
   // override). The legacy `notifications_muted` field stays usable on its
   // own for callers that only need to flip the master mute.
   ProjectNotifications notifications = 15;
+  // v11 — when non-nil, replaces the project's whole workflow block.
+  ProjectWorkflow workflow = 16;
 }
 
 message ReorderProjectsRequest {
@@ -148,6 +175,25 @@ message Task {
   optional google.protobuf.Timestamp deleted_at = 16;  // Soft delete
   string agent = 17;                            // Backend name override; empty = use project default
   optional string merge_failure_reason = 18;    // v5.0 — populated when the post-task auto-merge failed (distinct from agent-reported failure_reason)
+  // v11 — sessions, finish actions and issue import. All empty for v10 tasks.
+  string kind = 19;                             // "" (queue task) | "session" (started by hand)
+  string finish = 20;                           // Per-task finish action override; "" = project default
+  TaskSource source = 21;                       // Import origin, if any
+  string branch = 22;                           // Branch recorded for this task ("" = legacy watchfire/<n>)
+  string worktree_path = 23;                    // Worktree recorded for this task ("" = legacy location)
+  string finish_state = 24;                     // "" | "pending" | "finished"
+  string finished_with = 25;                    // Finish action that ran
+  string pr_url = 26;                           // PR opened by the finish action
+  string finish_error = 27;                     // Why the last finish attempt was not carried out
+  string resolved_finish = 28;                  // Effective finish action (task → project); "" = legacy path
+}
+
+// TaskSource records where an imported task came from.
+message TaskSource {
+  string kind = 1;                              // "github_issue"
+  string repo = 2;                              // owner/name
+  int32 number = 3;
+  string url = 4;
 }
 
 message TaskId {
@@ -195,6 +241,7 @@ message CreateTaskRequest {
   string status = 6;                            // "draft" | "ready"
   optional int32 position = 7;                  // Position in list
   optional string agent = 8;                    // Backend name override; empty = use project default
+  optional string finish = 9;                   // v11 — finish action override
 }
 
 message UpdateTaskRequest {
@@ -209,6 +256,7 @@ message UpdateTaskRequest {
   optional string failure_reason = 9;
   optional int32 position = 10;
   optional string agent = 11;                   // Backend name override; empty = use project default
+  optional string finish = 12;                  // v11 — finish action override ("" clears it)
 }
 
 message BulkUpdateStatusRequest {
@@ -272,6 +320,10 @@ message DaemonStatus {
   bool update_available = 7;
   string update_version = 8;
   string update_url = 9;
+  // v11 — lets a client detect a daemon older than itself (the fields are
+  // empty/0 from a pre-v11 daemon) and hide features it cannot serve.
+  string version = 10;                          // Daemon build version, e.g. "11.0.0"
+  int32 api_level = 11;                         // 11 = sessions, finish actions, issue import
 }
 
 // ============================================================================
@@ -288,6 +340,9 @@ message AgentStatus {
   string wildfire_phase = 7;                    // "execute" | "refine" | "generate" | "" (wildfire only)
   optional AgentIssue issue = 8;                // Current blocking issue, if any
   optional google.protobuf.Timestamp started_at = 9; // When the current session started
+  string session_id = 10;                       // v11 — "" for the project's primary agent
+  int32 slot = 11;                              // v11 — per-project session slot (1..N)
+  string agent = 12;                            // v11 — backend running in this session
 }
 
 message StartAgentRequest {
@@ -298,6 +353,10 @@ message StartAgentRequest {
   int32 rows = 5;                               // Initial PTY rows (0 = use default)
   int32 cols = 6;                               // Initial PTY cols (0 = use default)
   string sandbox = 7;                           // Sandbox backend override: "auto" | "seatbelt" | "landlock" | "bwrap" | "none"
+  // v11 — all optional; zero values are the v10 request.
+  string session_id = 8;                        // Run in this additional session instead of the primary slot
+  bool new_session = 9;                         // mode=task: run the task alongside whatever is running, in a new session
+  int32 parallel = 10;                          // mode=start-all: number of lanes (0 = project max_parallel, 1 = sequential)
 }
 
 message ScreenBuffer {
@@ -313,6 +372,7 @@ message ScreenBuffer {
 message SubscribeScreenRequest {
   RequestMeta meta = 1;
   string project_id = 2;
+  string session_id = 3;                        // v11 — "" = primary agent
 }
 
 message ScrollbackRequest {
@@ -320,6 +380,7 @@ message ScrollbackRequest {
   string project_id = 2;
   int32 offset = 3;
   int32 limit = 4;
+  string session_id = 5;                        // v11 — "" = primary agent
 }
 
 message ScrollbackLines {
@@ -331,6 +392,7 @@ message SendInputRequest {
   RequestMeta meta = 1;
   string project_id = 2;
   bytes data = 3;
+  string session_id = 4;                        // v11 — "" = primary agent
 }
 
 message ResizeRequest {
@@ -338,6 +400,7 @@ message ResizeRequest {
   string project_id = 2;
   int32 rows = 3;
   int32 cols = 4;
+  string session_id = 5;                        // v11 — "" = primary agent
 }
 
 message SubscribeRawOutputRequest {
@@ -350,6 +413,7 @@ message SubscribeRawOutputRequest {
   // every re-subscribe replays the full session from byte 0 and the
   // viewport snaps to the start.
   int64 bytes_received = 3;
+  string session_id = 4;                        // v11 — "" = primary agent
 }
 
 message RawOutputChunk {
@@ -369,6 +433,118 @@ message AgentIssue {
 message SubscribeAgentIssuesRequest {
   RequestMeta meta = 1;
   string project_id = 2;
+  string session_id = 3;                        // v11 — "" = primary agent
+}
+
+// ============================================================================
+// Session Messages (v11)
+// ============================================================================
+
+// Session is one unit of work in progress: a running agent, or work that is
+// done and waiting for a finish action. The project's primary agent (what
+// v10 clients call "the agent") is a session with an empty session_id.
+message Session {
+  string session_id = 1;                        // "" = the project's primary agent, or work with no agent running
+  string project_id = 2;
+  string project_name = 3;
+  string project_color = 4;
+  int32 task_number = 5;                        // 0 for chat and other task-less modes
+  string title = 6;
+  string mode = 7;                              // agent mode while running; "" when not running
+  string kind = 8;                              // "" (queue task) | "session" (started by hand)
+  string state = 9;                             // "running" | "needs_input" | "ready_to_finish"
+  int32 slot = 10;                              // 0 when not running
+  string branch = 11;
+  string worktree_path = 12;
+  string agent = 13;                            // backend name
+  optional google.protobuf.Timestamp started_at = 14;
+  optional AgentIssue issue = 15;               // set when state = needs_input
+  string finish_action = 16;                    // effective finish action ("" = legacy path)
+  string finish_error = 17;                     // why an earlier finish attempt was not carried out
+  string wildfire_phase = 18;
+  bool is_running = 19;
+}
+
+message ListSessionsRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;                        // "" = every project
+}
+
+message SessionList {
+  repeated Session sessions = 1;
+}
+
+message StartSessionRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  string prompt = 3;                            // First message to the agent; may be empty
+  string title = 4;                             // "" = derived from the prompt
+  string agent = 5;                             // Backend override; "" = project default
+  string finish = 6;                            // Finish action; "" = "ask"
+  int32 rows = 7;
+  int32 cols = 8;
+  string sandbox = 9;
+  int32 task_number = 10;                       // Resume the stopped session behind this task instead of creating one
+}
+
+message SessionRef {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  string session_id = 3;                        // "" = the project's primary agent
+}
+
+message FinishSessionRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  int32 task_number = 3;
+  string action = 4;                            // "pr" | "push" | "merge" | "keep_branch" | "keep_worktree" | "discard"
+}
+
+// ============================================================================
+// GitHub Issue Import Messages (v11)
+// ============================================================================
+
+message GitHubIssue {
+  int32 number = 1;
+  string title = 2;
+  string url = 3;
+  string state = 4;
+  repeated string labels = 5;
+  repeated string assignees = 6;
+  string body = 7;
+  int32 imported_task_number = 8;               // > 0 when a task already exists for this issue
+}
+
+message ListGitHubIssuesRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  string repo = 3;                              // owner/name; "" = the project's PR base repo, else its push remote
+  string query = 4;                             // Free-text GitHub search terms
+  repeated string labels = 5;
+  string assignee = 6;                          // login, or "@me"
+  string state = 7;                             // "open" (default) | "closed" | "all"
+  int32 limit = 8;                              // default 30, max 100
+}
+
+message GitHubIssueList {
+  string repo = 1;
+  repeated GitHubIssue issues = 2;
+}
+
+message ImportGitHubIssuesRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  string repo = 3;                              // owner/name; "" = same default as ListGitHubIssues
+  repeated int32 numbers = 4;
+  string status = 5;                            // "draft" (default) | "ready"
+  bool include_comments = 6;
+  string finish = 7;                            // Finish action for the created tasks; "" = project default
+}
+
+message ImportGitHubIssuesResponse {
+  repeated Task tasks = 1;                      // Created tasks, in issue order
+  repeated int32 skipped = 2;                   // Issue numbers that already had a task
+  string repo = 3;
 }
 
 // ============================================================================
@@ -586,6 +762,9 @@ service TaskService {
   // prompt ("Archive N folded tasks"). Callers must confirm with the
   // user before invoking with dry_run=false.
   rpc ArchiveRetrofitTasks(ArchiveRetrofitRequest) returns (TaskList);
+  // v11 — GitHub issue import. Both shell out to the `gh` CLI.
+  rpc ListGitHubIssues(ListGitHubIssuesRequest) returns (GitHubIssueList);
+  rpc ImportGitHubIssues(ImportGitHubIssuesRequest) returns (ImportGitHubIssuesResponse);
 }
 
 // DaemonService handles daemon status and lifecycle
@@ -676,6 +855,16 @@ service AgentService {
   rpc SubscribeRawOutput(SubscribeRawOutputRequest) returns (stream RawOutputChunk);
   rpc SubscribeAgentIssues(SubscribeAgentIssuesRequest) returns (stream AgentIssue);
   rpc ResumeAgent(ProjectId) returns (AgentStatus);  // Clear rate limit cooldown
+}
+
+// SessionService (v11) manages sessions: the units of work in progress
+// across a project. It complements AgentService — every agent RPC keeps
+// working against the project's primary agent when no session is named.
+service SessionService {
+  rpc ListSessions(ListSessionsRequest) returns (SessionList);
+  rpc StartSession(StartSessionRequest) returns (Session);
+  rpc StopSession(SessionRef) returns (google.protobuf.Empty);
+  rpc FinishSession(FinishSessionRequest) returns (Task);
 }
 
 // BranchService handles git worktree branch operations

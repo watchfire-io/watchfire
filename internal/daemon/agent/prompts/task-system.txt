@@ -1,7 +1,7 @@
 ## Current Task
 
-You are starting in your worktree directory: .watchfire/worktrees/{{.TaskNumberPadded}}/
-This is a full copy of the codebase on branch watchfire/{{.TaskNumberPadded}}.
+You are starting in your worktree directory: {{.WorktreeDir}}
+This is a full copy of the codebase on branch {{.Branch}}.
 All your code changes should happen here.
 
 **Task #{{.TaskNumberPadded}}: {{.Title}}**
@@ -17,9 +17,10 @@ All your code changes should happen here.
 ### Important Rules
 
 - **IMPORTANT**: If you modify `.gitignore`, only ADD entries — never remove `.watchfire/` or any existing lines.
-
+{{if .FinishNote}}- {{.FinishNote}}
+{{end}}
 ### Completion
 
-When done, update the task file at .watchfire/tasks/{{.TaskNumberPadded}}.yaml (relative to project root, i.e. ../../../.watchfire/tasks/{{.TaskNumberPadded}}.yaml from your worktree):
+When done, update the task file at {{.TaskFileHint}}:
 - Set status: done
 - Set success: true (or false with failure_reason if blocked)

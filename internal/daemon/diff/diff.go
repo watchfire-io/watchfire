@@ -171,7 +171,7 @@ func taskDiffWithRunner(projectPath, projectID string, taskNumber int, run runne
 // resolveDiffRange picks a `git diff` range spec for the task.
 // Returns "" when neither the branch nor a merge commit can be found.
 func resolveDiffRange(projectPath string, taskNumber int, run runner) (string, error) {
-	branch := fmt.Sprintf("watchfire/%04d", taskNumber)
+	branch := config.TaskBranch(projectPath, taskNumber)
 
 	// Pre-merge: branch still exists.
 	if _, err := run(projectPath, "rev-parse", "--verify", "--quiet", branch); err == nil {

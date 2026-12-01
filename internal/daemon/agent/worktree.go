@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/watchfire-io/watchfire/internal/config"
 )
 
 // EnsureWorktree creates a git worktree for the given task if it doesn't exist.
@@ -64,9 +66,14 @@ func EnsureWorktree(projectPath string, taskNumber int) (string, error) {
 // Must be run from the project root (main worktree).
 // Returns (true, nil) if merge succeeded, (false, nil) if no file differences, or (false, err) on failure.
 func MergeWorktree(projectPath string, taskNumber int) (bool, error) {
-	padded := fmt.Sprintf("%04d", taskNumber)
-	branchName := fmt.Sprintf("watchfire/%s", padded)
-	worktreePath := filepath.Join(projectPath, ".watchfire", "worktrees", padded)
+	ws := config.TaskWorkspace(projectPath, taskNumber)
+	return MergeBranch(projectPath, ws.Branch, ws.Path)
+}
+
+// MergeBranch merges branchName into the branch checked out at projectPath
+// using --no-ff, after committing anything left uncommitted in worktreePath.
+// Same return contract as MergeWorktree.
+func MergeBranch(projectPath, branchName, worktreePath string) (bool, error) {
 
 	// Safety net: some agents (notably Codex) sometimes mark a task done
 	// without running `git commit`. Stage and commit any uncommitted work
@@ -150,9 +157,29 @@ func MergeWorktree(projectPath string, taskNumber int) (bool, error) {
 // If merged is true, force-deletes the branch (-D). Otherwise uses safe delete (-d)
 // which refuses if the branch has unmerged changes, preserving work.
 func RemoveWorktree(projectPath string, taskNumber int, merged bool) error {
-	padded := fmt.Sprintf("%04d", taskNumber)
-	worktreePath := filepath.Join(projectPath, ".watchfire", "worktrees", padded)
-	branchName := fmt.Sprintf("watchfire/%s", padded)
+	ws := config.TaskWorkspace(projectPath, taskNumber)
+	mode := BranchDeleteSafe
+	if merged {
+		mode = BranchDeleteForce
+	}
+	return RemoveWorkspace(projectPath, ws.Branch, ws.Path, mode)
+}
+
+// BranchDeleteMode says what RemoveWorkspace does with the branch once the
+// worktree directory is gone.
+type BranchDeleteMode int
+
+// Branch delete modes.
+const (
+	BranchKeep        BranchDeleteMode = iota // leave the branch
+	BranchDeleteSafe                          // git branch -d (refuses unmerged work)
+	BranchDeleteForce                         // git branch -D
+)
+
+// RemoveWorkspace removes a worktree directory and then keeps or deletes its
+// branch according to mode.
+func RemoveWorkspace(projectPath, branchName, worktreePath string, mode BranchDeleteMode) error {
+	merged := mode == BranchDeleteForce
 
 	// Remove worktree (unregisters + removes directory)
 	// Use --force to handle untracked files (build artifacts, node_modules, etc.)
@@ -178,6 +205,11 @@ func RemoveWorktree(projectPath string, taskNumber int, merged bool) error {
 			prune2.Dir = projectPath
 			_ = prune2.Run()
 		}
+	}
+
+	if mode == BranchKeep {
+		log.Printf("[worktree] Kept branch %s", branchName)
+		return nil
 	}
 
 	// Delete branch: use -D (force) only if merge succeeded, otherwise -d (safe)

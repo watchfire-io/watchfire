@@ -132,7 +132,7 @@ func singleTaskFromTask(projectID, projectName string, t *models.Task, m *models
 		AgentSessions:  t.AgentSessions,
 		StartedAt:      t.StartedAt,
 		CompletedAt:    t.CompletedAt,
-		WorktreeBranch: fmt.Sprintf("watchfire/%04d", t.TaskNumber),
+		WorktreeBranch: config.WorkspaceOf("", t).Branch,
 		Prompt:         truncatePrompt(t.Prompt, 240),
 	}
 	if t.StartedAt != nil && t.CompletedAt != nil {

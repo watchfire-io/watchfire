@@ -2,6 +2,7 @@
 package project
 
 import (
+	"strings"
 	"context"
 	"fmt"
 	"os"
@@ -33,6 +34,60 @@ type CreateOptions struct {
 	AutoMerge        bool
 	AutoDeleteBranch bool
 	AutoStartTasks   bool
+	// v11 — GitExclude hides .watchfire/ through .git/info/exclude instead
+	// of appending to and committing .gitignore, so init leaves no trace in
+	// a repository the user does not own.
+	GitExclude bool
+	// v11 — optional workflow settings applied at creation.
+	Workflow *Workflow
+}
+
+// Workflow carries the v11 workflow settings of a project (finish action,
+// branch and worktree naming, PR target). The zero value is "v10 behaviour".
+type Workflow struct {
+	FinishAction   string
+	PRDraft        bool
+	BaseRef        string
+	BranchTemplate string
+	PushRemote     string
+	PRBaseRepo     string
+	PRBaseBranch   string
+	WorktreeRoot   string
+	SetupCommand   string
+	MaxParallel    int
+}
+
+// MaxParallelLimit caps how many run-all lanes a project may run.
+const MaxParallelLimit = 16
+
+// applyWorkflow validates w and copies it onto p.
+func applyWorkflow(p *models.Project, w *Workflow) error {
+	if w == nil {
+		return nil
+	}
+	if err := models.ValidateFinishAction(w.FinishAction, true); err != nil {
+		return err
+	}
+	if w.MaxParallel < 0 || w.MaxParallel > MaxParallelLimit {
+		return fmt.Errorf("max_parallel must be between 0 and %d", MaxParallelLimit)
+	}
+	if repo := strings.TrimSpace(w.PRBaseRepo); repo != "" {
+		owner, name, ok := strings.Cut(repo, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+			return fmt.Errorf("pr_base_repo %q must be owner/name", repo)
+		}
+	}
+	p.FinishAction = w.FinishAction
+	p.PRDraft = w.PRDraft
+	p.BaseRef = strings.TrimSpace(w.BaseRef)
+	p.BranchTemplate = strings.TrimSpace(w.BranchTemplate)
+	p.PushRemote = strings.TrimSpace(w.PushRemote)
+	p.PRBaseRepo = strings.TrimSpace(w.PRBaseRepo)
+	p.PRBaseBranch = strings.TrimSpace(w.PRBaseBranch)
+	p.WorktreeRoot = strings.TrimSpace(w.WorktreeRoot)
+	p.SetupCommand = strings.TrimSpace(w.SetupCommand)
+	p.MaxParallel = w.MaxParallel
+	return nil
 }
 
 // ProjectWithEntry pairs a loaded project with its index entry data (path, position).
@@ -58,6 +113,9 @@ type UpdateOptions struct {
 	// v6 (#0090) — Sandbox + Status surfacing.
 	Sandbox *string
 	Status  *string
+
+	// v11 — when non-nil, replaces the project's whole workflow block.
+	Workflow *Workflow
 
 	// v6 (#0091) — full per-project notifications block override. When
 	// non-nil, replaces the entire on-disk notifications struct (including
@@ -174,6 +232,9 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 	p.AutoMerge = opts.AutoMerge
 	p.AutoDeleteBranch = opts.AutoDeleteBranch
 	p.AutoStartTasks = opts.AutoStartTasks
+	if err := applyWorkflow(p, opts.Workflow); err != nil {
+		return ProjectWithEntry{}, err
+	}
 
 	// Create .watchfire directory structure
 	if err := config.EnsureProjectDir(opts.Path); err != nil {
@@ -191,13 +252,21 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 		_ = os.WriteFile(secretsFile, []byte(defaultSecretsInstructions), 0o644)
 	}
 
-	// Add .watchfire to .gitignore
-	if err := addToGitignore(opts.Path); err != nil {
-		return ProjectWithEntry{}, err
-	}
+	if opts.GitExclude {
+		// v11 — keep .watchfire/ out of `git status` without touching any
+		// tracked file. .git/info/exclude is shared by every worktree.
+		if err := addToGitExclude(opts.Path); err != nil {
+			return ProjectWithEntry{}, err
+		}
+	} else {
+		// Add .watchfire to .gitignore
+		if err := addToGitignore(opts.Path); err != nil {
+			return ProjectWithEntry{}, err
+		}
 
-	// Commit .gitignore change (non-fatal, ignore error)
-	_ = commitGitignore(opts.Path)
+		// Commit .gitignore change (non-fatal, ignore error)
+		_ = commitGitignore(opts.Path)
+	}
 
 	// Register project in global index
 	if err := config.RegisterProject(projectID, name, opts.Path); err != nil {
@@ -280,6 +349,9 @@ func (m *Manager) UpdateProject(opts UpdateOptions) (ProjectWithEntry, error) {
 	}
 	if opts.Status != nil {
 		p.Status = *opts.Status
+	}
+	if err := applyWorkflow(p, opts.Workflow); err != nil {
+		return ProjectWithEntry{}, err
 	}
 	if opts.SlackChannel != nil {
 		p.Integrations.SlackChannel = *opts.SlackChannel
@@ -538,6 +610,45 @@ func addToGitignore(projectPath string) error {
 		return fmt.Errorf("failed to write to .gitignore: %w", err)
 	}
 
+	return nil
+}
+
+// addToGitExclude adds .watchfire/ to the repository's private exclude file
+// ($GIT_COMMON_DIR/info/exclude). Unlike .gitignore this is never tracked,
+// so nothing shows up in `git status` or needs committing.
+func addToGitExclude(projectPath string) error {
+	cmd := exec.CommandContext(context.TODO(), "git", "rev-parse", "--git-common-dir")
+	cmd.Dir = projectPath
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("failed to locate git directory: %w", err)
+	}
+	gitDir := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(projectPath, gitDir)
+	}
+	infoDir := filepath.Join(gitDir, "info")
+	if err := os.MkdirAll(infoDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create %s: %w", infoDir, err)
+	}
+	excludePath := filepath.Join(infoDir, "exclude")
+	content, _ := os.ReadFile(excludePath)
+	if contains(string(content), ".watchfire/") {
+		return nil
+	}
+	f, err := os.OpenFile(excludePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("failed to open %s: %w", excludePath, err)
+	}
+	defer func() { _ = f.Close() }()
+	if len(content) > 0 && content[len(content)-1] != '\n' {
+		if _, err := f.WriteString("\n"); err != nil {
+			return err
+		}
+	}
+	if _, err := f.WriteString(".watchfire/\n"); err != nil {
+		return fmt.Errorf("failed to write %s: %w", excludePath, err)
+	}
 	return nil
 }
 
