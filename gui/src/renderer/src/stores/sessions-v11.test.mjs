@@ -81,7 +81,10 @@ describe('old-daemon gate', () => {
     assert.match(read('views', 'ProjectView', 'TasksTab', 'TasksTab.tsx'), /sessionsSupported && \(\s*<ImportIssuesModal/)
     assert.match(read('views', 'ProjectView', 'TasksTab', 'NewSessionModal.tsx'), /if \(!supported\) return null/)
     assert.match(read('views', 'ProjectView', 'SettingsTab.tsx'), /\{sessionsSupported && \(/)
-    assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /\{sessionsSupported && \(/)
+    // Lanes: gated through showLanesControl (daemon level AND project opt-in).
+    assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /showLanesControl\(lanesWorkflow, sessionsSupported\)/)
+    assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /mode !== 'start-all' \|\| !lanesShown/)
+    assert.match(read('views', 'ProjectView', 'TasksTab', 'TaskModal.tsx'), /showTaskFinishSelect\(/)
     assert.match(read('views', 'AddProject', 'StepGitConfig.tsx'), /\{sessionsSupported && \(/)
     assert.match(read('views', 'Dashboard', 'SessionsPanel.tsx'), /supported \? runningVisibleSessions\(all\) : \[\]/)
   })
