@@ -2,10 +2,10 @@
 package task
 
 import (
-	"strings"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/watchfire-io/watchfire/internal/config"

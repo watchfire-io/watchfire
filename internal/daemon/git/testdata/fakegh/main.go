@@ -37,6 +37,32 @@ func main() {
 			fmt.Fprintln(os.Stderr, "fakegh: HTTP 422 unprocessable")
 			os.Exit(1)
 		}
+		// v11 — issue endpoints, selected by the endpoint argument so the
+		// pull-request default below is unchanged.
+		for _, a := range args {
+			switch {
+			case a == "search/issues":
+				fmt.Println(`{"items":[` +
+					`{"number":12,"title":"Crash on empty input","html_url":"https://github.com/owner/repo/issues/12","state":"open","body":"It crashes.","labels":[{"name":"bug"}],"assignees":[{"login":"me"}]},` +
+					`{"number":13,"title":"A pull request","html_url":"https://github.com/owner/repo/pull/13","state":"open","body":"","pull_request":{"url":"x"}},` +
+					`{"number":15,"title":"Add dark mode","html_url":"https://github.com/owner/repo/issues/15","state":"open","body":"Please.","labels":[],"assignees":[]}` +
+					`]}`)
+				os.Exit(0)
+			case strings.HasSuffix(a, "/comments"):
+				fmt.Println(`[{"body":"Happens on Linux too.","user":{"login":"alice"}},{"body":"","user":{"login":"bot"}}]`)
+				os.Exit(0)
+			case strings.Contains(a, "/issues/404"):
+				fmt.Fprintln(os.Stderr, "fakegh: HTTP 404 Not Found")
+				os.Exit(1)
+			case strings.Contains(a, "/issues/13"):
+				fmt.Println(`{"number":13,"title":"A pull request","html_url":"https://github.com/owner/repo/pull/13","state":"open","body":"","pull_request":{"url":"x"}}`)
+				os.Exit(0)
+			case strings.Contains(a, "/issues/"):
+				n := a[strings.LastIndex(a, "/")+1:]
+				fmt.Printf(`{"number":%s,"title":"Issue %s title","html_url":"https://github.com/owner/repo/issues/%s","state":"open","body":"Body of issue %s.","labels":[{"name":"bug"}],"assignees":[]}`+"\n", n, n, n, n)
+				os.Exit(0)
+			}
+		}
 		resp := map[string]any{
 			"html_url": "https://github.com/owner/repo/pull/42",
 			"number":   42,

@@ -87,7 +87,13 @@ type RunningAgent struct {
 	// notification can compute "tasks updated within the run window".
 	RunStartedAt time.Time
 	Process      *Process
-	userStopped  bool // set by StopAgentByUser to prevent chaining in wildfire/start-all
+	// Sandbox is the sandbox backend this agent was started with. A chain
+	// (run-all / wildfire) forwards it so every task of a run uses the
+	// sandbox the run was started with — before v11 chained tasks silently
+	// fell back to "auto", ignoring both the project's setting and a
+	// --sandbox override.
+	Sandbox     string
+	userStopped bool // set by StopAgentByUser to prevent chaining in wildfire/start-all
 }
 
 // Key returns the key the agent is registered under: the session ID for an
@@ -752,6 +758,7 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		StartedAt:     startedAt,
 		RunStartedAt:  runStartedAt,
 		Process:       proc,
+		Sandbox:       sandbox,
 	}
 
 	m.agents[key] = ra
@@ -857,6 +864,7 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		projectName := ag.ProjectName
 		projectColor := ag.ProjectColor
 		prevTaskNumber := ag.TaskNumber
+		runSandbox := ag.Sandbox
 		runStartedAt := ag.RunStartedAt
 		bus := m.notifyBus
 		rows, cols := proc.TerminalSize()
@@ -935,6 +943,7 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 						Mode:         ModeChat,
 						Rows:         rows,
 						Cols:         cols,
+						Sandbox:      runSandbox,
 					}
 					m.setChaining(key, false)
 					if _, err := m.StartAgent(chatOpts); err != nil {
@@ -949,8 +958,12 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 				m.taskRestarts[key] = 0
 				m.mu.Unlock()
 			}
-			// The next agent stays in this lane's slot.
+			// The next agent stays in this lane's slot and keeps the run's
+			// sandbox unless the scheduler chose one explicitly.
 			nextOpts.SessionID = sessionID
+			if nextOpts.Sandbox == "" {
+				nextOpts.Sandbox = runSandbox
+			}
 
 			// Forward the run-window anchor so the next chained agent
 			// keeps the same RunStartedAt as the first one in this run.
