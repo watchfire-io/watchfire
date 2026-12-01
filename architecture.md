@@ -322,6 +322,25 @@ Rules:
 
 `TaskService.ListGitHubIssues` and `ImportGitHubIssues` shell out to `gh api` (the auth the PR path already needs). Issues are read from `pr_base_repo` when set (the upstream in a fork workflow), else from the push remote's repository. Each imported issue becomes a task with `source: {kind: github_issue, repo, number, url}`, the issue body (optionally comments) as prompt, and status `draft` unless the caller asks for `ready` — issue text is written by other people. Re-import skips issues that already have a task. No status is synced back to GitHub beyond the PR's closing reference.
 
+#### Client surfaces
+
+Every session capability is available from all three clients; the logic lives in the daemon.
+
+| Capability | CLI | TUI | GUI |
+|------------|-----|-----|-----|
+| Start a session by hand | `session new` | `n` (prompt overlay) | "New session" button |
+| List sessions | `session list` | "Sessions (N)" group above the task groups | Sessions group in the Tasks tab; cross-project panel on the dashboard |
+| Follow a session's terminal | `session attach` (Ctrl+] detaches) | `Enter` on a session row; `Esc` back to the primary agent; `[` `]` / `Ctrl+p` `Ctrl+n` switch | "Attach"; "Back to main agent" above the terminal |
+| Stop / resume | `session stop` / `session resume` | `S` / `s` on a session row | Row actions |
+| Finish | `session finish --pr\|…` | `f` (finish menu; discard confirm-gated) | Finish bar above the terminal, or "Finish…" modal |
+| Finish action per task | — | "Finish" selector in the task form | "When done" select in the task modal |
+| Workflow settings | `workflow` | "Workflow" section in project settings | "Workflow" section in project settings |
+| Issue import | `task import` | `g` (import overlay) | "Import" button in the Tasks tab |
+| Parallel run-all | `run all --parallel N` | uses the project's `max_parallel` | "lanes" control next to Run All |
+| No-trace init | `init --work-repo` | — | "Work repository (leave no trace)" in Add Project |
+
+The TUI and GUI terminals follow an *attached session* (empty = the primary agent). Their chat auto-start only ever considers the primary agent. Starting a task while the primary agent is doing real work runs it alongside (`new_session`) on projects with a finish action; an idle chat is replaced as before, and legacy projects always replace.
+
 #### Version skew
 
 `DaemonStatus` reports `version` and `api_level` (11 = everything in this section; a pre-v11 daemon reports 0). A client newer than the daemon hides session features and asks for a daemon restart; an older client against a v11 daemon works unchanged because every agent RPC defaults to the primary agent.
