@@ -17,12 +17,12 @@ export interface FinishActionDef {
 
 /** The six explicit actions FinishSession accepts, in display order. */
 export const FINISH_ACTIONS: FinishActionDef[] = [
-  { action: 'pr', label: 'Open PR', destructive: false, title: 'Push the branch and open a pull request' },
-  { action: 'push', label: 'Push branch', destructive: false, title: 'Push the branch to the remote, no pull request' },
-  { action: 'merge', label: 'Merge locally', destructive: false, title: 'Merge the branch into the base branch locally' },
+  { action: 'pr', label: 'Open PR', destructive: false, title: 'Commit, push the branch and open a pull request' },
+  { action: 'push', label: 'Push branch', destructive: false, title: 'Commit and push the branch' },
+  { action: 'merge', label: 'Merge locally', destructive: false, title: 'Merge into the branch checked out in the project' },
   { action: 'keep_branch', label: 'Keep branch', destructive: false, title: 'Remove the worktree, keep the branch' },
-  { action: 'keep_worktree', label: 'Keep worktree', destructive: false, title: 'Leave the worktree and branch as they are' },
-  { action: 'discard', label: 'Discard', destructive: true, title: 'Delete the worktree and the branch — the work is lost' }
+  { action: 'keep_worktree', label: 'Keep worktree', destructive: false, title: 'Leave the branch and worktree as they are' },
+  { action: 'discard', label: 'Discard', destructive: true, title: 'Delete the branch and the worktree' }
 ]
 
 /** Values a project default or a per-task override may take (no `discard`). */
@@ -95,16 +95,52 @@ export function finishedText(action: string, hasPrUrl: boolean): string {
   }
 }
 
+/** Toast text after a successful finish; carries the PR link when there is one. */
+export function finishedToastText(taskLabel: string, action: string, prUrl: string | undefined | null): string {
+  const url = (prUrl ?? '').trim()
+  const base = `${taskLabel} · ${finishedText(action, url !== '')}`
+  return url !== '' ? `${base}: ${url}` : base
+}
+
 /**
- * The daemon's message without the gRPC "[code]" framing ConnectError adds to
- * `String(err)`, so finish / import failures read as the daemon wrote them.
+ * Whether the task modal offers the "When done" select. A legacy project
+ * (no workflow finish action) with a task that has no override keeps the v10
+ * modal exactly; the select appears once either side has a value.
+ */
+export function showTaskFinishSelect(
+  projectFinishAction: string | undefined | null,
+  taskFinish: string | undefined | null,
+  sessionsSupported: boolean
+): boolean {
+  if (!sessionsSupported) return false
+  return (projectFinishAction ?? '').trim() !== '' || (taskFinish ?? '').trim() !== ''
+}
+
+/** Strip transport framing so only the daemon's own words remain. */
+export function stripErrorFraming(message: string): string {
+  let out = message.trim()
+  // Repeat: a ConnectError can wrap a gRPC status string, in either order.
+  for (let i = 0; i < 4; i++) {
+    const next = out
+      .replace(/^ConnectError:\s*/i, '')
+      .replace(/^\[[a-z_]+\]\s*/i, '')
+      .replace(/^rpc error:\s*code\s*=\s*\w+\s+desc\s*=\s*/i, '')
+    if (next === out) break
+    out = next
+  }
+  return out
+}
+
+/**
+ * The daemon's message without the gRPC "[code]" / "rpc error: code = … desc
+ * = " framing, so finish / import failures read as the daemon wrote them.
  */
 export function daemonErrorText(err: unknown): string {
   if (err && typeof err === 'object') {
     const raw = (err as { rawMessage?: unknown }).rawMessage
-    if (typeof raw === 'string' && raw !== '') return raw
+    if (typeof raw === 'string' && raw !== '') return stripErrorFraming(raw)
     const msg = (err as { message?: unknown }).message
-    if (typeof msg === 'string' && msg !== '') return msg.replace(/^\[[a-z_]+\]\s*/, '')
+    if (typeof msg === 'string' && msg !== '') return stripErrorFraming(msg)
   }
-  return String(err)
+  return stripErrorFraming(String(err))
 }

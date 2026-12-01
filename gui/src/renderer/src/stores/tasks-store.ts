@@ -36,6 +36,8 @@ interface TasksState {
   // v11 — GitHub issue import. Both shell out to the `gh` CLI in the daemon
   // and reject with its error text; never called against a pre-v11 daemon.
   listGitHubIssues: (projectId: string, opts?: {
+    // owner/name; '' = the project's PR base repo, else its push remote
+    repo?: string
     query?: string
     labels?: string[]
     assignee?: string
@@ -43,6 +45,7 @@ interface TasksState {
     limit?: number
   }) => Promise<GitHubIssueList>
   importGitHubIssues: (projectId: string, numbers: number[], opts?: {
+    repo?: string
     status?: 'draft' | 'ready'
     includeComments?: boolean
   }) => Promise<ImportGitHubIssuesResponse>
@@ -160,6 +163,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     const client = getTaskClient()
     return await client.listGitHubIssues({
       projectId,
+      repo: opts.repo ?? '',
       query: opts.query ?? '',
       labels: opts.labels ?? [],
       assignee: opts.assignee ?? '',
@@ -173,6 +177,7 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     const client = getTaskClient()
     const resp = await client.importGitHubIssues({
       projectId,
+      repo: opts.repo ?? '',
       numbers,
       status: opts.status ?? 'draft',
       includeComments: opts.includeComments ?? false

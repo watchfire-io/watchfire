@@ -6,29 +6,33 @@ import { useSessionsSupported } from '../../stores/daemon-store'
 import { useProjectsStore } from '../../stores/projects-store'
 import { StatusDot } from '../../components/StatusDot'
 import { cn, formatTaskNumber } from '../../lib/utils'
-import { sessionRowKey, sessionStateLabel, sessionTitle, visibleSessions } from '../../lib/sessions'
-import { waitingFinishText } from '../../lib/finish-actions'
+import { useAgentsStore } from '../../stores/agents-store'
+import {
+  runningDetail,
+  runningVisibleSessions,
+  sessionRowKey,
+  sessionStateLabel,
+  sessionTitle
+} from '../../lib/sessions'
 
 function handleOpen(session: Session): void {
-  // Open (or focus) the session's project window and route it: a running
-  // session is attached in the terminal; waiting work is selected so its
-  // finish bar shows.
+  // Open (or focus) the session's project window with the terminal attached
+  // to this session.
   void window.watchfire.focusProjectWindow(
     session.projectId,
-    session.isRunning ? 'main' : 'tasks',
+    'main',
     session.taskNumber || undefined,
-    session.isRunning
-      ? { sessionId: session.sessionId }
-      : { finishTask: session.taskNumber }
+    { sessionId: session.sessionId }
   )
 }
 
 /**
- * v11 — compact cross-project "Sessions" list on the dashboard: everything in
- * progress in every project, needs-you first, then running, then ready to
- * finish. Primary agents idling in plain chat are left out. Renders nothing
- * when there is nothing to show (and never against a pre-v11 daemon), so a
- * fleet with no sessions sees the dashboard exactly as before.
+ * v11 — compact cross-project "Sessions" list on the dashboard: every
+ * session with an agent running, needs-you first, then running. Primary
+ * agents idling in plain chat are left out, and so is finished work waiting
+ * for a finish choice — that is listed once, by the Needs attention panel.
+ * Renders nothing when nothing is running (and never against a pre-v11
+ * daemon), so such a fleet sees the dashboard exactly as before.
  */
 export function SessionsPanel() {
   const supported = useSessionsSupported()
@@ -44,7 +48,14 @@ export function SessionsPanel() {
     return () => clearInterval(interval)
   }, [supported, fetchAll])
 
-  const rows = useMemo(() => (supported ? visibleSessions(all) : []), [supported, all])
+  const agents = useAgentsStore((s) => s.agents)
+  const ensureAgentsLoaded = useAgentsStore((s) => s.ensureLoaded)
+  const rows = useMemo(() => (supported ? runningVisibleSessions(all) : []), [supported, all])
+
+  // Display names ("Claude Code"), same as the project view shows.
+  useEffect(() => {
+    if (rows.length > 0) void ensureAgentsLoaded()
+  }, [rows.length, ensureAgentsLoaded])
 
   if (rows.length === 0) return null
 
@@ -79,9 +90,7 @@ export function SessionsPanel() {
                     'shrink-0 px-1.5 py-0.5 rounded-[var(--wf-radius-sm)] text-[10px] font-semibold leading-none uppercase tracking-wide',
                     s.state === 'needs_input'
                       ? 'bg-amber-900/30 text-amber-400'
-                      : s.state === 'running'
-                        ? 'bg-fire-500/20 text-fire-400'
-                        : 'bg-emerald-900/30 text-emerald-400'
+                      : 'bg-fire-500/20 text-fire-400'
                   )}
                 >
                   {sessionStateLabel(s.state)}
@@ -95,9 +104,7 @@ export function SessionsPanel() {
                   {sessionTitle(s)}
                 </span>
                 <span className="shrink-0 max-w-[25%] truncate text-[11px] text-[var(--wf-text-muted)]">
-                  {s.isRunning
-                    ? [s.agent, s.slot > 0 ? `slot ${s.slot}` : ''].filter(Boolean).join(' · ')
-                    : waitingFinishText(s.finishAction)}
+                  {runningDetail(s, agents)}
                 </span>
                 <ChevronRight size={14} className="shrink-0 text-[var(--wf-text-muted)] group-hover:text-[var(--wf-text-secondary)]" />
               </button>

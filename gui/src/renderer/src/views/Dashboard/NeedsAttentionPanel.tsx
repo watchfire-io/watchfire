@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useNeedsAttention } from '../../hooks/useNeedsAttention'
 import type { AttentionEntry, AttentionKind } from '../../lib/needs-attention'
+import { formatTaskNumber } from '../../lib/utils'
 
 // Per-kind icon for the entry's leading glyph.
 function kindIcon(kind: AttentionKind) {
@@ -88,7 +89,7 @@ export function NeedsAttentionPanel() {
                 </span>
                 {entry.taskNumber !== undefined && (
                   <span className="shrink-0 text-[11px] text-[var(--wf-text-muted)] tabular-nums">
-                    #{entry.taskNumber}
+                    {formatTaskNumber(entry.taskNumber)}
                   </span>
                 )}
                 <span className="flex-1 min-w-0 text-xs text-[var(--wf-text-muted)] truncate">

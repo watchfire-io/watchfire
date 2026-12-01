@@ -106,6 +106,32 @@ export function defaultLanes(w: Partial<WorkflowFields> | null | undefined): num
 }
 
 /**
+ * Whether the Run All lanes control shows. Only for a project that opted
+ * into v11 workflow (a finish action, or more than one lane by default) on a
+ * v11 daemon — a legacy project's toolbar is exactly the v10 toolbar.
+ */
+export function showLanesControl(
+  w: Partial<WorkflowFields> | null | undefined,
+  sessionsSupported: boolean
+): boolean {
+  if (!sessionsSupported) return false
+  const f = workflowFields(w)
+  return f.finishAction.trim() !== '' || f.maxParallel > 1
+}
+
+/**
+ * The `parallel` value Run All sends: the chosen lanes while the control is
+ * shown, otherwise 0 (the proto default — the v10 request, unset on the wire).
+ */
+export function runAllParallel(
+  w: Partial<WorkflowFields> | null | undefined,
+  sessionsSupported: boolean,
+  lanes: unknown
+): number {
+  return showLanesControl(w, sessionsSupported) ? clampLanes(lanes) : 0
+}
+
+/**
  * Per-task "start": run the task ALONGSIDE the running agent (new session)
  * only when the project opted into a finish action and an agent is already
  * running. Legacy projects — and any old daemon — keep the v10 behaviour.

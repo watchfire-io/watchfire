@@ -9,7 +9,7 @@ import { useTasksStore } from '../../../stores/tasks-store'
 import { useProjectsStore } from '../../../stores/projects-store'
 import { useAgentsStore } from '../../../stores/agents-store'
 import { useSessionsSupported } from '../../../stores/daemon-store'
-import { normalizeTaskFinish, taskFinishOptions } from '../../../lib/finish-actions'
+import { normalizeTaskFinish, showTaskFinishSelect, taskFinishOptions } from '../../../lib/finish-actions'
 import { useToast } from '../../../components/ui/Toast'
 import { InspectTab } from '../../../components/task/InspectTab'
 import { cn } from '../../../lib/utils'
@@ -258,7 +258,9 @@ export function TaskModal({ open, onClose, projectId, task }: Props) {
             disabled={!agentsLoaded}
           />
 
-          {sessionsSupported && (
+          {/* v11 — only for a project with a finish action, or a task that
+              already carries an override; otherwise the v10 form. */}
+          {showTaskFinishSelect(project?.workflow?.finishAction, task?.finish, sessionsSupported) && (
             <Select
               label="When done"
               value={finish}

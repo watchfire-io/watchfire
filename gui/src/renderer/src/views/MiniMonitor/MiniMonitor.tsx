@@ -9,7 +9,9 @@ import { useNeedsAttention } from '../../hooks/useNeedsAttention'
 import { formatTaskNumber } from '../../lib/utils'
 import { useSessionsStore } from '../../stores/sessions-store'
 import { useSessionsSupported } from '../../stores/daemon-store'
-import { monitorSessionLines, sessionStateLabel, sessionTitle } from '../../lib/sessions'
+import { useAgentsStore } from '../../stores/agents-store'
+import { monitorSessionLines, runningDetail, sessionStateLabel, sessionTitle } from '../../lib/sessions'
+import { workingProjectIds } from '../../lib/dashboard-summary'
 import type { AgentStatus, Project, Session, Task } from '../../generated/watchfire_pb'
 
 /**
@@ -70,9 +72,10 @@ export function MiniMonitor() {
     [projects, tasksByProjectId, agentStatuses]
   )
 
+  // A project whose only running agent is an additional session is working too.
   const workingCount = useMemo(
-    () => projects.filter((p) => isAgentWorking(agentStatuses[p.projectId])).length,
-    [projects, agentStatuses]
+    () => workingProjectIds(projects, agentStatuses, sessionsSupported ? allSessions : []).size,
+    [projects, agentStatuses, sessionsSupported, allSessions]
   )
   const attentionCount = attentionByProject.size
 
@@ -182,6 +185,13 @@ function MonitorRow({
 // Clicking opens the project window attached to that session.
 function SessionRow({ project, session }: { project: Project; session: Session }) {
   const needsYou = session.state === 'needs_input'
+  // Display name ("Claude Code"), as on the dashboard and in the project view.
+  const agents = useAgentsStore((s) => s.agents)
+  const ensureAgentsLoaded = useAgentsStore((s) => s.ensureLoaded)
+  useEffect(() => {
+    void ensureAgentsLoaded()
+  }, [ensureAgentsLoaded])
+  const detail = runningDetail(session, agents)
   return (
     <button
       type="button"
@@ -190,7 +200,7 @@ function SessionRow({ project, session }: { project: Project; session: Session }
           sessionId: session.sessionId
         })
       }
-      title={`Open ${project.name} · ${sessionTitle(session)}`}
+      title={`Open ${project.name} · ${sessionTitle(session)}${detail ? ` · ${detail}` : ''}`}
       className="group w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--wf-bg-elevated)] transition-colors"
     >
       <StatusDot color={project.color || '#e07040'} pulsing size="sm" />

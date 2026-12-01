@@ -1,8 +1,10 @@
 import { useMemo } from 'react'
 import type { AgentStatus, Project, Task } from '../../generated/watchfire_pb'
-import { isAgentWorking } from '../../lib/agent-utils'
-import { hasFailedTask } from '../../lib/dashboard-filters'
-import { timestampToMs } from '../../lib/relative-time'
+import { useAgentStore } from '../../stores/agent-store'
+import { useSessionsStore } from '../../stores/sessions-store'
+import { useSessionsSupported } from '../../stores/daemon-store'
+import { buildAttentionEntries } from '../../lib/needs-attention'
+import { summaryCounts } from '../../lib/dashboard-summary'
 import { cn } from '../../lib/utils'
 
 interface StatusBarProps {
@@ -11,57 +13,24 @@ interface StatusBarProps {
   agentStatuses: Record<string, AgentStatus>
 }
 
-interface StatusCounts {
-  working: number
-  needsAttention: number
-  idle: number
-  doneToday: number
-}
-
-function startOfTodayMs(now: number = Date.now()): number {
-  const d = new Date(now)
-  d.setHours(0, 0, 0, 0)
-  return d.getTime()
-}
-
-function computeCounts(
-  projects: Project[],
-  tasksByProjectId: Record<string, Task[]>,
-  agentStatuses: Record<string, AgentStatus>,
-  now: number = Date.now()
-): StatusCounts {
-  const todayStart = startOfTodayMs(now)
-  let working = 0
-  let needsAttention = 0
-  let idle = 0
-  let doneToday = 0
-
-  for (const project of projects) {
-    const tasks = tasksByProjectId[project.projectId]
-    const status = agentStatuses[project.projectId]
-    const isWorking = isAgentWorking(status)
-    const hasFailed = hasFailedTask(tasks)
-    if (isWorking) working++
-    if (hasFailed) needsAttention++
-    if (!isWorking && !hasFailed) idle++
-
-    if (tasks) {
-      for (const task of tasks) {
-        if (task.status !== 'done' || task.success !== true) continue
-        const ms = timestampToMs(task.updatedAt)
-        if (ms === null) continue
-        if (ms >= todayStart) doneToday++
-      }
-    }
-  }
-
-  return { working, needsAttention, idle, doneToday }
-}
-
 export function StatusBar({ projects, tasksByProjectId, agentStatuses }: StatusBarProps) {
+  // "needs attention" is the number of rows the Needs attention panel shows:
+  // built from the very same inputs (the panel's hook keeps them fresh), so
+  // the line and the panel cannot disagree. "working" also covers a project
+  // whose only running agent is an additional session (v11).
+  const issues = useAgentStore((s) => s.issues)
+  const sessionsSupported = useSessionsSupported()
+  const allSessions = useSessionsStore((s) => s.all)
   const counts = useMemo(
-    () => computeCounts(projects, tasksByProjectId, agentStatuses),
-    [projects, tasksByProjectId, agentStatuses]
+    () =>
+      summaryCounts(
+        projects,
+        tasksByProjectId,
+        agentStatuses,
+        sessionsSupported ? allSessions : [],
+        buildAttentionEntries(projects, tasksByProjectId, issues)
+      ),
+    [projects, tasksByProjectId, agentStatuses, sessionsSupported, allSessions, issues]
   )
 
   const segments: Array<{ label: string; value: number; warn?: boolean }> = [

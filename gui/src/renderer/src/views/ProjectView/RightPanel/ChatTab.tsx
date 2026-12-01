@@ -13,7 +13,7 @@ import { ModesControl } from '../ModesControl'
 import { WildfireControl } from '../WildfireControl'
 import { NewSessionButton } from '../TasksTab/NewSessionModal'
 import { FinishBar } from '../../../components/sessions/FinishBar'
-import { canFinishSession, sessionStateLabel, sessionTitle } from '../../../lib/sessions'
+import { canFinishSession, sessionStateLabel, sessionTitle, visibleSessions } from '../../../lib/sessions'
 import { finishedText } from '../../../lib/finish-actions'
 import { formatTaskNumber } from '../../../lib/utils'
 
@@ -77,6 +77,9 @@ export function ChatTab({ projectId }: Props) {
     : canFinishSession(selectedSession)
       ? selectedSession
       : undefined
+
+  // The Tasks tab's Sessions group shows exactly when there are rows.
+  const sessionsGroupVisible = sessionsSupported && visibleSessions(sessions).length > 0
 
   const autoStarted = useRef(false)
   const wasRunning = useRef(false)
@@ -144,9 +147,12 @@ export function ChatTab({ projectId }: Props) {
           <WildfireControl projectId={projectId} />
           <ModesControl projectId={projectId} layout="row" />
         </div>
-        {/* v11 — discreet entry point for hand-started sessions; renders
+        {/* v11 — discreet entry point for hand-started sessions, only while
+            the Sessions group (which carries its own) is hidden; renders
             nothing against a pre-v11 daemon. */}
-        <NewSessionButton projectId={projectId} className="ml-auto shrink-0" />
+        {!sessionsGroupVisible && (
+          <NewSessionButton projectId={projectId} className="ml-auto shrink-0" />
+        )}
       </div>
 
       {/* v11 — which session the terminal shows, with the way back. Only

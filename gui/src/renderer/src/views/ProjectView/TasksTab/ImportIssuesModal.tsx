@@ -42,7 +42,11 @@ export function ImportIssuesModal({ open, onClose, projectId }: Props) {
 
   const [query, setQuery] = useState('')
   const [labels, setLabels] = useState('')
+  // What the user typed (optional) vs what the daemon resolved and listed.
+  const [repoInput, setRepoInput] = useState('')
   const [repo, setRepo] = useState('')
+  // The repo the current listing came from — the import must target the same.
+  const [listedRepoInput, setListedRepoInput] = useState('')
   const [issues, setIssues] = useState<GitHubIssue[] | null>(null)
   const [selected, setSelected] = useState<number[]>([])
   const [status, setStatus] = useState<'draft' | 'ready'>('draft')
@@ -55,11 +59,14 @@ export function ImportIssuesModal({ open, onClose, projectId }: Props) {
     setFetching(true)
     setError(null)
     try {
+      const requestedRepo = repoInput.trim()
       const resp = await listGitHubIssues(projectId, {
+        repo: requestedRepo,
         query: query.trim(),
         labels: parseLabels(labels)
       })
       setRepo(resp.repo)
+      setListedRepoInput(requestedRepo)
       setIssues(resp.issues)
       setSelected((prev) => pruneSelection(prev, resp.issues))
     } catch (err) {
@@ -76,6 +83,8 @@ export function ImportIssuesModal({ open, onClose, projectId }: Props) {
     } else {
       setQuery('')
       setLabels('')
+      setRepoInput('')
+      setListedRepoInput('')
       setRepo('')
       setIssues(null)
       setSelected([])
@@ -95,7 +104,12 @@ export function ImportIssuesModal({ open, onClose, projectId }: Props) {
     setImporting(true)
     setError(null)
     try {
-      const resp = await importGitHubIssues(projectId, numbers, { status, includeComments })
+      const resp = await importGitHubIssues(projectId, numbers, {
+        // The repo the checklist was fetched from, not a since-edited input.
+        repo: listedRepoInput,
+        status,
+        includeComments
+      })
       toast(importSummary(resp.tasks.length, resp.skipped), 'success')
       onClose()
     } catch (err) {
@@ -129,6 +143,23 @@ export function ImportIssuesModal({ open, onClose, projectId }: Props) {
       }
     >
       <div className="flex flex-col gap-4 h-full">
+        <div>
+          <Input
+            label="Repository (owner/name)"
+            id="issue-import-repo"
+            value={repoInput}
+            onChange={(e) => setRepoInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !fetching) void fetchIssues()
+            }}
+            placeholder="owner/name (optional)"
+            spellCheck={false}
+          />
+          <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
+            Leave empty to use the project's PR base repo or push remote
+          </p>
+        </div>
+
         <form
           className="flex items-end gap-2"
           onSubmit={(e) => {
@@ -163,8 +194,8 @@ export function ImportIssuesModal({ open, onClose, projectId }: Props) {
         {repo && (
           <p className="flex items-center gap-1.5 text-xs text-[var(--wf-text-muted)]">
             <Github size={12} className="shrink-0" />
-            <span className="font-mono">{repo}</span>
-            <span>· open issues</span>
+            <span className="font-mono break-all">{repo}</span>
+            <span className="shrink-0">· open issues</span>
           </p>
         )}
 

@@ -83,7 +83,7 @@ describe('old-daemon gate', () => {
     assert.match(read('views', 'ProjectView', 'SettingsTab.tsx'), /\{sessionsSupported && \(/)
     assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /\{sessionsSupported && \(/)
     assert.match(read('views', 'AddProject', 'StepGitConfig.tsx'), /\{sessionsSupported && \(/)
-    assert.match(read('views', 'Dashboard', 'SessionsPanel.tsx'), /supported \? visibleSessions\(all\) : \[\]/)
+    assert.match(read('views', 'Dashboard', 'SessionsPanel.tsx'), /supported \? runningVisibleSessions\(all\) : \[\]/)
   })
 })
 

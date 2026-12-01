@@ -165,6 +165,10 @@ export function SettingsTab({ projectId, project }: Props) {
     }
   }
 
+  // v11 — a non-empty finish action takes over from the two auto-merge
+  // toggles. Never true against a pre-v11 daemon (the block is then empty).
+  const mergeOverridden = sessionsSupported && workflow.finishAction.trim() !== ''
+
   return (
     <div className="flex-1 overflow-y-auto p-6 max-w-lg space-y-6">
       <h3 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider">
@@ -237,18 +241,39 @@ export function SettingsTab({ projectId, project }: Props) {
       )}
 
       <div className="space-y-4 pt-2">
-        <Toggle
-          checked={autoMerge}
-          onChange={(v) => { setAutoMerge(v); save({ autoMerge: v }) }}
-          label="Auto-merge"
-          description="Merge task branches when done"
-        />
-        <Toggle
-          checked={autoDelete}
-          onChange={(v) => { setAutoDelete(v); save({ autoDeleteBranch: v }) }}
-          label="Auto-delete branches"
-          description="Remove worktree branches after merge"
-        />
+        {/* v11 — a Workflow "When done" action overrides these two. They stay
+            editable (they apply again if the workflow is reset to Legacy) but
+            read as muted, each with a note saying why. */}
+        <div>
+          <div className={mergeOverridden ? 'opacity-50' : undefined}>
+            <Toggle
+              checked={autoMerge}
+              onChange={(v) => { setAutoMerge(v); save({ autoMerge: v }) }}
+              label="Auto-merge"
+              description="Merge task branches when done"
+            />
+          </div>
+          {mergeOverridden && (
+            <p className="mt-1 ml-12 text-xs text-[var(--wf-text-muted)]">
+              Overridden by Workflow → When done
+            </p>
+          )}
+        </div>
+        <div>
+          <div className={mergeOverridden ? 'opacity-50' : undefined}>
+            <Toggle
+              checked={autoDelete}
+              onChange={(v) => { setAutoDelete(v); save({ autoDeleteBranch: v }) }}
+              label="Auto-delete branches"
+              description="Remove worktree branches after merge"
+            />
+          </div>
+          {mergeOverridden && (
+            <p className="mt-1 ml-12 text-xs text-[var(--wf-text-muted)]">
+              Overridden by Workflow → When done
+            </p>
+          )}
+        </div>
         <Toggle
           checked={autoStart}
           onChange={(v) => { setAutoStart(v); save({ autoStartTasks: v }) }}

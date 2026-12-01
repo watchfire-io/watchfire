@@ -58,6 +58,35 @@ export function visibleSessions<T extends SessionLike>(sessions: T[] | undefined
   return sortSessions(sessions.filter((s) => !isPlainPrimaryChat(s)))
 }
 
+/**
+ * Rows for the dashboard Sessions panel: only sessions with an agent running
+ * (running / needs you). Finished work waiting for a finish choice is listed
+ * by the Needs attention panel instead — never in both.
+ */
+export function runningVisibleSessions<T extends SessionLike>(sessions: T[] | undefined): T[] {
+  return visibleSessions(sessions).filter((s) => s.isRunning)
+}
+
+/** Display name for an agent backend id ("claude-code" → "Claude Code"). */
+export function agentDisplayName(
+  agents: { name: string; displayName: string }[] | undefined,
+  name: string | undefined | null
+): string {
+  const id = (name ?? '').trim()
+  if (id === '') return ''
+  return (agents ?? []).find((a) => a.name === id)?.displayName || id
+}
+
+/** "Claude Code · slot 2" — the running-session detail shown on every surface. */
+export function runningDetail(
+  s: SessionLike,
+  agents: { name: string; displayName: string }[] | undefined
+): string {
+  return [agentDisplayName(agents, s.agent), s.slot > 0 ? `slot ${s.slot}` : '']
+    .filter(Boolean)
+    .join(' · ')
+}
+
 /** Stable React key: a running session by id, waiting work by its task. */
 export function sessionRowKey(s: SessionLike): string {
   if (s.sessionId) return `s:${s.sessionId}`

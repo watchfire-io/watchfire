@@ -4,7 +4,7 @@ import { useSessionsStore } from '../../stores/sessions-store'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { useToast } from '../ui/Toast'
-import { FINISH_ACTIONS, daemonErrorText, finishedText } from '../../lib/finish-actions'
+import { FINISH_ACTIONS, daemonErrorText, finishedToastText } from '../../lib/finish-actions'
 import { formatTaskNumber } from '../../lib/utils'
 
 interface Props {
@@ -44,7 +44,7 @@ export function FinishActions({ projectId, taskNumber, finishError, running, onF
     setError(null)
     try {
       const task = await finishSession(projectId, taskNumber, action)
-      toast(`${formatTaskNumber(taskNumber)} · ${finishedText(action, !!task.prUrl)}`, 'success')
+      toast(finishedToastText(formatTaskNumber(taskNumber), action, task.prUrl), 'success')
       onFinished?.(task, action)
     } catch (err) {
       setError(daemonErrorText(err))
