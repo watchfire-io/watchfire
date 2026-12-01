@@ -689,3 +689,38 @@ func TestTaskListSurvivesSessionsLoadingBeforeTasks(t *testing.T) {
 		_ = tl.View(60)
 	}
 }
+
+// Work waiting for a finish choice shows once — in the Sessions group — and
+// not a second time under Done.
+func TestWaitingWorkIsListedOnce(t *testing.T) {
+	tl := NewTaskList()
+	tl.SetHeight(30)
+	tl.SetTasks([]*pb.Task{
+		{TaskNumber: 1, Title: "Merged long ago", Status: "done"},
+		{TaskNumber: 2, Title: "Waiting for a choice", Status: "done", FinishState: "pending"},
+	})
+	tl.SetSessions([]*pb.Session{{TaskNumber: 2, Title: "Waiting for a choice", State: "ready_to_finish"}})
+	var taskRows, sessionRowCount int
+	for _, it := range tl.activeItems() {
+		if it.task != nil && it.task.TaskNumber == 2 {
+			taskRows++
+		}
+		if it.session != nil && it.session.TaskNumber == 2 {
+			sessionRowCount++
+		}
+	}
+	if sessionRowCount != 1 || taskRows != 0 {
+		t.Fatalf("task 2 listed %d time(s) as a session and %d time(s) as a task; want 1 and 0", sessionRowCount, taskRows)
+	}
+	// Without the session list (old daemon) the task stays under Done.
+	tl.SetSessions(nil)
+	found := false
+	for _, it := range tl.activeItems() {
+		if it.task != nil && it.task.TaskNumber == 2 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("task 2 vanished when no session list is available")
+	}
+}

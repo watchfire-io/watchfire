@@ -39,7 +39,12 @@ func issueRepo(ctx context.Context, projectPath string, proj *models.Project, re
 	}
 	owner, name, err := remoteRepoFn(ctx, projectPath, remote, hostname)
 	if err != nil {
-		return "", fmt.Errorf("could not work out the GitHub repository for this project (pass a repo as owner/name): %w", err)
+		which := remote
+		if which == "" {
+			which = "origin"
+		}
+		return "", fmt.Errorf("no GitHub repository found for this project: its %q remote is missing or does not point at GitHub. "+
+			"Enter a repository as owner/name, or set one with `watchfire workflow --pr-base owner/name`", which)
 	}
 	return owner + "/" + name, nil
 }

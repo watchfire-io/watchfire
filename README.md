@@ -71,6 +71,10 @@ Define your project once. Watchfire feeds agents the right specs, constraints, a
 
 Break big projects into tasks with clear specs. Agents tackle them in order, each in an isolated git worktree branch. Quick-add turns a bullet list into a batch of tasks in one go — GUI modal, TUI overlay, or `watchfire task quick` in your `$EDITOR`.
 
+### 🌳 Sessions in Parallel Worktrees
+
+Run several agents side by side in one project, each in its own git worktree: work through the task queue in parallel lanes, or start a session by hand with a prompt. Then choose how each one ends — open a pull request, push, merge locally, keep the branch, or discard. Import GitHub issues as tasks and let the agents work through them. See [Sessions, worktrees and finish actions](#sessions-worktrees-and-finish-actions).
+
 ### 🚀 Scale with Confidence
 
 Run agents across multiple projects in parallel. Monitor live terminal output, review results, and merge — from TUI or GUI. The GUI's integrated terminal spawns your login shell (configurable shell picker in Settings), so `PATH` matches your native terminal.
@@ -91,7 +95,8 @@ Pair a Telegram bot with your daemon and run Watchfire from your phone: check st
 |------|-------------|
 | **Chat** | Interactive session with the coding agent |
 | **Task** | Execute a specific task from the task list |
-| **Start All** | Run all ready tasks sequentially |
+| **Start All** | Run all ready tasks — one at a time, or several at once with `--parallel N` |
+| **Session** | An agent in its own worktree, started by hand, running next to everything else until you finish it |
 | **Wildfire** | Autonomous loop: execute tasks, refine drafts, generate new tasks |
 | **Generate Definition** | Auto-generate a project definition from your codebase |
 | **Generate Tasks** | Auto-generate tasks from the project definition |

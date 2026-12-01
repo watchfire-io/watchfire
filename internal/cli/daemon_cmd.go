@@ -112,6 +112,15 @@ func runDaemonStatus(cmd *cobra.Command, args []string) error {
 			case "wildfire":
 				detail = fmt.Sprintf(" — Task #%04d: %s", a.TaskNumber, a.TaskTitle)
 				mode = "🔥 wildfire"
+			case "start-all", "session":
+				// v11 — run-all lanes and hand-started sessions.
+				if a.TaskNumber > 0 {
+					detail = fmt.Sprintf(" — Task #%04d: %s", a.TaskNumber, a.TaskTitle)
+				}
+			}
+			if a.SessionID != "" {
+				// An additional session beside the project's main agent.
+				detail += fmt.Sprintf(" (session, slot %d)", a.Slot)
 			}
 			fmt.Printf("  %s [%s]%s\n", a.ProjectName, mode, detail)
 			fmt.Printf("    %s\n", a.ProjectPath)

@@ -298,7 +298,7 @@ func TestTaskAnnotations(t *testing.T) {
 		"HTTP 422":      {FinishState: models.FinishStatePending, FinishError: "HTTP 422"},
 		"pull/9":        {FinishState: models.FinishStateFinished, FinishedWith: models.FinishPR, PRURL: "https://github.com/a/b/pull/9"},
 		"keep branch":   {FinishState: models.FinishStateFinished, FinishedWith: models.FinishKeepBranch},
-		"needs finish)": {Kind: models.TaskKindSession, Status: models.TaskStatusReady},
+		"session list": {Kind: models.TaskKindSession, Status: models.TaskStatusReady},
 	}
 	for want, task := range cases {
 		if got := taskAnnotations(task); !strings.Contains(got, want) {

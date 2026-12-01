@@ -225,11 +225,12 @@ func getKeyHints(m *Model) string {
 					if m.attachedSessionID != "" {
 						context = append(context, hint{"Esc", "primary"})
 					}
-					context = append(context,
-						hint{"n", "session"},
-						hint{"f", "finish"},
-						hint{"g", "issues"},
-					)
+					context = append(context, hint{"n", "session"})
+					// "finish" only when the selected task has work waiting.
+					if t := m.taskList.SelectedTask(); t != nil && t.GetFinishState() == "pending" {
+						context = append(context, hint{"f", "finish"})
+					}
+					context = append(context, hint{"g", "issues"})
 				}
 			}
 		case 1: // Definition

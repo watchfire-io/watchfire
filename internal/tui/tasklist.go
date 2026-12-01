@@ -352,6 +352,12 @@ func (tl *TaskList) rebuild() {
 		"ready": {},
 		"done":  {},
 	}
+	waiting := map[int32]bool{}
+	for _, sess := range sessionRows(tl.sessions) {
+		if !sess.IsRunning && sess.TaskNumber > 0 {
+			waiting[sess.TaskNumber] = true
+		}
+	}
 	for _, t := range tl.tasks {
 		if t.GetDeletedAt() != nil {
 			continue
@@ -359,6 +365,11 @@ func (tl *TaskList) rebuild() {
 		// v11 — a hand-started session's backing task lives in the
 		// Sessions group (while unfinished) and never in the queue.
 		if isSessionTask(t) {
+			continue
+		}
+		// v11 — work waiting for a finish choice is listed once, in the
+		// Sessions group (where `f` acts on it), not again under Done.
+		if waiting[t.TaskNumber] {
 			continue
 		}
 		groups[t.Status] = append(groups[t.Status], t)

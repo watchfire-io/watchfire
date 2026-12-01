@@ -389,7 +389,7 @@ func taskAnnotations(t *models.Task) string {
 	case t.FinishState == models.FinishStatePending:
 		parts = append(parts, "needs finish")
 	case t.IsSession() && t.Status != models.TaskStatusDone:
-		parts = append(parts, "needs finish")
+		parts = append(parts, "open — see 'watchfire session list'")
 	case t.PRURL != "":
 		parts = append(parts, t.PRURL)
 	case t.FinishedWith != "" && t.FinishedWith != models.FinishMerge:
