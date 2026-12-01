@@ -1035,7 +1035,8 @@ func (t *TrayState) ActiveAgents() []tray.AgentInfo {
 
 // StopAgent stops the agent for the given project.
 func (t *TrayState) StopAgent(projectID string) {
-	if err := t.srv.agentManager.StopAgentByUser(projectID); err != nil {
+	// v11 — a project can run several agents; the tray stops them all.
+	if err := t.srv.agentManager.StopProjectByUser(projectID); err != nil {
 		config.ProjectLogf(projectID, "Failed to stop agent from tray: %v", err)
 	}
 }

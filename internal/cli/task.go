@@ -117,11 +117,19 @@ func runTaskList(cmd *cobra.Command, args []string) error {
 		models.TaskStatusDone:  {},
 	}
 
+	// v11 — sessions started by hand are not queue work; they get their
+	// own group so the Draft/Ready/Done queue reads as it always did.
+	var sessions []*models.Task
 	for _, t := range tasks {
+		if t.IsSession() {
+			sessions = append(sessions, t)
+			continue
+		}
 		groups[t.Status] = append(groups[t.Status], t)
 	}
 
 	// Print groups
+	printTaskGroup(badgeReady.Render("Sessions"), sessions)
 	printTaskGroup(badgeDraft.Render("Draft"), groups[models.TaskStatusDraft])
 	printTaskGroup(badgeReady.Render("Ready"), groups[models.TaskStatusReady])
 	printTaskGroup(badgeDone.Render("Done"), groups[models.TaskStatusDone])
@@ -362,8 +370,35 @@ func printTaskGroup(name string, tasks []*models.Task) {
 			}
 		}
 		num := styleHint.Render(fmt.Sprintf("#%04d", t.TaskNumber))
-		fmt.Printf("  %s  %s%s\n", num, t.Title, status)
+		fmt.Printf("  %s  %s%s%s\n", num, t.Title, status, taskAnnotations(t))
 	}
+}
+
+// taskAnnotations returns the v11 extras shown after a task's title: the
+// issue it was imported from, a pending finish choice, the PR it became.
+// Empty for a v10 task, so the list is unchanged for projects that use
+// none of it.
+func taskAnnotations(t *models.Task) string {
+	var parts []string
+	if t.Source != nil && t.Source.Number > 0 {
+		parts = append(parts, fmt.Sprintf("issue #%d", t.Source.Number))
+	}
+	switch {
+	case t.FinishState == models.FinishStatePending && t.FinishError != "":
+		parts = append(parts, "needs finish — "+t.FinishError)
+	case t.FinishState == models.FinishStatePending:
+		parts = append(parts, "needs finish")
+	case t.IsSession() && t.Status != models.TaskStatusDone:
+		parts = append(parts, "needs finish")
+	case t.PRURL != "":
+		parts = append(parts, t.PRURL)
+	case t.FinishedWith != "" && t.FinishedWith != models.FinishMerge:
+		parts = append(parts, strings.ReplaceAll(t.FinishedWith, "_", " "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return styleHint.Render("  (" + strings.Join(parts, "; ") + ")")
 }
 
 func truncate(s string, maxLen int) string {

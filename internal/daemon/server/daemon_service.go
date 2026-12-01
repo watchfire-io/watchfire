@@ -33,8 +33,13 @@ func (s *daemonService) GetStatus(_ context.Context, _ *emptypb.Empty) (*pb.Daem
 
 	agents := s.server.agentManager.ListAgents()
 	activeProjects := make([]string, 0, len(agents))
+	seen := make(map[string]bool, len(agents))
 	for _, a := range agents {
-		activeProjects = append(activeProjects, a.ProjectID)
+		// v11 — a project can run several agents; list it once.
+		if !seen[a.ProjectID] {
+			seen[a.ProjectID] = true
+			activeProjects = append(activeProjects, a.ProjectID)
+		}
 	}
 
 	updateAvailable, updateVersion, updateURL := s.server.GetUpdateState()

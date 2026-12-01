@@ -753,3 +753,46 @@ func TestConcurrentMergesAreSerialised(t *testing.T) {
 		t.Errorf("checkout left dirty:\n%s", out)
 	}
 }
+
+// A merge chosen while the user has uncommitted edits in the checkout must
+// be refused, not carried out: the merge path ends in `git reset --hard`.
+func TestFinishMergeRefusesToClobberUncommittedCheckoutEdits(t *testing.T) {
+	dir, _, _, ws := prepared(t, models.FinishAsk, nil)
+	rec := &recorder{}
+	handleTaskDoneWith(rec.fns(), dir, 1, ws.Path, nil) // → pending
+
+	// The user edits a tracked file in their checkout and leaves it uncommitted.
+	readme := filepath.Join(dir, "README.md")
+	if err := os.WriteFile(readme, []byte("hello\nmy unsaved thought\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head := git(t, dir, "rev-parse", "HEAD")
+
+	_, err := finishTaskWith(rec.fns(), dir, 1, models.FinishMerge, nil)
+	if err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		t.Fatalf("err = %v, want a refusal naming the uncommitted changes", err)
+	}
+	if data, _ := os.ReadFile(readme); string(data) != "hello\nmy unsaved thought\n" {
+		t.Fatalf("the user's uncommitted edit was destroyed: %q", data)
+	}
+	if git(t, dir, "rev-parse", "HEAD") != head {
+		t.Errorf("a merge happened despite the refusal")
+	}
+	got, _ := config.LoadTask(dir, 1)
+	if got.FinishState != models.FinishStatePending {
+		t.Errorf("finish_state = %q, want pending", got.FinishState)
+	}
+
+	// Once the checkout is clean the same action goes through. Untracked
+	// files do not block it and are left alone.
+	git(t, dir, "commit", "-q", "-am", "my thought")
+	if err := os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := finishTaskWith(rec.fns(), dir, 1, models.FinishMerge, nil); err != nil {
+		t.Fatalf("merge on a clean checkout: %v", err)
+	}
+	if !exists(filepath.Join(dir, "login.go")) || !exists(filepath.Join(dir, "untracked.txt")) {
+		t.Errorf("merge did not land, or the untracked file was removed")
+	}
+}

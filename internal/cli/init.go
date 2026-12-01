@@ -13,6 +13,7 @@ import (
 	"github.com/watchfire-io/watchfire/internal/daemon/agent"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
 	"github.com/watchfire-io/watchfire/internal/daemon/project"
+	"github.com/watchfire-io/watchfire/internal/models"
 )
 
 var initCmd = &cobra.Command{
@@ -25,8 +26,57 @@ This will:
   2. Create .watchfire/ directory structure
   3. Add .watchfire/ to .gitignore
   4. Create initial project.yaml
-  5. Register project globally`,
+  5. Register project globally
+
+For a repository you do not own (a work repo, an open-source checkout):
+
+  watchfire init --work-repo
+
+leaves no trace in the repository — .watchfire/ is hidden through
+.git/info/exclude instead of a committed .gitignore change — keeps worktrees
+outside it (~/.watchfire/worktrees), and finishes work by opening a pull
+request instead of merging into your checkout. The individual settings can
+be given or overridden with the flags below, and changed later with
+'watchfire workflow'.`,
 	RunE: runInit,
+}
+
+var (
+	initWorkRepo   bool
+	initGitExclude bool
+	initWorkflow   workflowFlags
+)
+
+func init() {
+	initCmd.Flags().BoolVar(&initWorkRepo, "work-repo", false, "Preset for a repository you do not own: --git-exclude, worktrees outside the repo, finish by opening a PR")
+	initCmd.Flags().BoolVar(&initGitExclude, "git-exclude", false, "Hide .watchfire/ via .git/info/exclude instead of committing a .gitignore change")
+	initWorkflow.register(initCmd)
+}
+
+// initWorkflowOptions resolves the workflow block and exclude mode for
+// init from the flags: the --work-repo preset first, explicit flags on top.
+// Returns nil when no workflow flag was given, so a plain `watchfire init`
+// creates exactly the project it always did.
+func initWorkflowOptions(cmd *cobra.Command) (*project.Workflow, bool, error) {
+	wf := project.Workflow{}
+	gitExclude := initGitExclude
+	touched := false
+	if initWorkRepo {
+		gitExclude = true
+		wf.FinishAction = models.FinishPR
+		wf.WorktreeRoot = "~/.watchfire/worktrees"
+		touched = true
+	}
+	if initWorkflow.apply(cmd, &wf) {
+		touched = true
+	}
+	if !touched {
+		return nil, gitExclude, nil
+	}
+	if err := models.ValidateFinishAction(wf.FinishAction, true); err != nil {
+		return nil, false, err
+	}
+	return &wf, gitExclude, nil
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
@@ -48,6 +98,11 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// Check if already a project
 	if config.ProjectExists(cwd) {
 		return fmt.Errorf("already a Watchfire project")
+	}
+
+	workflow, gitExclude, err := initWorkflowOptions(cmd)
+	if err != nil {
+		return err
 	}
 
 	reader := bufio.NewReader(os.Stdin)
@@ -89,6 +144,8 @@ func runInit(cmd *cobra.Command, args []string) error {
 		AutoMerge:        autoMerge,
 		AutoDeleteBranch: autoDeleteBranch,
 		AutoStartTasks:   autoStartTasks,
+		GitExclude:       gitExclude,
+		Workflow:         workflow,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create project: %w", err)
@@ -98,6 +155,15 @@ func runInit(cmd *cobra.Command, args []string) error {
 	fmt.Println(styleSuccess.Render(fmt.Sprintf("Project '%s' initialized successfully!", pwe.Project.Name)))
 	fmt.Printf("  %s %s\n", styleLabel.Render(fmt.Sprintf("%-5s", "ID")), styleValue.Render(pwe.Project.ProjectID))
 	fmt.Printf("  %s %s\n", styleLabel.Render(fmt.Sprintf("%-5s", "Path")), styleValue.Render(cwd))
+	if workflow != nil {
+		fmt.Println()
+		for _, line := range describeWorkflow(pwe.Project) {
+			fmt.Println("  " + line)
+		}
+	}
+	if gitExclude {
+		fmt.Println(styleHint.Render("  .watchfire/ is hidden through .git/info/exclude — no tracked file was changed."))
+	}
 	fmt.Println("\nNext steps:")
 	fmt.Printf("  - Run %s to open the TUI\n", styleCommand.Render("watchfire"))
 	fmt.Printf("  - Run %s to create your first task\n", styleCommand.Render("watchfire task add"))

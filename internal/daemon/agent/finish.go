@@ -129,6 +129,14 @@ func runFinishAction(fns taskDoneFns, proj *models.Project, t *models.Task, proj
 		return TaskDoneResult{Outcome: TaskDoneOK}, nil
 
 	case models.FinishMerge:
+		// MergeBranch ends with `git reset --hard`, which would silently
+		// destroy uncommitted edits to tracked files in the user's
+		// checkout. The legacy path commits a dirty checkout before the
+		// run starts; a merge chosen later (or after the user kept working
+		// during the run) has no such guarantee, so refuse instead.
+		if dirty := trackedChanges(projectPath); dirty != "" {
+			return keepPending("the project checkout has uncommitted changes — commit or stash them, then finish again:\n" + dirty)
+		}
 		merged, err := MergeBranch(projectPath, ws.Branch, ws.Path)
 		if err != nil {
 			t.MergeFailureReason = err.Error()
@@ -165,6 +173,17 @@ func runFinishAction(fns taskDoneFns, proj *models.Project, t *models.Task, proj
 	}
 
 	return keepPending(fmt.Sprintf("unknown finish action %q", action))
+}
+
+// trackedChanges returns `git status --porcelain` for tracked files in the
+// project checkout ("" when clean or when git cannot tell). Untracked files
+// are ignored: a merge never touches them.
+func trackedChanges(projectPath string) string {
+	out, err := gitOutputErr(projectPath, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return ""
+	}
+	return out
 }
 
 // branchHasWork reports whether branch has commits its base does not.

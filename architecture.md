@@ -2,7 +2,7 @@
 
 ## Summary
 
-Watchfire orchestrates coding agent sessions (starting with Claude Code) based on task files. It manages multiple projects in parallel, with one active task per project. A daemon (`watchfired`) manages all logic: spawning agents in sandboxed PTYs (macOS/Linux) or unsandboxed (Windows), terminal emulation, git worktree workflows, and file watching. Thin clients (CLI/TUI and GUI) connect via gRPC to display task status and live terminal output. Supported platforms: macOS, Linux, and Windows.
+Watchfire orchestrates coding agent sessions (starting with Claude Code) based on task files. It manages multiple projects in parallel. Each project has one primary agent — the v10 behaviour, still the default — and, from v11, any number of additional sessions running side by side in their own worktrees. A daemon (`watchfired`) manages all logic: spawning agents in sandboxed PTYs (macOS/Linux) or unsandboxed (Windows), terminal emulation, git worktree workflows, and file watching. Thin clients (CLI/TUI and GUI) connect via gRPC to display task status and live terminal output. Supported platforms: macOS, Linux, and Windows.
 
 ## Components
 
@@ -58,7 +58,7 @@ The daemon is the backend brain of Watchfire. It manages multiple projects simul
 |--------|----------|
 | **Projects index** | `~/.watchfire/projects.yaml` lists all registered projects |
 | **Registration** | Projects added via CLI (`watchfire init`) or GUI |
-| **Concurrency** | One active task per project, multiple projects in parallel |
+| **Concurrency** | Multiple projects in parallel. Per project: one primary agent, plus additional sessions (v11 — parallel run-all lanes and hand-started sessions). A project that uses neither runs one agent at a time, as in v10 |
 | **Client tracking** | Tracks which clients are watching which projects |
 | **Task cancellation** | Task stops only when ALL clients for that project disconnect |
 
@@ -87,6 +87,7 @@ The daemon is the backend brain of Watchfire. It manages multiple projects simul
 | **Chain stop** | Merge failure stops wildfire/start-all chaining (prevents cascading failures) |
 | **Restart limit** | If same task restarts 3+ times without completing, chaining stops and agent enters chat mode |
 | **Pruning** | Periodically detects and cleans orphaned worktrees |
+| **Managed workspaces (v11)** | The table above is the legacy layout, used while a project sets no workflow option. Otherwise branch and worktree are named once and recorded on the task — see "Sessions, Workspaces & Finish Actions" |
 
 ### Coding Agent Abstraction
 
@@ -254,6 +255,77 @@ The daemon detects phase completion via signal files created by the agent. The d
 | **Generate Definition** | `.watchfire/definition_done.yaml` | Create empty file | Stop agent (single-shot command) |
 | **Generate Tasks** | `.watchfire/tasks_done.yaml` | Create empty file | Stop agent (single-shot command) |
 
+### Sessions, Workspaces & Finish Actions (v11)
+
+v11 generalises "one task run per project" into **sessions**. A session is an agent, a worktree, a branch and a finish action. A v10 task run is a session whose finish action is hard-wired; chat is a session with no worktree. Run-all and wildfire are schedulers that start sessions from the task queue. Everything here is additive: a project that sets no workflow option takes the v10 code paths unchanged.
+
+#### Agent slots
+
+| Aspect | Behavior |
+|--------|----------|
+| **Primary agent** | Each project has one primary slot, keyed in `agent.Manager` by the project ID. Every pre-v11 RPC and client addresses it by project ID alone. Starting an agent in it replaces the running one (v10 semantics, including the chat-never-displaces rules) |
+| **Additional sessions** | Keyed by an 8-character session ID (`agent.NewSessionID`). Never replaced: a start that names a running session ID is refused (`ErrSessionRunning`). Only task-scoped modes may run in one (`task`, `start-all`, `session`); chat, wildfire and the generate modes work in the project root and stay in the primary slot |
+| **Addressing** | Agent RPC requests carry an optional `session_id`. Empty = the primary agent. `server.agentKey(projectID, sessionID)` maps a request onto the manager's slot key |
+| **Slots** | Every running agent gets the smallest free per-project slot number (1..N), reused when it ends. Exported to the agent as `WATCHFIRE_SESSION_SLOT` (port offsets) along with `WATCHFIRE_PROJECT_ROOT`, `WATCHFIRE_WORKTREE`, `WATCHFIRE_BRANCH`, `WATCHFIRE_TASK_NUMBER` |
+| **Task exclusivity** | A task can run in only one session of a project at a time (`ErrTaskBusy`) |
+| **Limit** | `MaxSessionsPerProject` (16) bounds agents per project |
+| **Stop** | `StopAgent` with a `session_id` stops that session. Without one it stops the project's *run*: the primary agent and every parallel run-all lane (`Manager.StopRunByUser`). Hand-started sessions are left alone |
+
+#### Parallel run-all
+
+`StartAgent(mode=start-all, parallel=N)` (N = 0 → the project's `max_parallel`, else 1) starts the primary lane as before and up to N−1 additional lanes, each picking the next ready task nobody is working on (`nextReadyTask` skips `Manager.BusyTasks`). Lanes chain independently in their own slot. "Pick next task and start it" is serialised per project (`Manager.laneLock`) so two lanes never pick the same task. `RUN_COMPLETE` is emitted once, by the last lane to stop. Wildfire stays single-lane: its refine and generate phases read merged results. A chained or parallel task inherits the sandbox the run was started with.
+
+#### Hand-started sessions
+
+`SessionService.StartSession` records a task with `kind: session` (title from the prompt's first line) and starts an agent in mode `session` in its own worktree, with the chat-style system prompt plus where it is working (`prompts.ComposeSessionSystemPrompt`) and the user's prompt as first message. Session tasks are excluded from run-all, wildfire and the refine phase (`task.ListOptions.QueueOnly`). There is no completion step: the agent runs until stopped, its worktree and branch are kept, and the session then waits for a finish action (or a resume — `StartSession` with `task_number`).
+
+`SessionService.ListSessions` returns every unit of work in progress: running agents (`running`, or `needs_input` when the agent has an open issue such as an approval prompt) and finished work waiting for a finish choice (`ready_to_finish`).
+
+#### Managed workspaces
+
+A task uses a *managed* workspace when the project sets `finish_action`, `branch_template`, `worktree_root` or `base_ref`, or the task is a session or has a `finish` override (`models.UsesManagedWorkspace`). Otherwise it uses the legacy layout above.
+
+| Aspect | Behavior |
+|--------|----------|
+| **Recorded once** | `agent.PlanWorkspace` assigns the branch and worktree path the first time the task runs and stores them on the task (`branch`, `worktree_path`). They are never recomputed — renaming the task or resetting task numbers cannot repoint them. `config.TaskWorkspace` is the single lookup every consumer uses (merge, diff, PR, branch service, insights) |
+| **Branch name** | `branch_template` with `{number}` `{slug}` `{issue}` `{id}`; default `watchfire/{number}-{slug}`. Sanitised into a valid ref. If the name is taken, `-2`, `-3`, … — a managed workspace never takes over or deletes a branch it did not create |
+| **Base** | `base_ref` (e.g. `upstream/main`) is fetched (best-effort) and the branch starts there with `--no-track`; empty = current HEAD |
+| **Location** | `worktree_root` empty → `<project>/.watchfire/worktrees/<NNNN>-<slug>`. Set → `<root>/<project_id>/<NNNN>-<slug>` (`~` expands; a worktree outside the project is added to the sandbox's writable paths, and the task prompt gives the task file by absolute path) |
+| **Retry** | A retry after the worktree was removed re-attaches the recorded branch instead of recreating it |
+| **Setup command** | `setup_command` runs once per worktree, inside the PTY and the sandbox, before the agent (`agent.wrapWithSetup`; marker file in the worktree's git dir). Its output is visible in the session terminal; a failing setup exits before the agent starts and is retried on the next start |
+| **User's checkout** | The pre-run auto-commit of a dirty checkout (`CommitDirtyMain`) happens only when work will be merged into it (legacy, or finish action `merge`) |
+
+#### Finish actions
+
+What happens to a session's branch and worktree once the work is done. Resolved task (`finish`) → project (`finish_action`); a hand-started session defaults to `ask`. With neither set the legacy path applies (`auto_merge` / `auto_delete_branch` / global GitHub auto-PR) — `HandleTaskDone` only consults finish actions when one resolves.
+
+| Action | What happens | Worktree | Branch |
+|--------|--------------|----------|--------|
+| `ask` | Nothing; task gets `finish_state: pending` and waits for `FinishSession` | kept | kept |
+| `pr` | Commit, push to `push_remote`, open a PR on `pr_base_repo`/`pr_base_branch` (draft if `pr_draft`); `Closes owner/repo#N` for imported issues | removed | kept locally |
+| `push` | Commit and push | removed | kept locally |
+| `merge` | `git merge --no-ff` into the branch checked out in the project | removed | deleted |
+| `keep_branch` | Commit | removed | kept |
+| `keep_worktree` | Commit | kept | kept |
+| `discard` | Only via an explicit `FinishSession` | removed | deleted |
+
+Rules:
+
+- **No fallback to a local merge.** If a PR or push cannot be completed, the work stays exactly where it is, the task is left `pending` with `finish_error`, and a `TASK_FAILED`-shaped notification is raised. The run-all queue continues. (The legacy auto-PR path keeps its own fall-back-to-merge behaviour.)
+- **Uncommitted edits are committed first**, whatever the action.
+- **An empty branch is never published**: `pr`/`push` with no commits removes the worktree and records "no changes to publish".
+- **A failed `merge`** sets `merge_failure_reason`, leaves the task `pending`, and halts the queue like the legacy merge failure.
+- **Completion work is serialised per project** (`agent.lockProject`) because several sessions can finish at once and share one checkout.
+- `SessionService.FinishSession(project, task_number, action)` applies a chosen action to waiting work, stopping a still-running agent on that task first and marking an unfinished session `done`.
+
+#### GitHub issue import
+
+`TaskService.ListGitHubIssues` and `ImportGitHubIssues` shell out to `gh api` (the auth the PR path already needs). Issues are read from `pr_base_repo` when set (the upstream in a fork workflow), else from the push remote's repository. Each imported issue becomes a task with `source: {kind: github_issue, repo, number, url}`, the issue body (optionally comments) as prompt, and status `draft` unless the caller asks for `ready` — issue text is written by other people. Re-import skips issues that already have a task. No status is synced back to GitHub beyond the PR's closing reference.
+
+#### Version skew
+
+`DaemonStatus` reports `version` and `api_level` (11 = everything in this section; a pre-v11 daemon reports 0). A client newer than the daemon hides session features and asks for a daemon restart; an older client against a v11 daemon works unchanged because every agent RPC defaults to the primary agent.
+
 ### System Tray
 
 The menu buckets projects by status (`internal/daemon/tray/menu.go`):
@@ -343,7 +415,7 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 | `watchfire version` | `--version`, `-v` | Show version (all components) |
 | `watchfire help` | `-h` | Show help |
 | `watchfire update` | | Update all components (daemon, CLI/TUI, GUI) |
-| `watchfire init` | | Initialize project in current directory |
+| `watchfire init` | | Initialize project in current directory. v11: `--work-repo` preset for a repository the user does not own (`--git-exclude`, worktrees under `~/.watchfire/worktrees`, finish action `pr`); individual workflow flags as for `watchfire workflow` |
 
 #### Project Lifecycle
 
@@ -351,6 +423,7 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 |---------|-------|-------------|
 | `watchfire define` | `def` | Edit project definition in $EDITOR |
 | `watchfire configure` | `config` | Configure project settings (interactive) |
+| `watchfire workflow` | | v11: show or change workflow settings — `--finish`, `--pr-draft`, `--base`, `--branch-template`, `--push-remote`, `--pr-base`, `--pr-base-branch`, `--worktree-root`, `--setup`, `--max-parallel`; `--reset` returns to v10 behaviour. No flags = print current settings |
 
 #### Task
 
@@ -363,17 +436,31 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 | `watchfire task <taskid>` | | Edit task (interactive) |
 | `watchfire task delete <taskid>` | `task rm <taskid>` | Soft delete task (sets deleted_at) |
 | `watchfire task restore <taskid>` | | Restore soft-deleted task |
+| `watchfire task import [issue...]` | | v11: create tasks from GitHub issues. With numbers imports those; otherwise lists issues matching `--query` / `--label` / `--assignee` / `--state` / `--limit` (`--repo` overrides the repository) and asks which to import (`--all` imports every listed one, `--list` only lists). Drafts unless `--ready`; `--comments` includes comments; `--finish` sets the tasks' finish action |
 
 #### Execution
 
 | Command | Alias | Description |
 |---------|-------|-------------|
-| `watchfire run [taskid\|all]` | | No arg = chat mode. taskid = run task. `all` = run all ready tasks in sequence. |
+| `watchfire run [taskid\|all]` | | No arg = chat mode. taskid = run task. `all` = run all ready tasks in sequence. v11: `run all --parallel N` works through the queue in N sessions; `run <taskid> --alongside` runs the task in a new session next to the running agent |
 | `watchfire chat` | | Start interactive chat session with project context |
 | `watchfire plan` | | Generate tasks from project definition |
 | `watchfire generate` | `gen` | Generate project definition using agent |
 | `watchfire definition retrofit` | | v10 Torch: run a `retrofit-definition` session that folds completed tasks back into the definition. `--archive` offers to archive the folded tasks afterwards (confirm-gated; `--yes` skips the prompt) |
 | `watchfire wildfire` | `fire` | Autonomous three-phase loop until no new tasks or Ctrl+C |
+
+#### Sessions (v11)
+
+| Command | Alias | Description |
+|---------|-------|-------------|
+| `watchfire session new [prompt]` | | Start a session in its own worktree and attach. `--title`, `--agent`, `--finish`, `--detach` |
+| `watchfire session list` | `session ls` | Running sessions and work waiting for a finish action (`--all` = every project) |
+| `watchfire session attach <ref>` | | Attach to a running session by slot, session ID or task number. Ctrl+] detaches without stopping it |
+| `watchfire session stop <ref>` | | Stop a session's agent; worktree and branch are kept |
+| `watchfire session resume <taskid>` | | Restart a stopped session's agent in the same worktree |
+| `watchfire session finish <taskid>` | | Apply a finish action: `--pr`, `--push`, `--merge`, `--keep-branch`, `--keep-worktree`, `--discard` (confirm-gated; `--yes` skips) |
+
+Session commands refuse to run against a daemon older than API level 11 and say how to restart it.
 
 #### Daemon
 
@@ -1539,6 +1626,22 @@ started_at: "2026-02-03T14:00:00Z"    # When agent first started
 completed_at: "2026-02-03T15:30:00Z"  # When status changed to done
 updated_at: "2026-02-03T22:16:32Z"
 deleted_at: null                      # Soft delete timestamp
+
+# v11 — all optional, omitted when empty. A v10 file has none of them and
+# round-trips byte-for-byte.
+kind: "session"                       # "" (queue task) | "session" (started by hand)
+finish: "pr"                          # Finish-action override; empty = project default
+source:                               # Import origin
+  kind: "github_issue"
+  repo: "owner/name"
+  number: 412
+  url: "https://github.com/owner/name/issues/412"
+branch: "fix/412-crash-on-empty-input"   # Recorded when the task first runs; never recomputed
+worktree_path: "/Users/me/.watchfire/worktrees/<project_id>/0007-crash-on-empty-input"
+finish_state: "pending"               # "" | "pending" (work kept, awaiting a choice) | "finished"
+finished_with: "pr"                   # Finish action that ran
+pr_url: "https://github.com/owner/name/pull/431"
+finish_error: "..."                   # Why the last finish attempt was not carried out
 ```
 
 **Task Status Flow:**
@@ -1587,6 +1690,19 @@ next_task_number: 6
 last_retrofit_task_number: 4          # v10 Torch, optional — definition-retrofit watermark
                                       # (0/absent = never retrofitted). Advanced by the daemon's
                                       # handleRetrofitDone; agents never write it
+
+# v11 workflow settings — all optional, omitted when empty. With none set
+# the project behaves exactly as in v10.
+finish_action: "pr"                   # ask | pr | push | merge | keep_branch | keep_worktree
+pr_draft: true
+base_ref: "upstream/main"             # New branches start here (fetched); empty = current HEAD
+branch_template: "fix/{issue}-{slug}" # {number} {slug} {issue} {id}; default watchfire/{number}-{slug}
+push_remote: "fork"                   # Default origin
+pr_base_repo: "elastic/kibana"        # Default: the push remote's repository
+pr_base_branch: "main"                # Default: branch part of base_ref, else the remote default
+worktree_root: "~/.watchfire/worktrees"  # Default <project>/.watchfire/worktrees
+setup_command: "yarn kbn bootstrap"   # Run once per new worktree, before the agent
+max_parallel: 3                       # Default run-all lanes (0/1 = one at a time)
 ```
 
 ### Global Settings File Format
@@ -1682,6 +1798,8 @@ agents:
     task_title: "Add auth"    # Only when mode is task or wildfire
     issue_type: "rate_limited"  # auth_required | rate_limited | trust_dialog | sandbox_denied | input_required | "" (optional)
     issue_message: "You've hit your limit"  # Original error message (optional)
+    session_id: "k3x9m2aa"    # v11, optional — set for sessions running beside the primary agent
+    slot: 2                   # v11, optional — per-project session slot (1..N)
 ```
 
 - Updated by daemon agent manager whenever agents start or stop
@@ -1809,10 +1927,12 @@ The GUI's electron-updater (`gui/src/main/auto-updater.ts`) re-reads `updates` f
 
 | Rule | Description |
 |------|-------------|
-| **No push** | Watchfire and agents NEVER push to upstream |
-| **Local only** | All changes and merges happen locally |
+| **Push only on request** | Watchfire pushes only when the user opted in: the `pr` or `push` finish action (v11), or the GitHub auto-PR integration (v7.0). Otherwise nothing leaves the machine. Agents never push; the task prompt says so when Watchfire will publish the branch |
+| **Local by default** | Without one of those options all changes and merges happen locally |
+| **Never merges uninvited** | A failed `pr`/`push` finish action keeps the branch; it never falls back to merging into the user's checkout |
 | **Root reflection** | After merge, changes appear in project root (main worktree) |
-| **Worktrees** | Tasks run in `.watchfire/worktrees/<task_number>/`, branch `watchfire/<task_number>` |
+| **Worktrees** | Tasks run in `.watchfire/worktrees/<task_number>/`, branch `watchfire/<task_number>` (legacy layout). Managed workspaces (v11) record their own branch and path on the task |
+| **No trace (v11)** | `CreateProject` with `git_exclude` hides `.watchfire/` through `.git/info/exclude` instead of appending to and committing `.gitignore` |
 
 ---
 
@@ -1839,6 +1959,7 @@ message RequestMeta {
 | `ProjectService` | Project CRUD |
 | `TaskService` | Task CRUD + bulk operations |
 | `AgentService` | Agent control, terminal streaming |
+| `SessionService` | v11: list sessions, start sessions by hand, stop, apply finish actions |
 | `BranchService` | Worktree/branch management |
 | `LogService` | Session logs |
 | `DaemonService` | Daemon status, shutdown |
@@ -1873,6 +1994,8 @@ message RequestMeta {
 | `BulkRestore` | `BulkRestoreRequest` | `TaskList` | Restore multiple |
 | `ReorderTasks` | `ReorderTasksRequest` | `TaskList` | Update positions |
 | `CreateTasksBatch` | `CreateTasksBatchRequest` | `TaskList` | v10 Torch quick-add: server-side `task.ParseQuickAdd` splits a free-text bullet list into tasks (one per top-level bullet; `AC:`/`Acceptance:` lines become acceptance criteria; title derived from the first sentence, ≤70 runes). Creates through the same validated path as `CreateTask` — a bad item fails the whole batch atomically. `status` is `draft`\|`ready` only |
+| `ListGitHubIssues` | `ListGitHubIssuesRequest` | `GitHubIssueList` | v11: issues of the project's repository via `gh api` search (`query`, `labels`, `assignee`, `state`, `limit`; `repo` overrides). `imported_task_number` marks issues that already have a task |
+| `ImportGitHubIssues` | `ImportGitHubIssuesRequest` | `ImportGitHubIssuesResponse` | v11: one task per issue number (`status` `draft` default \| `ready`, `include_comments`, `finish`). Already-imported issues come back in `skipped` |
 | `ArchiveRetrofitTasks` | `ArchiveRetrofitRequest` | `TaskList` | v10 Torch definition retrofit: soft-deletes the folded done tasks at or below the project's retrofit watermark. The request never names task numbers (server-authoritative window); `dry_run: true` returns candidates for the confirm prompt. Archived tasks carry `retrofit_archived: true` and keep counting in insights (`Task.HiddenFromInsights()`) |
 
 ```protobuf
@@ -1898,6 +2021,17 @@ message BulkUpdateStatusRequest {
 | `Resize` | `ResizeRequest` | `Empty` | Resize terminal |
 | `SubscribeAgentIssues` | `SubscribeAgentIssuesRequest` | `stream AgentIssue` | Real-time auth/rate limit issue notifications |
 | `ResumeAgent` | `ProjectId` | `AgentStatus` | Clear current issue (e.g., after rate limit) |
+
+v11: every request above carries an optional `session_id` (on `ProjectId` too); empty addresses the project's primary agent, so pre-v11 clients are unaffected. `StartAgentRequest` adds `session_id`, `new_session` (mode `task`: run alongside in a new session) and `parallel` (mode `start-all`: lanes). `AgentStatus` adds `session_id`, `slot`, `agent`.
+
+### SessionService (v11)
+
+| RPC | Request | Response | Notes |
+|-----|---------|----------|-------|
+| `ListSessions` | `ListSessionsRequest` | `SessionList` | Running agents plus work waiting for a finish action, for one project or all (`project_id` empty). States: `running` \| `needs_input` \| `ready_to_finish`; needs-input first |
+| `StartSession` | `StartSessionRequest` | `Session` | Start a hand-started session in its own worktree (`prompt`, `title`, `agent`, `finish`); `task_number` resumes a stopped one |
+| `StopSession` | `SessionRef` | `Empty` | Stop one session's agent; work is kept. Empty `session_id` = stop the project's run |
+| `FinishSession` | `FinishSessionRequest` | `Task` | Apply `pr` \| `push` \| `merge` \| `keep_branch` \| `keep_worktree` \| `discard`. An error means nothing was lost and another action can be chosen |
 
 ### BranchService
 
@@ -1940,7 +2074,7 @@ message Log {
 
 | RPC | Request | Response | Notes |
 |-----|---------|----------|-------|
-| `GetStatus` | `Empty` | `DaemonStatus` | Port, uptime, active agents, update info (`update_available`, `update_version`, `update_url`) |
+| `GetStatus` | `Empty` | `DaemonStatus` | Port, uptime, active agents, update info (`update_available`, `update_version`, `update_url`). v11: `version` and `api_level` (11; 0 from a pre-v11 daemon) for client-side version-skew detection |
 | `Shutdown` | `Empty` | `Empty` | Graceful shutdown |
 | `Ping` | `Empty` | `Empty` | Lightweight health check |
 

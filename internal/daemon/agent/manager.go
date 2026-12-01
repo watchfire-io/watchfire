@@ -1141,6 +1141,35 @@ func (m *Manager) StopRunByUser(projectID string) error {
 	return nil
 }
 
+// StopProjectByUser stops every agent of a project — primary agent, run-all
+// lanes and hand-started sessions — marking each user-stopped. It is the
+// blunt control behind the system tray's "stop", which has no way to name
+// one session.
+func (m *Manager) StopProjectByUser(projectID string) error {
+	m.mu.Lock()
+	var procs []*Process
+	for _, a := range m.agents {
+		if a.ProjectID == projectID {
+			a.userStopped = true
+			procs = append(procs, a.Process)
+		}
+	}
+	m.mu.Unlock()
+	if len(procs) == 0 {
+		return fmt.Errorf("no agent running for project: %s", projectID)
+	}
+	var wg sync.WaitGroup
+	for _, p := range procs {
+		wg.Add(1)
+		go func(p *Process) {
+			defer wg.Done()
+			p.Stop()
+		}(p)
+	}
+	wg.Wait()
+	return nil
+}
+
 // StopAgentForTask atomically checks that the agent for projectID is working on
 // the given taskNumber before stopping it. This prevents a race where the agent
 // has already chained to a different task between the caller's check and the stop.
