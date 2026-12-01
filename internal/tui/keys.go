@@ -161,6 +161,59 @@ var taskListKeys = TaskListKeys{
 	),
 }
 
+// SessionKeys are the v11 additions to the Tasks tab (sessions, finish
+// menu, issue import) plus the global quick switch. They are only live
+// against a daemon with api_level >= 11; on an older daemon the keys fall
+// through to whatever they did before (nothing).
+type SessionKeys struct {
+	New    key.Binding // new hand-started session
+	Import key.Binding // GitHub issue import overlay
+	Finish key.Binding // finish menu for the selected session / task
+	Next   key.Binding // Tasks tab: next running session
+	Prev   key.Binding // Tasks tab: previous running session
+	Detach key.Binding // Tasks tab: back to the primary agent
+	// Global variants of Next / Prev — they also work while the terminal
+	// has focus, where plain keys belong to the agent. Ctrl+n / Ctrl+p were
+	// never forwarded to the agent, so nothing is taken away from it.
+	GlobalNext key.Binding
+	GlobalPrev key.Binding
+}
+
+var sessionKeys = SessionKeys{
+	New: key.NewBinding(
+		key.WithKeys("n"),
+		key.WithHelp("n", "new session"),
+	),
+	Import: key.NewBinding(
+		key.WithKeys("g"),
+		key.WithHelp("g", "import GitHub issues"),
+	),
+	Finish: key.NewBinding(
+		key.WithKeys("f"),
+		key.WithHelp("f", "finish"),
+	),
+	Next: key.NewBinding(
+		key.WithKeys("]"),
+		key.WithHelp("]", "next session"),
+	),
+	Prev: key.NewBinding(
+		key.WithKeys("["),
+		key.WithHelp("[", "previous session"),
+	),
+	Detach: key.NewBinding(
+		key.WithKeys("esc"),
+		key.WithHelp("Esc", "back to primary agent"),
+	),
+	GlobalNext: key.NewBinding(
+		key.WithKeys("ctrl+n"),
+		key.WithHelp("Ctrl+n", "next session"),
+	),
+	GlobalPrev: key.NewBinding(
+		key.WithKeys("ctrl+p"),
+		key.WithHelp("Ctrl+p", "previous session"),
+	),
+}
+
 // TabSwitchKeys switch left panel tabs.
 type TabSwitchKeys struct {
 	Tab1  key.Binding

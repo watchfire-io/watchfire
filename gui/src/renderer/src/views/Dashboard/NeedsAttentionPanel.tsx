@@ -5,7 +5,8 @@ import {
   MessageCircleQuestion,
   CheckCircle2,
   ChevronRight,
-  ExternalLink
+  ExternalLink,
+  GitPullRequest
 } from 'lucide-react'
 import { useNeedsAttention } from '../../hooks/useNeedsAttention'
 import type { AttentionEntry, AttentionKind } from '../../lib/needs-attention'
@@ -19,6 +20,9 @@ function kindIcon(kind: AttentionKind) {
       return Timer
     case 'input_required':
       return MessageCircleQuestion
+    case 'finish_pending':
+      // v11 — work is done and waits for a finish choice.
+      return GitPullRequest
     default:
       return AlertTriangle
   }
@@ -28,6 +32,13 @@ function handleOpen(entry: AttentionEntry): void {
   // Open (or focus) the offending project's own window and route it to the
   // relevant surface — Tasks for failed tasks, just-focus for agent issues
   // (the IssueBanner + Resume live in the always-visible chat pane).
+  if (entry.kind === 'finish_pending' && entry.taskNumber !== undefined) {
+    // v11 — also select the waiting work so its finish bar is up on arrival.
+    void window.watchfire.focusProjectWindow(entry.projectId, entry.target, entry.taskNumber, {
+      finishTask: entry.taskNumber
+    })
+    return
+  }
   void window.watchfire.focusProjectWindow(entry.projectId, entry.target, entry.taskNumber)
 }
 

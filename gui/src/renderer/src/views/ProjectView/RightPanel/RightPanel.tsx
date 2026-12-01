@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MessageSquare, GitBranch, ScrollText } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { ChatTab } from './ChatTab'
 import { BranchesTab } from './BranchesTab'
 import { LogsTab } from './LogsTab'
+import { useSessionsStore } from '../../../stores/sessions-store'
 
 type RightTab = 'chat' | 'branches' | 'logs'
 
@@ -19,6 +20,22 @@ interface Props {
 
 export function RightPanel({ projectId }: Props) {
   const [tab, setTab] = useState<RightTab>('chat')
+
+  // v11 — attaching to a session (or selecting waiting work to finish)
+  // happens from the Tasks tab or the dashboard; bring the chat surface
+  // forward so the result is visible. Both values stay at their defaults
+  // against a pre-v11 daemon, so this never fires there.
+  const attachedId = useSessionsStore((s) => s.attached[projectId] ?? '')
+  const finishTarget = useSessionsStore((s) => s.finishTarget[projectId] ?? 0)
+  const seen = useRef({ projectId, attachedId, finishTarget })
+  useEffect(() => {
+    const prev = seen.current
+    seen.current = { projectId, attachedId, finishTarget }
+    if (prev.projectId !== projectId) return
+    const attachedChanged = prev.attachedId !== attachedId && attachedId !== ''
+    const targetChanged = prev.finishTarget !== finishTarget && finishTarget !== 0
+    if (attachedChanged || targetChanged) setTab('chat')
+  }, [projectId, attachedId, finishTarget])
 
   return (
     <div className="flex flex-col h-full">

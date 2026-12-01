@@ -70,11 +70,26 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 		// from the TUI's emulator back to the daemon's PTY so the agent
 		// gets answers it's waiting for. Without this, claude blocks on
 		// startup after emitting \x1b[c.
-		conn := m.conn
-		projectID := m.projectID
-		m.terminal.SetInputForwarder(func(data []byte) {
-			forwardEmulatorResponse(conn, projectID, data)
-		})
+		//
+		// v11 — a fresh connection always starts on the primary agent
+		// (session ids do not survive a daemon restart), and the daemon's
+		// api level is unknown until GetStatus answers, so every v11
+		// surface stays hidden until then.
+		m.streamGen++
+		if m.attachedSessionID != "" {
+			m.attachedSessionID = ""
+			m.taskList.SetAttachedSession("", false)
+			m.terminal.Clear()
+			m.terminal.SetIssue(nil)
+			m.terminal.SetAgentStatus(nil)
+			m.currentIssue = nil
+		}
+		m.daemonStatusKnown = false
+		m.daemonAPILevel = 0
+		m.settingsForm.SetWorkflowEnabled(false)
+		m.sessions = nil
+		m.taskList.SetSessions(nil)
+		m.installInputForwarder()
 		cmds = append(cmds,
 			loadProjectCmd(m.conn, m.projectID),
 			loadTasksCmd(m.conn, m.projectID),
@@ -87,6 +102,37 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 	case UpdateAvailableMsg:
 		m.updateVersion = msg.Version
 		return true, nil
+
+	case DaemonStatusMsg:
+		return true, m.applyDaemonStatus(msg.Status)
+
+	// ── v11 sessions / finish / issue import ───────────────────────
+	case SessionsLoadedMsg:
+		return true, m.applySessions(msg)
+
+	case SessionStartedMsg:
+		return true, m.handleSessionStarted(msg)
+
+	case SessionStoppedMsg:
+		if msg.Err != nil {
+			m.err = fmt.Errorf("failed to stop session: %s", grpcErrText(msg.Err))
+			cmds = append(cmds, clearErrorAfter(clearErrorTimeout))
+		}
+		cmds = append(cmds, m.refreshSessionsCmd())
+		if m.conn != nil {
+			cmds = append(cmds, loadTasksCmd(m.conn, m.projectID))
+		}
+		return true, tea.Batch(cmds...)
+
+	case SessionFinishedMsg:
+		return true, m.handleSessionFinished(msg)
+
+	case GitHubIssuesLoadedMsg:
+		m.handleIssuesLoaded(msg)
+		return true, nil
+
+	case GitHubIssuesImportedMsg:
+		return true, m.handleIssuesImported(msg)
 
 	case DaemonDisconnectedMsg:
 		m.connected = false
@@ -115,6 +161,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 	case ProjectLoadedMsg:
 		m.project = msg.Project
 		m.definitionView.SetContent(msg.Project.Definition)
+		m.settingsForm.SetWorkflowEnabled(m.v11())
 		m.settingsForm.LoadFromProject(msg.Project)
 		m.taskList.SetProjectDefaultAgent(msg.Project.DefaultAgent)
 		return true, nil
@@ -182,37 +229,72 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 		return true, m.handleAgentStatus(msg)
 
 	case AgentStartedMsg:
+		// v11 — a task started alongside the running agent (new_session)
+		// comes back as an additional session. It is not the primary
+		// agent: m.agentStatus stays untouched and the terminal attaches
+		// to the new session instead.
+		if msg.Status != nil && msg.Status.SessionId != "" {
+			m.upsertSession(sessionFromStatus(msg.Status))
+			cmds = append(cmds,
+				m.ensurePolling(),
+				m.ensureSpinner(),
+				m.switchTerminal(msg.Status.SessionId),
+				loadTasksCmd(m.conn, m.projectID),
+			)
+			return true, tea.Batch(cmds...)
+		}
 		m.agentStatus = msg.Status
-		m.terminal.SetAgentStatus(msg.Status)
-		m.terminal.Clear()
 		m.taskList.SetAgentStatus(msg.Status)
-		m.subscribed = false
-		cmds = append(cmds, getAgentStatusCmd(m.conn, m.projectID))
+		// While another session is attached the pane keeps following it;
+		// only the primary view is reset for the freshly started agent.
+		if m.attachedSessionID == "" {
+			m.terminal.SetAgentStatus(msg.Status)
+			m.terminal.Clear()
+			m.subscribed = false
+		}
+		cmds = append(cmds, getAgentStatusCmd(m.conn, m.projectID), m.refreshSessionsCmd())
 		return true, tea.Batch(cmds...)
 
 	case AgentStoppedMsg:
 		m.agentStatus = nil
-		m.subscribed = false
 		m.agentPolling = false
-		m.spinnerRunning = false
 		m.autoStartDone = false // allow chat to auto-start again after wildfire/task ends
-		m.terminal.SetAgentStatus(nil)
 		m.taskList.SetAgentStatus(nil)
-		cmds = append(cmds, loadTasksCmd(m.conn, m.projectID))
+		if m.attachedSessionID == "" {
+			m.subscribed = false
+			m.terminal.SetAgentStatus(nil)
+		}
+		// v11 — additional sessions keep the poll and spinner loops alive;
+		// with none running this is the v10 reset.
+		if m.anySessionRunning() {
+			m.agentPolling = true
+		} else {
+			m.spinnerRunning = false
+		}
+		cmds = append(cmds, loadTasksCmd(m.conn, m.projectID), m.refreshSessionsCmd())
 		return true, tea.Batch(cmds...)
 
 	// ── Terminal output ────────────────────────────────────────────
 	case RawOutputMsg:
+		if msg.Gen != m.streamGen {
+			return true, nil // from a stream the terminal has switched away from
+		}
 		m.terminal.WriteRaw(msg.Data)
 		return true, nil
 
 	case ScreenEndedMsg:
+		if msg.Gen != m.streamGen {
+			return true, nil
+		}
 		m.subscribed = false
-		cmds = append(cmds, getAgentStatusCmd(m.conn, m.projectID))
+		cmds = append(cmds, getAgentStatusCmd(m.conn, m.projectID), m.refreshSessionsCmd())
 		return true, tea.Batch(cmds...)
 
 	// ── Agent issues ───────────────────────────────────────────────
 	case AgentIssueMsg:
+		if msg.Gen != m.streamGen {
+			return true, nil
+		}
 		if msg.Issue.IssueType == "" {
 			m.currentIssue = nil
 			m.terminal.SetIssue(nil)
@@ -224,7 +306,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 
 	// ── Spinner tick ──────────────────────────────────────────────
 	case spinnerTickMsg:
-		if m.agentStatus != nil && m.agentStatus.IsRunning {
+		if (m.agentStatus != nil && m.agentStatus.IsRunning) || m.anySessionRunning() {
 			m.taskList.Tick()
 			cmds = append(cmds, spinnerTick())
 		} else {
@@ -234,11 +316,16 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 
 	// ── Polling tick ───────────────────────────────────────────────
 	case TickMsg:
+		m.pollTickPending = false
 		if m.connected && m.agentPolling {
+			m.pollTickPending = true
 			cmds = append(cmds,
 				getAgentStatusCmd(m.conn, m.projectID),
 				loadTasksCmd(m.conn, m.projectID),
 				pollAgentStatusTick(),
+				// v11 — the session list rides the same cadence (nil
+				// against an older daemon).
+				m.refreshSessionsCmd(),
 			)
 		}
 		return true, tea.Batch(cmds...)
@@ -527,6 +614,15 @@ func (m *Model) handleAgentStatus(msg AgentStatusMsg) tea.Cmd {
 	// prompt can be offered. Only the natural-completion transition lands
 	// here — an explicit user stop clears agentStatus via AgentStoppedMsg
 	// before any poll, so an interrupted retrofit never offers the archive.
+	//
+	// v11 — this handler is fed the PRIMARY agent's status only. A status
+	// that names an additional session (e.g. ResumeAgent on an attached
+	// session) must never become m.agentStatus: the auto-start-chat check
+	// below would then act on a session ending instead of the primary agent.
+	if msg.Status != nil && msg.Status.SessionId != "" {
+		return m.refreshSessionsCmd()
+	}
+
 	prev := m.agentStatus
 	if prev != nil && prev.IsRunning && prev.Mode == "retrofit-definition" &&
 		(msg.Status == nil || !msg.Status.IsRunning) && m.conn != nil {
@@ -535,7 +631,9 @@ func (m *Model) handleAgentStatus(msg AgentStatusMsg) tea.Cmd {
 
 	m.agentStatus = msg.Status
 	m.taskList.SetAgentStatus(msg.Status)
-	if msg.Status != nil {
+	// The terminal pane mirrors the primary agent unless a session is
+	// attached (v11) — then it keeps showing that session.
+	if msg.Status != nil && m.attachedSessionID == "" {
 		m.terminal.SetAgentStatus(msg.Status)
 		if msg.Status.Issue != nil && msg.Status.Issue.IssueType != "" {
 			m.currentIssue = msg.Status.Issue
@@ -543,14 +641,10 @@ func (m *Model) handleAgentStatus(msg AgentStatusMsg) tea.Cmd {
 		}
 	}
 
-	// Subscribe to streams if agent running and not yet subscribed
-	if msg.Status != nil && msg.Status.IsRunning && !m.subscribed && m.program != nil {
-		m.subscribed = true
-		rows, cols := m.ptyDimensions()
-		cmds = append(cmds,
-			subscribeRawOutputCmd(m.streamCtx, m.conn, m.projectID, rows, cols, m.program),
-			subscribeAgentIssuesCmd(m.streamCtx, m.conn, m.projectID, m.program),
-		)
+	// Subscribe to streams if the terminal's target is running and not yet
+	// subscribed. With nothing attached the target is this primary agent.
+	if cmd := m.ensureSubscribed(); cmd != nil {
+		cmds = append(cmds, cmd)
 	}
 
 	// Auto-start chat if no agent running and we haven't done it yet
@@ -562,8 +656,9 @@ func (m *Model) handleAgentStatus(msg AgentStatusMsg) tea.Cmd {
 
 	// Start polling if agent running
 	if msg.Status != nil && msg.Status.IsRunning && !m.agentPolling {
-		m.agentPolling = true
-		cmds = append(cmds, pollAgentStatusTick())
+		if cmd := m.ensurePolling(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
 	}
 
 	// Start spinner if agent running

@@ -217,8 +217,17 @@ export function setupIpc(): void {
   // `did-finish-load`.
   ipcMain.handle(
     'focus-project-window',
-    (_event, projectId: string, target?: string, taskNumber?: number) => {
+    (
+      _event,
+      projectId: string,
+      target?: string,
+      taskNumber?: number,
+      // v11 — optional session routing, forwarded verbatim to the renderer.
+      session?: { sessionId?: string; finishTask?: number }
+    ) => {
       if (typeof projectId !== 'string' || !projectId) return
+      const sessionId = typeof session?.sessionId === 'string' ? session.sessionId : undefined
+      const finishTask = typeof session?.finishTask === 'number' ? session.finishTask : undefined
       const win = createProjectWindow(projectId)
       if (!win || win.isDestroyed()) return
       if (win.isMinimized()) win.restore()
@@ -227,7 +236,7 @@ export function setupIpc(): void {
 
       const send = (): void => {
         if (win.isDestroyed()) return
-        win.webContents.send('project-focus', { projectId, target, taskNumber })
+        win.webContents.send('project-focus', { projectId, target, taskNumber, sessionId, finishTask })
       }
       if (win.webContents.isLoading()) {
         win.webContents.once('did-finish-load', send)

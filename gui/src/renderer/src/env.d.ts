@@ -68,9 +68,21 @@ interface WatchfireAPI {
 
   // v8 Inferno — mission control: open/focus a project window and route it to a
   // surface (needs-attention click-through), plus the renderer-side receiver.
-  focusProjectWindow(projectId: string, target?: string, taskNumber?: number): Promise<void>
+  focusProjectWindow(
+    projectId: string,
+    target?: string,
+    taskNumber?: number,
+    // v11 — attach to a running session / select waiting work to finish
+    session?: { sessionId?: string; finishTask?: number }
+  ): Promise<void>
   onProjectFocus(
-    callback: (payload: { projectId: string; target?: string; taskNumber?: number }) => void
+    callback: (payload: {
+      projectId: string
+      target?: string
+      taskNumber?: number
+      sessionId?: string
+      finishTask?: number
+    }) => void
   ): void
 
   // v8 Inferno — mission control: which projects already have their own window,

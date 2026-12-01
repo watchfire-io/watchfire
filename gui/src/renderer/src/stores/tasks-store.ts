@@ -1,6 +1,7 @@
 import { create } from 'zustand'
-import type { Task } from '../generated/watchfire_pb'
+import type { GitHubIssueList, ImportGitHubIssuesResponse, Task } from '../generated/watchfire_pb'
 import { getTaskClient } from '../lib/grpc-client'
+import { sessionsSupported } from './daemon-store'
 
 interface TasksState {
   tasks: Record<string, Task[]>
@@ -13,6 +14,8 @@ interface TasksState {
     status?: string
     position?: number
     agent?: string
+    // v11 — per-task finish action override; '' / omitted = project default.
+    finish?: string
   }) => Promise<Task>
   createTasksBatch: (projectId: string, text: string, status: string) => Promise<Task[]>
   updateTask: (projectId: string, taskNumber: number, updates: {
@@ -22,12 +25,27 @@ interface TasksState {
     status?: string
     position?: number
     agent?: string
+    // v11 — per-task finish action override; '' clears it.
+    finish?: string
   }) => Promise<void>
   deleteTask: (projectId: string, taskNumber: number) => Promise<void>
   restoreTask: (projectId: string, taskNumber: number) => Promise<void>
   emptyTrash: (projectId: string) => Promise<void>
   reorderTasks: (projectId: string, taskNumbers: number[]) => Promise<void>
   bulkUpdateStatus: (projectId: string, taskNumbers: number[], newStatus: string) => Promise<void>
+  // v11 — GitHub issue import. Both shell out to the `gh` CLI in the daemon
+  // and reject with its error text; never called against a pre-v11 daemon.
+  listGitHubIssues: (projectId: string, opts?: {
+    query?: string
+    labels?: string[]
+    assignee?: string
+    state?: string
+    limit?: number
+  }) => Promise<GitHubIssueList>
+  importGitHubIssues: (projectId: string, numbers: number[], opts?: {
+    status?: 'draft' | 'ready'
+    includeComments?: boolean
+  }) => Promise<ImportGitHubIssuesResponse>
 }
 
 export const useTasksStore = create<TasksState>((set, get) => ({
@@ -58,7 +76,9 @@ export const useTasksStore = create<TasksState>((set, get) => ({
       status: opts.status || 'draft',
       acceptanceCriteria: opts.acceptanceCriteria,
       position: opts.position,
-      agent: opts.agent
+      agent: opts.agent,
+      // Only a real override goes on the wire, and only to a v11 daemon.
+      ...(opts.finish && sessionsSupported() ? { finish: opts.finish } : {})
     })
     get().fetchTasks(projectId)
     return task
@@ -76,10 +96,14 @@ export const useTasksStore = create<TasksState>((set, get) => ({
 
   updateTask: async (projectId, taskNumber, updates) => {
     const client = getTaskClient()
+    const { finish, ...rest } = updates
     await client.updateTask({
       projectId,
       taskNumber,
-      ...updates
+      ...rest,
+      // `finish` is optional on the wire ('' clears the override); it is
+      // only ever sent to a v11 daemon.
+      ...(finish !== undefined && sessionsSupported() ? { finish } : {})
     })
     get().fetchTasks(projectId)
   },
@@ -129,5 +153,31 @@ export const useTasksStore = create<TasksState>((set, get) => ({
     const client = getTaskClient()
     await client.bulkUpdateStatus({ projectId, taskNumbers, newStatus })
     get().fetchTasks(projectId)
+  },
+
+  listGitHubIssues: async (projectId, opts = {}) => {
+    if (!sessionsSupported()) throw new Error('The Watchfire daemon is too old for issue import')
+    const client = getTaskClient()
+    return await client.listGitHubIssues({
+      projectId,
+      query: opts.query ?? '',
+      labels: opts.labels ?? [],
+      assignee: opts.assignee ?? '',
+      state: opts.state ?? '',
+      limit: opts.limit ?? 0
+    })
+  },
+
+  importGitHubIssues: async (projectId, numbers, opts = {}) => {
+    if (!sessionsSupported()) throw new Error('The Watchfire daemon is too old for issue import')
+    const client = getTaskClient()
+    const resp = await client.importGitHubIssues({
+      projectId,
+      numbers,
+      status: opts.status ?? 'draft',
+      includeComments: opts.includeComments ?? false
+    })
+    get().fetchTasks(projectId)
+    return resp
   }
 }))

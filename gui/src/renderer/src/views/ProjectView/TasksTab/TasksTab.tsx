@@ -1,10 +1,14 @@
 import { useState, useCallback } from 'react'
-import { ListPlus, Plus, Search } from 'lucide-react'
+import { Github, ListPlus, Plus, Search } from 'lucide-react'
 import { useTasksStore } from '../../../stores/tasks-store'
+import { useSessionsSupported } from '../../../stores/daemon-store'
+import { isSessionTask } from '../../../lib/sessions'
 import { Button } from '../../../components/ui/Button'
 import { TaskGroup } from './TaskGroup'
 import { TaskModal } from './TaskModal'
 import { QuickAddModal } from './QuickAddModal'
+import { SessionsGroup } from './SessionsGroup'
+import { ImportIssuesModal } from './ImportIssuesModal'
 
 const EMPTY: never[] = []
 
@@ -17,6 +21,9 @@ export function TasksTab({ projectId }: Props) {
   const reorderTasks = useTasksStore((s) => s.reorderTasks)
   const [modalOpen, setModalOpen] = useState(false)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
+  // v11 — sessions group + GitHub issue import; both hidden on an older daemon.
+  const sessionsSupported = useSessionsSupported()
+  const [importOpen, setImportOpen] = useState(false)
   const [search, setSearch] = useState('')
 
   const handleReorder = useCallback(
@@ -24,7 +31,9 @@ export function TasksTab({ projectId }: Props) {
     [reorderTasks, projectId]
   )
 
-  const activeTasks = tasks.filter((t) => !t.deletedAt)
+  // Hand-started session tasks (v11, kind "session") live in the Sessions
+  // group above, never in the Todo / In Development / Done groups.
+  const activeTasks = tasks.filter((t) => !t.deletedAt && !isSessionTask(t))
   const filtered = search
     ? activeTasks.filter(
         (t) =>
@@ -56,6 +65,12 @@ export function TasksTab({ projectId }: Props) {
           <ListPlus size={14} />
           Quick Add
         </Button>
+        {sessionsSupported && (
+          <Button size="sm" variant="ghost" onClick={() => setImportOpen(true)} title="Import GitHub issues as tasks">
+            <Github size={14} />
+            Import
+          </Button>
+        )}
         <Button size="sm" onClick={() => setModalOpen(true)}>
           <Plus size={14} />
           New Task
@@ -64,6 +79,7 @@ export function TasksTab({ projectId }: Props) {
 
       {/* Task groups */}
       <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-4">
+        {sessionsSupported && <SessionsGroup projectId={projectId} />}
         {ready.length > 0 && (
           <TaskGroup
             title="In Development"
@@ -143,6 +159,14 @@ export function TasksTab({ projectId }: Props) {
         onClose={() => setQuickAddOpen(false)}
         projectId={projectId}
       />
+
+      {sessionsSupported && (
+        <ImportIssuesModal
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          projectId={projectId}
+        />
+      )}
     </div>
   )
 }

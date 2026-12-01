@@ -329,6 +329,7 @@ func testFactoryLoop(t *testing.T, env *e2eEnv) {
 		"create_task", "list_tasks", "get_task", "update_task", "delete_task",
 		"run_task", "run_all", "start_wildfire", "stop_agent", "get_agent_status", "wait_for_task",
 		"get_task_diff", "get_agent_screen", "get_insights", "list_logs", "get_log",
+		"telegram_status", "telegram_configure", "telegram_pair", "telegram_unpair", // v10.1 Torch
 	} {
 		tool, ok := got[name]
 		if !ok {
@@ -343,8 +344,8 @@ func testFactoryLoop(t *testing.T, env *e2eEnv) {
 			t.Errorf("tool %q: inputSchema.type = %v, want object", name, schema["type"])
 		}
 	}
-	if len(listed.Tools) != 18 {
-		t.Errorf("tools/list returned %d tools, want 18", len(listed.Tools))
+	if len(listed.Tools) != 22 {
+		t.Errorf("tools/list returned %d tools, want 22", len(listed.Tools))
 	}
 
 	// list_projects — the fixture project, reachable and idle.

@@ -6,7 +6,9 @@ import type { FocusRequestTarget } from '../stores/app-store'
 //   - live agent issues (auth_required / rate_limited / input_required) from the daemon's issue
 //     detector, streamed via AgentService.SubscribeAgentIssues; and
 //   - TASK_FAILED state (an agent-reported failure, or a post-task auto-merge
-//     failure) derived from the task list the dashboard already loads.
+//     failure) derived from the task list the dashboard already loads; and
+//   - (v11) finished work whose finish action is still pending — the agent is
+//     done and the branch/worktree waits for the user to pick what happens.
 // Click-through opens/focuses the offending project's window and routes it to
 // the relevant surface (`target` / `taskNumber`).
 
@@ -17,6 +19,7 @@ export type AttentionKind =
   | 'agent_issue'
   | 'task_failed'
   | 'merge_failed'
+  | 'finish_pending'
 
 export interface AttentionEntry {
   // Stable key so React lists don't thrash and so identical re-renders dedupe.
@@ -54,6 +57,21 @@ export function failedTasks(tasks: Task[] | undefined): Task[] {
   )
 }
 
+/**
+ * v11 — non-deleted tasks whose work is done and waiting for a finish choice
+ * (`finishState === 'pending'`). Always empty against a pre-v11 daemon, which
+ * never sets the field.
+ */
+export function pendingFinishTasks(tasks: Task[] | undefined): Task[] {
+  if (!tasks) return []
+  return tasks.filter((t) => !t.deletedAt && (t.finishState ?? '') === 'pending')
+}
+
+/** The v11 needs-attention predicate for a single task: failed OR waiting on a finish choice. */
+export function taskNeedsAttention(task: Task): boolean {
+  return failedTasks([task]).length > 0 || pendingFinishTasks([task]).length > 0
+}
+
 function issueKindLabel(issueType: string): { kind: AttentionKind; label: string } {
   switch (issueType) {
     case 'auth_required':
@@ -70,7 +88,9 @@ function issueKindLabel(issueType: string): { kind: AttentionKind; label: string
 
 /**
  * Build the flat, ordered needs-attention list across all projects. Agent
- * issues come first (they block the agent right now), then failed tasks.
+ * issues come first (they block the agent right now), then failed tasks, then
+ * (v11) work waiting for a finish choice. A task that is both failed and
+ * pending is listed once, as failed.
  * Within each group projects keep their input order so the surface is stable.
  */
 export function buildAttentionEntries(
@@ -80,6 +100,7 @@ export function buildAttentionEntries(
 ): AttentionEntry[] {
   const issueEntries: AttentionEntry[] = []
   const taskEntries: AttentionEntry[] = []
+  const finishEntries: AttentionEntry[] = []
 
   for (const project of projects) {
     const { projectId, name } = project
@@ -99,7 +120,23 @@ export function buildAttentionEntries(
       })
     }
 
-    for (const task of failedTasks(tasksByProjectId[projectId])) {
+    const failed = failedTasks(tasksByProjectId[projectId])
+    const failedNumbers = new Set(failed.map((t) => t.taskNumber))
+    for (const task of pendingFinishTasks(tasksByProjectId[projectId])) {
+      if (failedNumbers.has(task.taskNumber)) continue
+      finishEntries.push({
+        id: `finish:${projectId}:${task.taskNumber}`,
+        projectId,
+        projectName,
+        kind: 'finish_pending',
+        label: 'Needs finish',
+        detail: task.title || `Task #${task.taskNumber}`,
+        taskNumber: task.taskNumber,
+        target: 'tasks'
+      })
+    }
+
+    for (const task of failed) {
       const isMergeFailure = task.success !== false && (task.mergeFailureReason ?? '') !== ''
       taskEntries.push({
         id: `task:${projectId}:${task.taskNumber}`,
@@ -114,5 +151,5 @@ export function buildAttentionEntries(
     }
   }
 
-  return [...issueEntries, ...taskEntries]
+  return [...issueEntries, ...taskEntries, ...finishEntries]
 }

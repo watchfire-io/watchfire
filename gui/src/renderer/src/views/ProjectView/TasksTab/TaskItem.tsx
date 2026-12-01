@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Play, MoreHorizontal, ArrowUp, ArrowDown, Trash2, CheckCircle, GripVertical } from 'lucide-react'
+import { Play, MoreHorizontal, ArrowUp, ArrowDown, Trash2, CheckCircle, GripVertical, GitPullRequest } from 'lucide-react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { Task } from '../../../generated/watchfire_pb'
@@ -7,6 +7,10 @@ import { useTasksStore } from '../../../stores/tasks-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useAgentsStore } from '../../../stores/agents-store'
 import { useProjectsStore } from '../../../stores/projects-store'
+import { useSessionsStore } from '../../../stores/sessions-store'
+import { useSessionsSupported } from '../../../stores/daemon-store'
+import { canStartTask, shouldRunAlongside } from '../../../lib/workflow'
+import { FinishModal } from '../../../components/sessions/FinishModal'
 import { TaskStatusBadge } from '../../../components/TaskStatusBadge'
 import { AgentOverrideBadge } from '../../../components/AgentBadge'
 import { formatTaskNumber, cn } from '../../../lib/utils'
@@ -32,6 +36,15 @@ export function TaskItem({ task, projectId, sortable }: Props) {
   const { toast } = useToast()
   const [showMenu, setShowMenu] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const [finishOpen, setFinishOpen] = useState(false)
+  // v11 — false against a pre-v11 daemon, which also never sets the fields
+  // the new badges read, so the row is then exactly the v10 row.
+  const sessionsSupported = useSessionsSupported()
+  const taskSession = useSessionsStore((s) =>
+    s.byProject[projectId]?.find((x) => x.taskNumber === task.taskNumber)
+  )
+  const attachSession = useSessionsStore((s) => s.attach)
+  const fetchSessions = useSessionsStore((s) => s.fetchProject)
 
   const override = (task.agent ?? '').trim()
   const projectDefault = (project?.defaultAgent ?? '').trim()
@@ -44,7 +57,25 @@ export function TaskItem({ task, projectId, sortable }: Props) {
   const overrideDisplayName =
     agents.find((a) => a.name === override)?.displayName || override
 
-  const isAgentOnTask = agentStatus?.isRunning && agentStatus?.taskNumber === task.taskNumber
+  const isAgentOnTask =
+    (agentStatus?.isRunning && agentStatus?.taskNumber === task.taskNumber) ||
+    // v11 — or an additional session is running this task alongside.
+    (sessionsSupported && !!taskSession?.isRunning)
+
+  const needsFinish = sessionsSupported && (task.finishState ?? '') === 'pending'
+  const prUrl = sessionsSupported ? (task.prUrl ?? '') : ''
+  const issueSource =
+    sessionsSupported && task.source && task.source.number > 0 ? task.source : undefined
+  // v11 — "busy" means working on something other than chat. An idle chat
+  // (auto-started by the GUI) is replaced by a task start, as it always was.
+  const primaryBusy = !!agentStatus?.isRunning && agentStatus?.mode !== 'chat'
+  const showStart = canStartTask({
+    taskStatus: task.status,
+    agentRunning: !!agentStatus?.isRunning,
+    taskHasAgent: !!isAgentOnTask,
+    workflow: project?.workflow,
+    sessionsSupported
+  })
 
   // `useSortable` is hooked unconditionally to keep the hook order stable.
   // When `sortable` is false (e.g. Done/Failed groups) we ignore its outputs
@@ -76,6 +107,19 @@ export function TaskItem({ task, projectId, sortable }: Props) {
 
   const handleStart = async () => {
     try {
+      // v11 — a project that opted into a finish action runs the task
+      // ALONGSIDE the agent that is already running (its own session and
+      // worktree). Legacy projects keep the v10 start exactly.
+      if (shouldRunAlongside(project?.workflow, primaryBusy, sessionsSupported)) {
+        const status = await startAgent(projectId, 'task', {
+          taskNumber: task.taskNumber,
+          newSession: true
+        })
+        await fetchSessions(projectId)
+        if (status.sessionId) attachSession(projectId, status.sessionId)
+        toast(`${formatTaskNumber(task.taskNumber)} started alongside in a new session`, 'success')
+        return
+      }
       await startAgent(projectId, 'task', { taskNumber: task.taskNumber })
       toast(`Agent started on ${formatTaskNumber(task.taskNumber)}`, 'success')
     } catch (err) {
@@ -130,6 +174,49 @@ export function TaskItem({ task, projectId, sortable }: Props) {
             className="shrink-0"
           />
         )}
+        {issueSource && (
+          <a
+            href={issueSource.url || undefined}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title={`Imported from ${issueSource.repo || 'GitHub'} issue #${issueSource.number}`}
+            className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium font-mono bg-[var(--wf-bg-elevated)] text-[var(--wf-text-secondary)] hover:text-[var(--wf-text-primary)] transition-colors"
+          >
+            #{issueSource.number}
+          </a>
+        )}
+        {prUrl !== '' && (
+          <a
+            href={prUrl}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title={prUrl}
+            className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wider bg-emerald-900/30 text-emerald-400 hover:text-emerald-300 transition-colors"
+          >
+            <GitPullRequest size={10} />
+            PR
+          </a>
+        )}
+        {needsFinish && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              setFinishOpen(true)
+            }}
+            title={task.finishError ? `Finish failed: ${task.finishError}` : 'Work is done — choose what happens to it'}
+            className={cn(
+              'shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium transition-colors',
+              task.finishError
+                ? 'bg-red-900/30 text-red-400 hover:bg-red-900/50'
+                : 'bg-amber-900/30 text-amber-400 hover:bg-amber-900/50'
+            )}
+          >
+            Needs finish
+          </button>
+        )}
         <TaskStatusBadge
           status={task.status}
           success={task.success}
@@ -148,10 +235,14 @@ export function TaskItem({ task, projectId, sortable }: Props) {
               <ArrowUp size={14} />
             </button>
           )}
-          {task.status === 'ready' && !agentStatus?.isRunning && (
+          {showStart && (
             <button
               onClick={handleStart}
-              title="Start Agent"
+              title={
+                shouldRunAlongside(project?.workflow, primaryBusy, sessionsSupported)
+                  ? 'Start Agent alongside the running one (new session)'
+                  : 'Start Agent'
+              }
               className="p-1 text-[var(--wf-text-muted)] hover:text-fire-500 transition-colors"
             >
               <Play size={14} />
@@ -198,6 +289,20 @@ export function TaskItem({ task, projectId, sortable }: Props) {
         projectId={projectId}
         task={task}
       />
+
+      {/* Stays mounted while open so the result (PR link) is still shown
+          after the finish flips the task out of the pending state. */}
+      {(needsFinish || finishOpen) && (
+        <FinishModal
+          open={finishOpen}
+          onClose={() => setFinishOpen(false)}
+          projectId={projectId}
+          taskNumber={task.taskNumber}
+          title={task.title}
+          branch={taskSession?.branch || task.branch}
+          finishError={task.finishError}
+        />
+      )}
     </>
   )
 }

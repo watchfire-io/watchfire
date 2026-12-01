@@ -8,6 +8,7 @@ import { useFocusStore } from './stores/focus-store'
 // subscriber from task 0049 is the call site.
 import { useNotificationsStore } from './stores/notifications-store'
 import { useDigestStore } from './stores/digest-store'
+import { useDaemonStore } from './stores/daemon-store'
 import { isHomeWindow } from './lib/window-scope'
 import { MiniMonitor } from './views/MiniMonitor/MiniMonitor'
 import { Sidebar } from './components/Sidebar'
@@ -17,6 +18,7 @@ import { AddProjectWizard } from './views/AddProject/AddProjectWizard'
 import { ProjectView } from './views/ProjectView/ProjectView'
 import { GlobalSettings } from './views/Settings/GlobalSettings'
 import { UpdateBanner } from './components/UpdateBanner'
+import { DaemonOutdatedBanner } from './components/DaemonOutdatedBanner'
 import { DigestModal } from './components/digest/DigestModal'
 
 // Eagerly read the store so its factory runs at app load — that's where the
@@ -85,12 +87,39 @@ export default function App() {
   // so this (project) window surfaces the relevant tab/task. Reuses the same
   // requestFocus path as notification clicks.
   useEffect(() => {
-    window.watchfire.onProjectFocus(({ projectId, target, taskNumber }) => {
+    window.watchfire.onProjectFocus(({ projectId, target, taskNumber, sessionId, finishTask }) => {
       if (!projectId) return
       const t = target === 'tasks' || target === 'task' ? target : 'main'
-      requestFocus({ projectId, target: t, taskNumber: taskNumber || undefined })
+      requestFocus({
+        projectId,
+        target: t,
+        taskNumber: taskNumber || undefined,
+        // v11 — dashboard Sessions click-through.
+        sessionId: sessionId || undefined,
+        finishTask: finishTask || undefined
+      })
     })
   }, [requestFocus])
+
+  // v11 — read what the daemon can serve once connected, and again on every
+  // reconnect (it may have been restarted into a newer build). Retries while
+  // connected so one failed status call cannot leave the v11 surfaces hidden.
+  // Until this resolves the level is unknown and nothing v11 renders or fires.
+  const refreshDaemon = useDaemonStore((s) => s.refresh)
+  useEffect(() => {
+    if (!connected) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const attempt = async (): Promise<void> => {
+      const ok = await refreshDaemon()
+      if (!ok && !cancelled) timer = setTimeout(attempt, 3000)
+    }
+    void attempt()
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [connected, refreshDaemon])
 
   // Open the tray-driven focus stream when the daemon connects so a click
   // in the menu bar can route the GUI to a specific project / tab. The
@@ -188,6 +217,7 @@ export default function App() {
           view !== 'settings' && <div className="titlebar-drag h-8 shrink-0" />
         )}
         <UpdateBanner />
+        <DaemonOutdatedBanner />
 
         {/* Always render views so they stay mounted during disconnects */}
         {daemonShutdown ? (

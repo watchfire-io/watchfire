@@ -122,8 +122,9 @@ func (s *projectService) DeleteProject(_ context.Context, req *pb.ProjectId) (*e
 		}
 	}
 
-	// Stop any running agent before unregistering
-	_ = s.agentMgr.StopAgent(req.ProjectId)
+	// Stop every running agent of the project (v11: primary agent, run-all
+	// lanes and hand-started sessions) before unregistering
+	_ = s.agentMgr.StopProjectByUser(req.ProjectId)
 
 	err := s.manager.DeleteProject(req.ProjectId)
 	if err != nil {
@@ -230,8 +231,8 @@ func (s *projectService) ResetTaskNumbering(_ context.Context, req *pb.ProjectId
 // UnregisterProject drops the project from ~/.watchfire/projects.yaml.
 // The local .watchfire/ folder is left untouched.
 func (s *projectService) UnregisterProject(_ context.Context, req *pb.ProjectId) (*emptypb.Empty, error) {
-	// Stop any running agent before unregistering.
-	_ = s.agentMgr.StopAgent(req.ProjectId)
+	// Stop every running agent of the project before unregistering.
+	_ = s.agentMgr.StopProjectByUser(req.ProjectId)
 	if err := s.manager.UnregisterProject(req.ProjectId); err != nil {
 		return nil, err
 	}

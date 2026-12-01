@@ -6,6 +6,12 @@ import { useAppStore } from '../../stores/app-store'
 import { useProjectsStore } from '../../stores/projects-store'
 import { getProjectClient } from '../../lib/grpc-client'
 import { useToast } from '../../components/ui/Toast'
+import { useSessionsSupported } from '../../stores/daemon-store'
+import {
+  WORK_REPO_FINISH_ACTION,
+  WORK_REPO_WORKTREE_ROOT,
+  createProjectExtras
+} from '../../lib/workflow'
 import { StepProjectInfo } from './StepProjectInfo'
 import { StepAgent } from './StepAgent'
 import { StepGitConfig } from './StepGitConfig'
@@ -19,6 +25,11 @@ export interface WizardData {
   autoDeleteBranch: boolean
   autoStartTasks: boolean
   definition: string
+  // v11 — "Work repository (leave no trace)": hide .watchfire through
+  // .git/info/exclude and start with a PR finish action + external worktrees.
+  workRepo: boolean
+  finishAction: string
+  worktreeRoot: string
 }
 
 const STEPS = ['Project', 'Agent', 'Git Config', 'Definition']
@@ -50,8 +61,12 @@ export function AddProjectWizard() {
     autoMerge: true,
     autoDeleteBranch: true,
     autoStartTasks: true,
-    definition: ''
+    definition: '',
+    workRepo: false,
+    finishAction: WORK_REPO_FINISH_ACTION,
+    worktreeRoot: WORK_REPO_WORKTREE_ROOT
   })
+  const sessionsSupported = useSessionsSupported()
 
   const [agentStepValid, setAgentStepValid] = useState(false)
   const update = (partial: Partial<WizardData>) => setData((d) => ({ ...d, ...partial }))
@@ -102,7 +117,9 @@ export function AddProjectWizard() {
         autoMerge: data.autoMerge,
         autoDeleteBranch: data.autoDeleteBranch,
         autoStartTasks: data.autoStartTasks,
-        definition: data.definition
+        definition: data.definition,
+        // Empty unless the work-repository box is ticked on a v11 daemon.
+        ...createProjectExtras(data, sessionsSupported)
       })
       if (data.defaultAgent) {
         await client.updateProject({

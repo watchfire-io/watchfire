@@ -140,6 +140,43 @@ type Model struct {
 	// preReorderTasks captures m.tasks as it stood before the optimistic
 	// swap fired, so ReorderFailedMsg can restore the user's view exactly.
 	preReorderTasks []*pb.Task
+
+	// ── v11: sessions, finish actions, issue import ───────────────
+	//
+	// daemonAPILevel is DaemonStatus.api_level (11 on a v11 daemon, 0 on
+	// an older one); daemonStatusKnown is false until GetStatus answered.
+	// Every v11 surface is gated on v11() so the TUI behaves exactly like
+	// its v10 self against an old daemon.
+	daemonAPILevel    int32
+	daemonStatusKnown bool
+
+	// sessions is the latest SessionService.ListSessions for this project.
+	// sessionsSeq numbers the requests, sessionsApplied is the newest
+	// response installed, attachSeq the newest request issued before the
+	// current attach (older responses may not know the session yet).
+	sessions        []*pb.Session
+	sessionsSeq     int
+	sessionsApplied int
+	attachSeq       int
+
+	// attachedSessionID is the session the right-panel terminal follows;
+	// "" is the project's primary agent (the v10 behaviour). agentStatus
+	// above always describes the PRIMARY agent, whatever is attached.
+	attachedSessionID string
+	// streamGen is bumped whenever the terminal switches target; output
+	// from streams of an older generation is dropped.
+	streamGen int
+	// pollTickPending is true while a poll tick is scheduled, so a second
+	// poll loop is never started next to a live one.
+	pollTickPending bool
+
+	// confirmSessionID is the session behind the confirmStopSession prompt.
+	confirmSessionID string
+
+	// v11 overlays.
+	sessionForm *NewSessionForm
+	finishMenu  *FinishMenu
+	issueImport *IssueImport
 }
 
 // NewModel creates the initial TUI model.
@@ -184,7 +221,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.updateDimensions()
-		if m.connected && m.agentStatus != nil && m.agentStatus.IsRunning {
+		if m.connected && m.terminalTargetRunning() {
 			m.pendingResize = true
 			m.resizeDebounce = time.Now()
 			cmds = append(cmds, tea.Tick(resizeDebounceInterval, func(_ time.Time) tea.Msg {
@@ -197,7 +234,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.pendingResize && time.Since(m.resizeDebounce) >= 90*time.Millisecond {
 			m.pendingResize = false
 			rows, cols := m.ptyDimensions()
-			cmds = append(cmds, resizeAgentCmd(m.conn, m.projectID, rows, cols))
+			cmds = append(cmds, resizeAgentCmd(m.conn, m.projectID, m.attachedSessionID, rows, cols))
 		}
 		return m, tea.Batch(cmds...)
 
@@ -334,7 +371,7 @@ func (m Model) View() string {
 		var overlayContent string
 		switch m.activeOverlay {
 		case overlayHelp:
-			overlayContent = renderHelp(m.width)
+			overlayContent = renderHelp(m.width, m.v11())
 		case overlayQuickAdd:
 			if m.quickAddForm != nil {
 				overlayContent = m.quickAddForm.View()
@@ -392,6 +429,18 @@ func (m Model) View() string {
 				projectName = m.project.Name
 			}
 			overlayContent = renderBranchesOverlay(m.branches, projectName, width, time.Now())
+		case overlayNewSession:
+			if m.sessionForm != nil {
+				overlayContent = m.sessionForm.View()
+			}
+		case overlayFinishMenu:
+			if m.finishMenu != nil {
+				overlayContent = m.finishMenu.View(m.width - 10)
+			}
+		case overlayIssueImport:
+			if m.issueImport != nil {
+				overlayContent = m.issueImport.View(m.width - 8)
+			}
 		}
 		if overlayContent != "" {
 			view = renderOverlay(view, overlayContent, m.width, m.height)

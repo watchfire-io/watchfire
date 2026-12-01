@@ -26,11 +26,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
@@ -70,6 +72,11 @@ const (
 	sectionSecrets
 	sectionDanger
 	sectionCount
+	// sectionWorkflow (v11) is declared after sectionCount on purpose: it
+	// is not one of the always-present sections. It joins the sidebar
+	// (right after Automation) only once the daemon reports api_level >=
+	// 11 — see SettingsForm.sections.
+	sectionWorkflow
 )
 
 type settingsSectionDef struct {
@@ -87,6 +94,10 @@ var settingsSections = []settingsSectionDef{
 	{sectionSecrets, "Secrets"},
 	{sectionDanger, "Danger zone"},
 }
+
+// workflowSectionDef is the v11 Workflow section. It is kept out of
+// settingsSections so the v10 sidebar is untouched against an older daemon.
+var workflowSectionDef = settingsSectionDef{sectionWorkflow, "Workflow"}
 
 // settingsRowKind classifies a row so the View / key handler can branch
 // without stringly-typing on `Key`.
@@ -118,6 +129,9 @@ const (
 	rowKindDangerResetNumbering
 	rowKindDangerPruneBranches
 	rowKindDangerUnregister
+	// Workflow rows (v11). Every one of them saves the whole
+	// ProjectWorkflow block — see CurrentWorkflowConfig.
+	rowKindWorkflow
 )
 
 // SettingsField is a single row.
@@ -145,6 +159,9 @@ type SettingsField struct {
 	// McpClient is the stable client key ("claude-code", "codex", ...) a
 	// rowKindMcpClient row targets. Empty for every other row.
 	McpClient string
+	// EmptyHint replaces the "(inherit)" placeholder of an empty text row
+	// (the Workflow rows say what the empty value means instead).
+	EmptyHint string
 }
 
 // settingsPaneFocus tracks which side of the layout owns navigation.
@@ -204,6 +221,10 @@ type SettingsForm struct {
 	// mcpShowCustom expands the Custom row's copyable snippet block.
 	mcpShowCustom   bool
 	mcpSpinnerFrame int
+
+	// workflowEnabled (v11) adds the Workflow section + rows. Off until the
+	// daemon reports api_level >= 11.
+	workflowEnabled bool
 
 	// Loaded project snapshot (used for read-only / compute fields).
 	project *pb.Project
@@ -269,6 +290,11 @@ func (s *SettingsForm) rebuildRows() {
 		SettingsField{Section: sectionAutomation, Label: "Auto-delete branch", Key: "auto_delete_branch", BoolValue: p.AutoDeleteBranch, Type: fieldToggle},
 		SettingsField{Section: sectionAutomation, Label: "Auto-start tasks", Key: "auto_start_tasks", BoolValue: p.AutoStartTasks, Type: fieldToggle},
 	)
+
+	// ── Workflow (v11) ───────────────────────────────────────────
+	if s.workflowEnabled {
+		rows = append(rows, workflowRows(p.GetWorkflow())...)
+	}
 
 	// ── Notifications ────────────────────────────────────────────
 	muted := false
@@ -464,7 +490,7 @@ func (s *SettingsForm) MoveUp() {
 	if s.pane == settingsPaneSidebar {
 		if s.sidebarCursor > 0 {
 			s.sidebarCursor--
-			s.activeSec = settingsSections[s.sidebarCursor].ID
+			s.activeSec = s.sections()[s.sidebarCursor].ID
 			s.snapCursor()
 		}
 		return
@@ -487,9 +513,9 @@ func (s *SettingsForm) MoveDown() {
 		return
 	}
 	if s.pane == settingsPaneSidebar {
-		if s.sidebarCursor < len(settingsSections)-1 {
+		if s.sidebarCursor < len(s.sections())-1 {
 			s.sidebarCursor++
-			s.activeSec = settingsSections[s.sidebarCursor].ID
+			s.activeSec = s.sections()[s.sidebarCursor].ID
 			s.snapCursor()
 		}
 		return
@@ -638,6 +664,12 @@ func (s *SettingsForm) FinishEdit() EditOutcome {
 		if newVal != "" && !timeOfDayRegex.MatchString(newVal) {
 			return EditOutcome{Err: "invalid time (expected HH:MM)"}
 		}
+	case workflowKeyMaxParallel:
+		n, ok := parseMaxParallel(newVal)
+		if !ok {
+			return EditOutcome{Err: fmt.Sprintf("max parallel must be a number from 0 to %d", workflowMaxParallelLimit)}
+		}
+		newVal = strconv.Itoa(n)
 	}
 
 	if newVal == f.Value {
@@ -707,7 +739,7 @@ func (s *SettingsForm) ActivateSearch() bool {
 	}
 	hit := hits[s.searchCursor]
 	s.activeSec = hit.Section
-	for i, def := range settingsSections {
+	for i, def := range s.sections() {
 		if def.ID == hit.Section {
 			s.sidebarCursor = i
 			break
@@ -1020,6 +1052,9 @@ func (s *SettingsForm) rebuildPreservingCursor() {
 // ── Helpers ──────────────────────────────────────────────────────
 
 func sectionLabel(id settingsSectionID) string {
+	if id == workflowSectionDef.ID {
+		return workflowSectionDef.Label
+	}
 	for _, def := range settingsSections {
 		if def.ID == id {
 			return def.Label
@@ -1226,10 +1261,11 @@ func (s *SettingsForm) renderSearchHeader() string {
 
 func (s *SettingsForm) renderSidebar() string {
 	width := 18
-	rows := make([]string, 0, len(settingsSections)+1)
+	sections := s.sections()
+	rows := make([]string, 0, len(sections)+1)
 	header := lipgloss.NewStyle().Bold(true).Foreground(colorCyan).Render("Sections")
 	rows = append(rows, lipgloss.NewStyle().Width(width).Render(header))
-	for i, def := range settingsSections {
+	for i, def := range sections {
 		marker := "  "
 		if i == s.sidebarCursor {
 			marker = "▸ "
@@ -1248,7 +1284,11 @@ func (s *SettingsForm) renderSidebar() string {
 }
 
 func (s *SettingsForm) renderFieldsPane() string {
-	def := settingsSections[s.sidebarCursor]
+	sections := s.sections()
+	if s.sidebarCursor < 0 || s.sidebarCursor >= len(sections) {
+		s.sidebarCursor = 0
+	}
+	def := sections[s.sidebarCursor]
 	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(colorCyan)
 	lines := []string{headerStyle.Render(def.Label)}
 
@@ -1297,7 +1337,11 @@ func (s *SettingsForm) renderFieldsPane() string {
 			if s.editing && idx == s.cursor {
 				val = s.input.View()
 			} else if f.Value == "" {
-				val = lipgloss.NewStyle().Foreground(colorDim).Render("(inherit)")
+				hint := "(inherit)"
+				if f.EmptyHint != "" {
+					hint = f.EmptyHint
+				}
+				val = lipgloss.NewStyle().Foreground(colorDim).Render(hint)
 			} else {
 				val = settingsValueStyle.Render(f.Value)
 			}
@@ -1472,6 +1516,176 @@ func mcpDetailBlock(text string, style lipgloss.Style, width int) []string {
 	out := make([]string, 0, len(raw))
 	for _, line := range raw {
 		out = append(out, indented.Render(line))
+	}
+	return out
+}
+
+// ── Workflow section (v11) ───────────────────────────────────────────
+
+// Workflow row keys. Each maps onto one ProjectWorkflow field.
+const (
+	workflowKeyFinishAction   = "workflow_finish_action"
+	workflowKeyPRDraft        = "workflow_pr_draft"
+	workflowKeyBaseRef        = "workflow_base_ref"
+	workflowKeyBranchTemplate = "workflow_branch_template"
+	workflowKeyPushRemote     = "workflow_push_remote"
+	workflowKeyPRBaseRepo     = "workflow_pr_base_repo"
+	workflowKeyPRBaseBranch   = "workflow_pr_base_branch"
+	workflowKeyWorktreeRoot   = "workflow_worktree_root"
+	workflowKeySetupCommand   = "workflow_setup_command"
+	workflowKeyMaxParallel    = "workflow_max_parallel"
+)
+
+// workflowMaxParallelLimit is the highest run-all lane count the daemon
+// accepts for a project.
+const workflowMaxParallelLimit = 16
+
+// finishActionCycleOptions are the project-level finish actions. The empty
+// value is the v10 path driven by the Automation toggles.
+func finishActionCycleOptions() []CycleOption {
+	opts := []CycleOption{{Value: "", Display: "Legacy (auto-merge settings)"}}
+	for _, v := range finishCycleValues {
+		opts = append(opts, CycleOption{Value: v, Display: finishActionLabel(v)})
+	}
+	return opts
+}
+
+// workflowRows builds the Workflow section from a project's block (nil =
+// nothing configured).
+func workflowRows(w *pb.ProjectWorkflow) []SettingsField {
+	finishOpts := finishActionCycleOptions()
+	finishIdx := -1
+	for i, o := range finishOpts {
+		if o.Value == w.GetFinishAction() {
+			finishIdx = i
+			break
+		}
+	}
+	// A value this build does not know is kept as its own option, so
+	// saving another field never rewrites it.
+	if finishIdx < 0 {
+		finishOpts = append(finishOpts, CycleOption{Value: w.GetFinishAction(), Display: w.GetFinishAction()})
+		finishIdx = len(finishOpts) - 1
+	}
+	text := func(label, key, value, emptyHint string) SettingsField {
+		return SettingsField{
+			Section: sectionWorkflow, Kind: rowKindWorkflow, Type: fieldText,
+			Label: label, Key: key, Value: value, EmptyHint: emptyHint,
+		}
+	}
+	return []SettingsField{
+		{Section: sectionWorkflow, Kind: rowKindWorkflow, Type: fieldCycle, Label: "Finish action", Key: workflowKeyFinishAction, CycleOptions: finishOpts, CycleIndex: finishIdx},
+		{Section: sectionWorkflow, Kind: rowKindWorkflow, Type: fieldToggle, Label: "PR as draft", Key: workflowKeyPRDraft, BoolValue: w.GetPrDraft()},
+		text("Base ref", workflowKeyBaseRef, w.GetBaseRef(), "(current HEAD)"),
+		text("Branch template", workflowKeyBranchTemplate, w.GetBranchTemplate(), "(default naming)"),
+		text("Push remote", workflowKeyPushRemote, w.GetPushRemote(), "(origin)"),
+		text("PR base repo", workflowKeyPRBaseRepo, w.GetPrBaseRepo(), "(push remote's repo)"),
+		text("PR base branch", workflowKeyPRBaseBranch, w.GetPrBaseBranch(), "(derived)"),
+		text("Worktree root", workflowKeyWorktreeRoot, w.GetWorktreeRoot(), "(.watchfire/worktrees)"),
+		text("Setup command", workflowKeySetupCommand, w.GetSetupCommand(), "(none)"),
+		text("Max parallel", workflowKeyMaxParallel, strconv.Itoa(int(w.GetMaxParallel())), ""),
+	}
+}
+
+// parseMaxParallel validates the Max parallel field: a whole number from 0
+// to workflowMaxParallelLimit. Empty means 0 (one at a time).
+func parseMaxParallel(v string) (int, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > workflowMaxParallelLimit {
+		return 0, false
+	}
+	return n, true
+}
+
+// sections returns the sidebar's sections: the v10 list, with Workflow
+// inserted after Automation when the daemon supports it.
+func (s *SettingsForm) sections() []settingsSectionDef {
+	if !s.workflowEnabled {
+		return settingsSections
+	}
+	out := make([]settingsSectionDef, 0, len(settingsSections)+1)
+	for _, def := range settingsSections {
+		out = append(out, def)
+		if def.ID == sectionAutomation {
+			out = append(out, workflowSectionDef)
+		}
+	}
+	return out
+}
+
+// SetWorkflowEnabled shows or hides the v11 Workflow section. The focused
+// section keeps focus across the change; if it was Workflow and that is
+// going away, focus returns to General.
+func (s *SettingsForm) SetWorkflowEnabled(enabled bool) {
+	if s.workflowEnabled == enabled {
+		return
+	}
+	if s.editing {
+		s.CancelEdit()
+	}
+	s.workflowEnabled = enabled
+	if !enabled && s.activeSec == sectionWorkflow {
+		s.activeSec = sectionGeneral
+	}
+	s.sidebarCursor = 0
+	for i, def := range s.sections() {
+		if def.ID == s.activeSec {
+			s.sidebarCursor = i
+			break
+		}
+	}
+	if s.project != nil {
+		s.rebuildPreservingCursor()
+	}
+}
+
+// WorkflowEnabled reports whether the Workflow section is shown.
+func (s *SettingsForm) WorkflowEnabled() bool { return s.workflowEnabled }
+
+// CurrentWorkflowConfig returns the complete ProjectWorkflow block as the
+// form currently shows it. UpdateProjectRequest.workflow REPLACES the
+// stored block, so every save sends all of it: the loaded block is cloned
+// (keeping any field this build does not render) and each Workflow row is
+// written over it.
+func (s *SettingsForm) CurrentWorkflowConfig() *pb.ProjectWorkflow {
+	out := &pb.ProjectWorkflow{}
+	if s.project != nil && s.project.Workflow != nil {
+		out = proto.Clone(s.project.Workflow).(*pb.ProjectWorkflow)
+	}
+	for _, r := range s.rows {
+		if r.Kind != rowKindWorkflow {
+			continue
+		}
+		switch r.Key {
+		case workflowKeyFinishAction:
+			if r.CycleIndex >= 0 && r.CycleIndex < len(r.CycleOptions) {
+				out.FinishAction = r.CycleOptions[r.CycleIndex].Value
+			}
+		case workflowKeyPRDraft:
+			out.PrDraft = r.BoolValue
+		case workflowKeyBaseRef:
+			out.BaseRef = r.Value
+		case workflowKeyBranchTemplate:
+			out.BranchTemplate = r.Value
+		case workflowKeyPushRemote:
+			out.PushRemote = r.Value
+		case workflowKeyPRBaseRepo:
+			out.PrBaseRepo = r.Value
+		case workflowKeyPRBaseBranch:
+			out.PrBaseBranch = r.Value
+		case workflowKeyWorktreeRoot:
+			out.WorktreeRoot = r.Value
+		case workflowKeySetupCommand:
+			out.SetupCommand = r.Value
+		case workflowKeyMaxParallel:
+			if n, ok := parseMaxParallel(r.Value); ok {
+				out.MaxParallel = int32(n)
+			}
+		}
 	}
 	return out
 }

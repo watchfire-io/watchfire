@@ -8,6 +8,8 @@ import { Select, type SelectOption } from '../../../components/ui/Select'
 import { useTasksStore } from '../../../stores/tasks-store'
 import { useProjectsStore } from '../../../stores/projects-store'
 import { useAgentsStore } from '../../../stores/agents-store'
+import { useSessionsSupported } from '../../../stores/daemon-store'
+import { normalizeTaskFinish, taskFinishOptions } from '../../../lib/finish-actions'
 import { useToast } from '../../../components/ui/Toast'
 import { InspectTab } from '../../../components/task/InspectTab'
 import { cn } from '../../../lib/utils'
@@ -53,6 +55,9 @@ export function TaskModal({ open, onClose, projectId, task }: Props) {
   const [criteria, setCriteria] = useState('')
   const [status, setStatus] = useState<'draft' | 'ready'>('draft')
   const [agent, setAgent] = useState('')
+  // v11 — per-task finish action override; '' = project default.
+  const [finish, setFinish] = useState('')
+  const sessionsSupported = useSessionsSupported()
   const [saving, setSaving] = useState(false)
   const [tab, setTab] = useState<DetailTab>(() => initialDetailTab(task))
 
@@ -70,6 +75,7 @@ export function TaskModal({ open, onClose, projectId, task }: Props) {
       setCriteria(task.acceptanceCriteria)
       setStatus(task.status === 'ready' ? 'ready' : 'draft')
       setAgent(task.agent ?? '')
+      setFinish(normalizeTaskFinish(task.finish))
       setTab(initialDetailTab(task))
     } else if (!open) {
       setTitle('')
@@ -77,6 +83,7 @@ export function TaskModal({ open, onClose, projectId, task }: Props) {
       setCriteria('')
       setStatus('draft')
       setAgent('')
+      setFinish('')
       setTab('edit')
     }
   }, [task?.taskNumber, open])
@@ -91,14 +98,18 @@ export function TaskModal({ open, onClose, projectId, task }: Props) {
           prompt: prompt.trim(),
           acceptanceCriteria: criteria.trim(),
           status,
-          agent
+          agent,
+          // Only when the user actually changed it — an override this select
+          // does not know (hand-edited YAML) is never silently cleared.
+          ...(sessionsSupported && finish !== normalizeTaskFinish(task.finish) ? { finish } : {})
         })
         toast('Task updated', 'success')
       } else {
         await createTask(projectId, title.trim(), prompt.trim(), {
           acceptanceCriteria: criteria.trim(),
           status,
-          agent
+          agent,
+          ...(sessionsSupported ? { finish } : {})
         })
         toast('Task created', 'success')
       }
@@ -246,6 +257,15 @@ export function TaskModal({ open, onClose, projectId, task }: Props) {
             onChange={setAgent}
             disabled={!agentsLoaded}
           />
+
+          {sessionsSupported && (
+            <Select
+              label="When done"
+              value={finish}
+              options={taskFinishOptions(project?.workflow?.finishAction)}
+              onChange={setFinish}
+            />
+          )}
         </div>
       )}
     </SlidePanel>

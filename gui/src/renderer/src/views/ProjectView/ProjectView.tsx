@@ -22,10 +22,17 @@ import { useIntegrationsStore } from '../../stores/integrations-store'
 import { OpenInIDEButton } from './OpenInIDEButton'
 import { ExportPill } from '../../components/ExportPill'
 import { RunStatusLine } from './RunStatusLine'
+import { useSessionsStore } from '../../stores/sessions-store'
+import { useSessionsSupported } from '../../stores/daemon-store'
 
 // v8 Inferno: the reference region (Tasks/Definition/etc.) now lives in the
 // RIGHT pane; the agent chat/terminal is the primary LEFT pane.
 type RefTab = 'tasks' | 'definition' | 'insights' | 'secrets' | 'trash' | 'settings'
+
+// v11 — the last focus request whose session routing was applied. Module
+// scope so a ProjectView remount (navigating away and back) does not replay
+// a stale attach.
+let lastSessionFocusId = 0
 
 // v10 Torch (task 0148): the six reference surfaces are split by visit
 // frequency — Tasks/Definition/Insights are the daily working set and keep
@@ -114,6 +121,35 @@ export function ProjectView() {
       setChatFocus(false)
     }
   }, [focusRequest, projectId])
+
+  // v11 — sessions. Polled on the same 2 s cadence ChatTab polls the agent
+  // status, from here because ProjectView is the one surface that is mounted
+  // for the whole life of the project view (the Sessions group and the chat
+  // tab both come and go). Never runs against a pre-v11 daemon.
+  const sessionsSupported = useSessionsSupported()
+  const fetchSessions = useSessionsStore((s) => s.fetchProject)
+  const attachSession = useSessionsStore((s) => s.attach)
+  const selectFinish = useSessionsStore((s) => s.selectFinish)
+  useEffect(() => {
+    if (!projectId || !sessionsSupported) return
+    void fetchSessions(projectId)
+    const interval = setInterval(() => void fetchSessions(projectId), 2000)
+    return () => clearInterval(interval)
+  }, [projectId, sessionsSupported, fetchSessions])
+
+  // v11 — dashboard Sessions click-through: attach the terminal to the
+  // requested session, or select the waiting work so its finish bar shows.
+  useEffect(() => {
+    if (!focusRequest || focusRequest.projectId !== projectId || !projectId) return
+    if (focusRequest.id <= lastSessionFocusId) return
+    lastSessionFocusId = focusRequest.id
+    if (focusRequest.sessionId) {
+      attachSession(projectId, focusRequest.sessionId)
+    } else if (focusRequest.finishTask && focusRequest.finishTask > 0) {
+      attachSession(projectId, '')
+      selectFinish(projectId, focusRequest.finishTask)
+    }
+  }, [focusRequest, projectId, attachSession, selectFinish])
 
   // Open the project Settings surface from anywhere — including chat-focus,
   // where the reference region is collapsed: expand it to the Settings tab.

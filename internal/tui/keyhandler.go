@@ -62,7 +62,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	case msg.Type == tea.KeyCtrlC:
 		// Ctrl+C: quit when left panel focused or no agent running.
 		// When right panel focused + agent running, fall through to terminal handler.
-		if m.focusedPanel == 0 || m.agentStatus == nil || !m.agentStatus.IsRunning {
+		// "Agent" here is whatever the terminal follows: the primary agent,
+		// or the attached session (v11).
+		if m.focusedPanel == 0 || !m.terminalTargetRunning() {
 			if m.agentStatus != nil && m.agentStatus.IsRunning {
 				m.confirmMode = confirmQuit
 				return nil
@@ -123,6 +125,13 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 
 	case key.Matches(msg, globalKeys.Branches):
 		return m.openBranchesOverlay()
+
+	// v11 — quick switch between the primary agent and running sessions.
+	// Only claimed on a v11 daemon; otherwise the keys fall through.
+	case m.v11() && key.Matches(msg, sessionKeys.GlobalNext):
+		return m.cycleSession(+1)
+	case m.v11() && key.Matches(msg, sessionKeys.GlobalPrev):
+		return m.cycleSession(-1)
 	}
 
 	// Tab switching (only when left panel focused and not in terminal)
@@ -251,6 +260,14 @@ func (m *Model) handleTaskListKey(msg tea.KeyMsg) tea.Cmd {
 	if msg.Type == tea.KeyRunes && string(msg.Runes) == "/" {
 		m.taskList.StartSearch()
 		return nil
+	}
+
+	// v11 — session rows, finish menu, new session, issue import. Not
+	// reachable against an older daemon.
+	if m.v11() {
+		if cmd, handled := m.handleSessionKey(msg); handled {
+			return cmd
+		}
 	}
 
 	switch {
@@ -494,6 +511,8 @@ func (m *Model) dispatchSettingsToggle(key string, value interface{}, kind setti
 	case rowKindIntegGitHub:
 		v, _ := value.(bool)
 		return setGitHubAutoPRScopeCmd(m.conn, m.projectID, v)
+	case rowKindWorkflow:
+		return m.saveWorkflowCmd()
 	}
 	// Generic toggle / cycle — sandbox / status / agent / auto-* / etc.
 	return updateProjectCmd(m.conn, m.projectID, map[string]interface{}{key: value})
@@ -513,6 +532,8 @@ func (m *Model) dispatchSettingsEdit(out EditOutcome) tea.Cmd {
 		return setProjectIntegrationBindingsCmd(m.conn, m.projectID, out.Value, m.currentDiscordGuildBinding())
 	case rowKindIntegDiscordGuild:
 		return setProjectIntegrationBindingsCmd(m.conn, m.projectID, m.currentSlackChannelBinding(), out.Value)
+	case rowKindWorkflow:
+		return m.saveWorkflowCmd()
 	}
 	return updateProjectCmd(m.conn, m.projectID, map[string]interface{}{out.Key: out.Value})
 }
@@ -551,6 +572,15 @@ func (m *Model) maybeStartSettingsAction() tea.Cmd {
 	return nil
 }
 
+// saveWorkflowCmd writes the Workflow section (v11). UpdateProject replaces
+// the project's whole workflow block, so the complete block as the form now
+// shows it is sent — never just the field that changed.
+func (m *Model) saveWorkflowCmd() tea.Cmd {
+	return updateProjectCmd(m.conn, m.projectID, map[string]interface{}{
+		"workflow": m.settingsForm.CurrentWorkflowConfig(),
+	})
+}
+
 // currentSlackChannelBinding returns the Slack channel value from the
 // currently-loaded project. Used by dispatchSettingsEdit to send a
 // complete bindings payload when the user only edits one of the two
@@ -573,7 +603,7 @@ func (m *Model) handleTerminalKey(msg tea.KeyMsg) tea.Cmd {
 	// Check for resume on issue
 	if m.currentIssue != nil && m.currentIssue.IssueType != "" {
 		if key.Matches(msg, terminalKeys.Resume) {
-			return resumeAgentCmd(m.conn, m.projectID)
+			return resumeAgentCmd(m.conn, m.projectID, m.attachedSessionID)
 		}
 	}
 
@@ -621,8 +651,9 @@ func (m *Model) handleTerminalKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
-	// Forward all other input to agent
-	if m.agentStatus != nil && m.agentStatus.IsRunning && m.conn != nil {
+	// Forward all other input to the agent the terminal follows — the
+	// primary agent, or the attached session (v11).
+	if m.terminalTargetRunning() && m.conn != nil {
 		var data []byte
 		switch msg.Type {
 		case tea.KeyEnter:
@@ -662,9 +693,9 @@ func (m *Model) handleTerminalKey(msg tea.KeyMsg) tea.Cmd {
 			// Batch tea.ClearScreen with the input so the next View() does
 			// the same full repaint without the user having to resize.
 			if msg.Type == tea.KeyCtrlC {
-				return tea.Batch(sendInputCmd(m.conn, m.projectID, data), tea.ClearScreen)
+				return tea.Batch(sendInputCmd(m.conn, m.projectID, m.attachedSessionID, data), tea.ClearScreen)
 			}
-			return sendInputCmd(m.conn, m.projectID, data)
+			return sendInputCmd(m.conn, m.projectID, m.attachedSessionID, data)
 		}
 	}
 	return nil
@@ -725,6 +756,14 @@ func (m *Model) handleConfirmKey(msg tea.KeyMsg) tea.Cmd {
 		case confirmStop:
 			m.confirmMode = confirmNone
 			return stopAgentCmd(m.conn, m.projectID)
+		case confirmStopSession:
+			m.confirmMode = confirmNone
+			sessionID := m.confirmSessionID
+			m.confirmSessionID = ""
+			if sessionID == "" || m.conn == nil {
+				return nil
+			}
+			return stopSessionCmd(m.conn, m.projectID, sessionID)
 		case confirmDeleteLog:
 			m.confirmMode = confirmNone
 			logID := m.confirmLogID
@@ -786,6 +825,7 @@ func (m *Model) handleConfirmKey(msg tea.KeyMsg) tea.Cmd {
 	case key.Matches(msg, confirmKeys.No), key.Matches(msg, confirmKeys.Cancel):
 		m.confirmMode = confirmNone
 		m.confirmLogID = ""
+		m.confirmSessionID = ""
 	}
 	return nil
 }
@@ -825,6 +865,15 @@ func (m *Model) handleOverlayKey(msg tea.KeyMsg) tea.Cmd {
 
 	case overlayBranches:
 		return m.handleBranchesKey(msg)
+
+	case overlayNewSession:
+		return m.handleNewSessionKey(msg)
+
+	case overlayFinishMenu:
+		return m.handleFinishMenuKey(msg)
+
+	case overlayIssueImport:
+		return m.handleIssueImportKey(msg)
 	}
 	return nil
 }
@@ -1530,6 +1579,17 @@ func (m *Model) handleTaskFormKey(msg tea.KeyMsg) tea.Cmd {
 	if m.taskForm.FocusIndex() == taskFormFocusStatus {
 		if msg.Type == tea.KeySpace || msg.Type == tea.KeyEnter {
 			m.taskForm.ToggleStatus()
+		}
+		return nil
+	}
+
+	// Finish cycler (v11): same keys as the agent cycler.
+	if m.taskForm.FocusIndex() == taskFormFocusFinish {
+		switch msg.Type {
+		case tea.KeySpace, tea.KeyEnter, tea.KeyRight:
+			m.taskForm.CycleFinishNext()
+		case tea.KeyLeft:
+			m.taskForm.CycleFinishPrev()
 		}
 		return nil
 	}

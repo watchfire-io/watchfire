@@ -38,11 +38,16 @@ type AgentStatusMsg struct {
 // of the visible grid.
 type RawOutputMsg struct {
 	Data []byte
+	// Gen is the stream generation the chunk belongs to (v11). The model
+	// bumps its generation whenever the terminal switches to another
+	// session; chunks from an older stream are dropped.
+	Gen int
 }
 
 // AgentIssueMsg carries an agent issue notification.
 type AgentIssueMsg struct {
 	Issue *pb.AgentIssue
+	Gen   int // stream generation, see RawOutputMsg.Gen
 }
 
 // TasksBatchCreatedMsg signals a quick-add batch was created (v10 Torch).
@@ -82,7 +87,9 @@ type AgentStartFailedMsg struct {
 type AgentStoppedMsg struct{}
 
 // ScreenEndedMsg signals the screen subscription stream ended.
-type ScreenEndedMsg struct{}
+type ScreenEndedMsg struct {
+	Gen int // stream generation, see RawOutputMsg.Gen
+}
 
 // RetrofitCandidatesMsg carries the folded-task count after a
 // retrofit-definition session ends (v10 Torch). Count > 0 arms the
@@ -275,4 +282,54 @@ type OAuthHelloPostedMsg struct {
 	Provider pb.OAuthProvider
 	OK       bool
 	Message  string
+}
+
+// DaemonStatusMsg carries DaemonService.GetStatus, fetched once per
+// connection: the update notice plus the daemon's api_level, which gates
+// every v11 surface (sessions, finish actions, workflow settings, issue
+// import) so the TUI keeps working against an older daemon.
+type DaemonStatusMsg struct {
+	Status *pb.DaemonStatus
+}
+
+// SessionsLoadedMsg carries SessionService.ListSessions for this project
+// (v11). Seq is the request's sequence number.
+type SessionsLoadedMsg struct {
+	Sessions []*pb.Session
+	Seq      int
+}
+
+// SessionStartedMsg carries the result of StartSession (new or resumed).
+type SessionStartedMsg struct {
+	Session *pb.Session
+	Err     error
+}
+
+// SessionStoppedMsg carries the result of StopSession.
+type SessionStoppedMsg struct {
+	SessionID string
+	Err       error
+}
+
+// SessionFinishedMsg carries the result of FinishSession. Err means the
+// action was not carried out and the work is still waiting.
+type SessionFinishedMsg struct {
+	TaskNumber int32
+	Action     string
+	Task       *pb.Task
+	Err        error
+}
+
+// GitHubIssuesLoadedMsg carries TaskService.ListGitHubIssues for the
+// import overlay. Seq drops responses for a superseded filter.
+type GitHubIssuesLoadedMsg struct {
+	List *pb.GitHubIssueList
+	Seq  int
+	Err  error
+}
+
+// GitHubIssuesImportedMsg carries TaskService.ImportGitHubIssues.
+type GitHubIssuesImportedMsg struct {
+	Resp *pb.ImportGitHubIssuesResponse
+	Err  error
 }

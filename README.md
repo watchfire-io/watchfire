@@ -99,6 +99,61 @@ Pair a Telegram bot with your daemon and run Watchfire from your phone: check st
 
 ---
 
+## Sessions, worktrees and finish actions
+
+Watchfire can run several agents side by side in one project, each in its own git worktree, and lets you choose what happens to the work at the end. Nothing here is on by default: a project that sets none of these options behaves exactly as before.
+
+**Run several things at once**
+
+```bash
+watchfire session new "fix the flaky login test"   # an agent in its own worktree, next to whatever else runs
+watchfire session list                             # running sessions + work waiting for a decision
+watchfire session attach 2                         # Ctrl+] detaches and leaves it running
+watchfire run all --parallel 3                     # work through the task queue in three sessions
+watchfire run 12 --alongside                       # run one queue task next to the running agent
+```
+
+**Choose how work finishes**
+
+| Finish action | What Watchfire does |
+|---------------|---------------------|
+| `ask` | Keeps the branch and worktree and waits for you |
+| `pr` | Commits, pushes the branch, opens a pull request |
+| `push` | Commits and pushes the branch |
+| `merge` | Merges into the branch checked out in the project |
+| `keep_branch` | Commits, removes the worktree, keeps the branch |
+| `keep_worktree` | Commits and leaves everything in place |
+
+Set a default per project (`watchfire workflow --finish pr`), override it per task, or decide when the work is done:
+
+```bash
+watchfire session finish 7 --pr          # or --push, --merge, --keep-branch, --keep-worktree, --discard
+```
+
+If a pull request or push cannot be completed, Watchfire keeps the branch and tells you. It never falls back to merging into your checkout.
+
+**Use it on a repository you do not own**
+
+```bash
+watchfire init --work-repo
+watchfire workflow --base upstream/main --push-remote fork --pr-base owner/repo \
+                   --branch-template "{slug}" --setup "npm ci" --max-parallel 3
+```
+
+`--work-repo` leaves no trace in the repository (`.watchfire/` is hidden through `.git/info/exclude`, no commit is made), keeps worktrees under `~/.watchfire/worktrees`, and finishes by opening a pull request. Branches start from the freshly fetched base ref, your checkout and any uncommitted work in it are never touched, and the setup command runs once in each new worktree before the agent starts. Each session gets `WATCHFIRE_SESSION_SLOT` (1, 2, 3, …) in its environment for port offsets.
+
+**Turn GitHub issues into tasks**
+
+```bash
+watchfire task import --label bug --assignee @me    # list matching issues and pick
+watchfire task import 412 415 --ready               # import specific issues
+watchfire run all --parallel 3                      # then let the agents work through them
+```
+
+Imported tasks are drafts by default, so you can read them before an agent acts on text written by someone else. With the `pr` finish action the pull request closes the issue. Import uses the `gh` CLI's login.
+
+---
+
 ## Supervise from Telegram
 
 Watchfire ships a built-in Telegram bridge: pair your own bot with the daemon

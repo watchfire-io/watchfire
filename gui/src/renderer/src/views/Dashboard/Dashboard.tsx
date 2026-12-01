@@ -24,6 +24,7 @@ import { FilterChips } from './FilterChips'
 import { StatusBar } from './StatusBar'
 import { InsightsRollupCard } from './InsightsRollupCard'
 import { NeedsAttentionPanel } from './NeedsAttentionPanel'
+import { SessionsPanel } from './SessionsPanel'
 import { ExportPill } from '../../components/ExportPill'
 import { useOpenProjectWindows } from '../../hooks/useOpenProjectWindows'
 import { useGlobalInsights } from '../../hooks/useGlobalInsights'
@@ -200,6 +201,11 @@ export function Dashboard() {
         </div>
         <div className="mb-4">
           <NeedsAttentionPanel />
+        </div>
+        {/* v11 — cross-project sessions. Renders nothing (not even its
+            margin) when there are none or the daemon predates sessions. */}
+        <div className="empty:hidden mb-4">
+          <SessionsPanel />
         </div>
         <div className="mb-4">
           <InsightsRollupCard

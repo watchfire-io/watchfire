@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	pb "github.com/watchfire-io/watchfire/proto"
 )
 
 // confirmMode values.
@@ -21,6 +23,7 @@ const (
 	confirmSettingsPruneBranches  = 9
 	confirmSettingsUnregister     = 10
 	confirmRetrofitArchive        = 11
+	confirmStopSession            = 12 // v11 — stop one additional session
 )
 
 func renderStatusBar(m *Model, width int) string {
@@ -49,6 +52,13 @@ func renderStatusBar(m *Model, width int) string {
 			"Stop agent? (y/n)",
 			width,
 		)
+	}
+	if m.confirmMode == confirmStopSession {
+		label := "Stop this session? Its worktree and branch are kept. (y/n)"
+		if m.confirmTaskNum > 0 {
+			label = fmt.Sprintf("Stop session #%04d? Its worktree and branch are kept. (y/n)", m.confirmTaskNum)
+		}
+		return renderConfirmBar(label, width)
 	}
 	if m.confirmMode == confirmDeleteLog {
 		return renderConfirmBar(
@@ -129,6 +139,16 @@ func renderStatusBar(m *Model, width int) string {
 			fmt.Sprintf("⬆ v%s available", m.updateVersion),
 		) + "  "
 	}
+	// v11 — the daemon answered with an older api level: sessions, finish
+	// actions, workflow settings and issue import stay hidden until it is
+	// restarted on the current build.
+	if m.daemonOutdated() {
+		right += lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render(daemonOutdatedNote) + "  "
+	}
+	// v11 — which session the terminal is following, when not the primary.
+	if m.attachedSessionID != "" {
+		right += lipgloss.NewStyle().Foreground(colorCyan).Bold(true).Render(m.attachedSessionNote()) + "  "
+	}
 	if m.connected {
 		right += lipgloss.NewStyle().Foreground(colorGreen).Render("● Connected") + " "
 	} else {
@@ -149,7 +169,15 @@ type hint struct {
 }
 
 func getKeyHints(m *Model) string {
-	if m.activeOverlay != overlayNone {
+	switch m.activeOverlay {
+	case overlayNone:
+	case overlayNewSession:
+		return keyHint("Enter", "start") + "  " + keyHint("Esc", "cancel")
+	case overlayFinishMenu:
+		return keyHint("Enter", "run") + "  " + keyHint("Esc", "cancel")
+	case overlayIssueImport:
+		return keyHint("Space", "select") + "  " + keyHint("Enter", "import") + "  " + keyHint("Esc", "close")
+	default:
 		return keyHint("Ctrl+s", "save") + "  " + keyHint("Esc", "cancel")
 	}
 
@@ -187,6 +215,23 @@ func getKeyHints(m *Model) string {
 				hint{"d", "done"},
 				hint{"x", "delete"},
 			)
+			// v11 — a session row has its own verbs; otherwise the new
+			// keys trail the v10 ones (and are the first to be dropped
+			// on a narrow terminal). Hidden against an older daemon.
+			if m.v11() {
+				if s := m.taskList.SelectedSession(); s != nil {
+					context = sessionRowHints(s, m.attachedSessionID != "")
+				} else {
+					if m.attachedSessionID != "" {
+						context = append(context, hint{"Esc", "primary"})
+					}
+					context = append(context,
+						hint{"n", "session"},
+						hint{"f", "finish"},
+						hint{"g", "issues"},
+					)
+				}
+			}
 		case 1: // Definition
 			context = []hint{{"e", "edit in $EDITOR"}, {"r", "retrofit"}}
 		case 2: // Settings
@@ -348,4 +393,44 @@ func renderTextSelectBar(width int) string {
 		Bold(true).
 		Width(width).
 		Render(" ▎TEXT SELECT — drag to select · Ctrl+T to resume mouse")
+}
+
+// daemonOutdatedNote is the one-line status-bar note shown when the daemon
+// reports an api level older than this TUI.
+const daemonOutdatedNote = "⚠ daemon older than TUI — restart it"
+
+// attachedSessionNote names the session the terminal follows.
+func (m *Model) attachedSessionNote() string {
+	s := m.runningSession(m.attachedSessionID)
+	if s == nil {
+		return "⧉ session"
+	}
+	if s.TaskNumber > 0 {
+		return fmt.Sprintf("⧉ session #%04d", s.TaskNumber)
+	}
+	if s.Slot > 0 {
+		return fmt.Sprintf("⧉ session (slot %d)", s.Slot)
+	}
+	return "⧉ session"
+}
+
+// sessionRowHints are the status-bar hints while a Sessions-group row is
+// selected.
+func sessionRowHints(s *pb.Session, attached bool) []hint {
+	var hints []hint
+	switch {
+	case s.IsRunning:
+		hints = append(hints, hint{"Enter", "attach"}, hint{"S", "stop"})
+	case sessionCanResume(s):
+		hints = append(hints, hint{"Enter", "finish"}, hint{"s", "resume"})
+	default:
+		hints = append(hints, hint{"Enter", "finish"})
+	}
+	if s.IsRunning && sessionCanFinish(s) {
+		hints = append(hints, hint{"f", "finish"})
+	}
+	if attached {
+		hints = append(hints, hint{"Esc", "primary"})
+	}
+	return append(hints, hint{"[ ]", "switch"}, hint{"n", "session"})
 }

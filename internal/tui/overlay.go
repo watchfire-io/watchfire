@@ -21,6 +21,9 @@ const (
 	overlayIntegrations    = 9  // v7.0 Relay integrations settings overlay
 	overlayBranches        = 10 // v6 Branches list / merge / delete / prune overlay
 	overlayQuickAdd        = 11 // v10 Torch quick-add batch task creation overlay
+	overlayNewSession      = 12 // v11 new hand-started session (one prompt field)
+	overlayFinishMenu      = 13 // v11 finish-action menu for a session / task
+	overlayIssueImport     = 14 // v11 GitHub issue import checklist
 )
 
 // renderOverlay renders an overlay centered on top of the base view.

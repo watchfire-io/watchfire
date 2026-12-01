@@ -56,6 +56,21 @@ var helpSections = []helpSection{
 		},
 	},
 	{
+		// v11 — needs a daemon with api_level >= 11; hidden otherwise.
+		title: helpSessionsTitle,
+		keys: []helpKey{
+			{"n", "New session (own worktree, optional prompt)"},
+			{"Enter", "Attach terminal to session · finish menu if waiting"},
+			{"Esc", "Back to the primary agent"},
+			{"] / [", "Next / previous running session"},
+			{"Ctrl+n/p", "Next / previous session (works in the terminal too)"},
+			{"S", "Stop the selected session"},
+			{"s", "Resume a stopped session · run task alongside (workflow projects)"},
+			{"f", "Finish menu (PR, push, merge, keep, discard)"},
+			{"g", "Import GitHub issues as tasks"},
+		},
+	},
+	{
 		title: "Terminal",
 		keys: []helpKey{
 			{"(type)", "Input goes to agent"},
@@ -108,8 +123,13 @@ var helpSections = []helpSection{
 	},
 }
 
-// renderHelp renders the help overlay content.
-func renderHelp(width int) string {
+// helpSessionsTitle is the help section that documents the v11 keys; it is
+// left out when the daemon is too old to serve them.
+const helpSessionsTitle = "Sessions (Tasks tab)"
+
+// renderHelp renders the help overlay content. showV11 includes the
+// Sessions section (daemon api_level >= 11).
+func renderHelp(width int, showV11 bool) string {
 	maxWidth := 60
 	if width-4 < maxWidth {
 		maxWidth = width - 4
@@ -134,6 +154,9 @@ func renderHelp(width int) string {
 	sections = append(sections, title)
 
 	for _, sec := range helpSections {
+		if sec.title == helpSessionsTitle && !showV11 {
+			continue
+		}
 		header := lipgloss.NewStyle().Bold(true).Foreground(colorCyan).Render(sec.title)
 		sections = append(sections, "", header)
 

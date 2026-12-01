@@ -97,18 +97,31 @@ func getAgentStatusCmd(conn *grpc.ClientConn, projectID string) tea.Cmd {
 }
 
 func startAgentCmd(conn *grpc.ClientConn, projectID, mode string, taskNumber int32, rows, cols int) tea.Cmd {
+	return startAgentRequestCmd(conn, buildStartAgentRequest(projectID, mode, taskNumber, rows, cols, false))
+}
+
+// buildStartAgentRequest assembles a StartAgent request. newSession (v11)
+// asks the daemon to run a task alongside whatever is already running, in
+// an additional session, instead of replacing the primary agent; false is
+// the exact v10 request.
+func buildStartAgentRequest(projectID, mode string, taskNumber int32, rows, cols int, newSession bool) *pb.StartAgentRequest {
+	return &pb.StartAgentRequest{
+		ProjectId:  projectID,
+		Mode:       mode,
+		TaskNumber: taskNumber,
+		Rows:       int32(rows),
+		Cols:       int32(cols),
+		NewSession: newSession,
+	}
+}
+
+func startAgentRequestCmd(conn *grpc.ClientConn, req *pb.StartAgentRequest) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewAgentServiceClient(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 
-		status, err := client.StartAgent(ctx, &pb.StartAgentRequest{
-			ProjectId:  projectID,
-			Mode:       mode,
-			TaskNumber: taskNumber,
-			Rows:       int32(rows),
-			Cols:       int32(cols),
-		})
+		status, err := client.StartAgent(ctx, req)
 		if err != nil {
 			return AgentStartFailedMsg{Err: fmt.Errorf("failed to start agent: %w", err)}
 		}
@@ -116,13 +129,13 @@ func startAgentCmd(conn *grpc.ClientConn, projectID, mode string, taskNumber int
 	}
 }
 
-func resumeAgentCmd(conn *grpc.ClientConn, projectID string) tea.Cmd {
+func resumeAgentCmd(conn *grpc.ClientConn, projectID, sessionID string) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewAgentServiceClient(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		status, err := client.ResumeAgent(ctx, &pb.ProjectId{ProjectId: projectID})
+		status, err := client.ResumeAgent(ctx, &pb.ProjectId{ProjectId: projectID, SessionId: sessionID})
 		if err != nil {
 			return ErrorMsg{Err: fmt.Errorf("failed to resume agent: %w", err)}
 		}
@@ -134,7 +147,12 @@ func resumeAgentCmd(conn *grpc.ClientConn, projectID string) tea.Cmd {
 // and forwards each chunk to the TUI as a RawOutputMsg. Replaces the
 // older subscribeScreen path — the TUI now drives its own vt10x so
 // PgUp / Shift+arrows / wheel-up have scrollback to scroll into.
-func subscribeRawOutputCmd(ctx context.Context, conn *grpc.ClientConn, projectID string, rows, cols int, program *programRef) tea.Cmd {
+//
+// sessionID (v11) selects which of the project's agents to follow; "" is
+// the primary agent. gen is the model's stream generation at subscribe
+// time and rides on every message so output from a stream the user has
+// since switched away from is dropped instead of painted into the pane.
+func subscribeRawOutputCmd(ctx context.Context, conn *grpc.ClientConn, projectID, sessionID string, gen, rows, cols int, program *programRef) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewAgentServiceClient(conn)
 
@@ -147,6 +165,7 @@ func subscribeRawOutputCmd(ctx context.Context, conn *grpc.ClientConn, projectID
 				ProjectId: projectID,
 				Rows:      int32(rows),
 				Cols:      int32(cols),
+				SessionId: sessionID,
 			})
 			resizeCancel()
 			time.Sleep(150 * time.Millisecond)
@@ -154,8 +173,12 @@ func subscribeRawOutputCmd(ctx context.Context, conn *grpc.ClientConn, projectID
 
 		stream, err := client.SubscribeRawOutput(ctx, &pb.SubscribeRawOutputRequest{
 			ProjectId: projectID,
+			SessionId: sessionID,
 		})
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil // The user switched sessions before the stream opened.
+			}
 			return ErrorMsg{Err: fmt.Errorf("failed to subscribe to raw output: %w", err)}
 		}
 
@@ -163,14 +186,20 @@ func subscribeRawOutputCmd(ctx context.Context, conn *grpc.ClientConn, projectID
 			for {
 				chunk, err := stream.Recv()
 				if err != nil {
+					// A stream this client cancelled on purpose (session
+					// switch, reconnect, quit) also ends with Canceled —
+					// that is not a lost daemon.
+					if ctx.Err() != nil {
+						return
+					}
 					if isConnectionLost(err) {
 						program.Send(DaemonDisconnectedMsg{})
 					} else {
-						program.Send(ScreenEndedMsg{})
+						program.Send(ScreenEndedMsg{Gen: gen})
 					}
 					return
 				}
-				program.Send(RawOutputMsg{Data: chunk.Data})
+				program.Send(RawOutputMsg{Data: chunk.Data, Gen: gen})
 			}
 		}()
 
@@ -178,11 +207,12 @@ func subscribeRawOutputCmd(ctx context.Context, conn *grpc.ClientConn, projectID
 	}
 }
 
-func subscribeAgentIssuesCmd(ctx context.Context, conn *grpc.ClientConn, projectID string, program *programRef) tea.Cmd {
+func subscribeAgentIssuesCmd(ctx context.Context, conn *grpc.ClientConn, projectID, sessionID string, gen int, program *programRef) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewAgentServiceClient(conn)
 		stream, err := client.SubscribeAgentIssues(ctx, &pb.SubscribeAgentIssuesRequest{
 			ProjectId: projectID,
+			SessionId: sessionID,
 		})
 		if err != nil {
 			return nil // Non-critical
@@ -194,7 +224,7 @@ func subscribeAgentIssuesCmd(ctx context.Context, conn *grpc.ClientConn, project
 				if err != nil {
 					return
 				}
-				program.Send(AgentIssueMsg{Issue: issue})
+				program.Send(AgentIssueMsg{Issue: issue, Gen: gen})
 			}
 		}()
 
@@ -216,7 +246,7 @@ func stopAgentCmd(conn *grpc.ClientConn, projectID string) tea.Cmd {
 	}
 }
 
-func sendInputCmd(conn *grpc.ClientConn, projectID string, data []byte) tea.Cmd {
+func sendInputCmd(conn *grpc.ClientConn, projectID, sessionID string, data []byte) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewAgentServiceClient(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -225,6 +255,7 @@ func sendInputCmd(conn *grpc.ClientConn, projectID string, data []byte) tea.Cmd 
 		_, _ = client.SendInput(ctx, &pb.SendInputRequest{
 			ProjectId: projectID,
 			Data:      data,
+			SessionId: sessionID,
 		})
 		return nil
 	}
@@ -235,7 +266,7 @@ func sendInputCmd(conn *grpc.ClientConn, projectID string, data []byte) tea.Cmd 
 // directly to the daemon's PTY. Called from the vtBuffer drain
 // goroutine, so it does its own gRPC call rather than going through
 // the tea.Cmd machinery.
-func forwardEmulatorResponse(conn *grpc.ClientConn, projectID string, data []byte) {
+func forwardEmulatorResponse(conn *grpc.ClientConn, projectID, sessionID string, data []byte) {
 	if conn == nil || projectID == "" || len(data) == 0 {
 		return
 	}
@@ -245,10 +276,11 @@ func forwardEmulatorResponse(conn *grpc.ClientConn, projectID string, data []byt
 	_, _ = client.SendInput(ctx, &pb.SendInputRequest{
 		ProjectId: projectID,
 		Data:      data,
+		SessionId: sessionID,
 	})
 }
 
-func resizeAgentCmd(conn *grpc.ClientConn, projectID string, rows, cols int) tea.Cmd {
+func resizeAgentCmd(conn *grpc.ClientConn, projectID, sessionID string, rows, cols int) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewAgentServiceClient(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -258,29 +290,41 @@ func resizeAgentCmd(conn *grpc.ClientConn, projectID string, rows, cols int) tea
 			ProjectId: projectID,
 			Rows:      int32(rows),
 			Cols:      int32(cols),
+			SessionId: sessionID,
 		})
 		return nil
 	}
 }
 
-func createTaskCmd(conn *grpc.ClientConn, projectID, title, prompt, criteria, status, agent string) tea.Cmd {
+// buildCreateTaskRequest assembles a CreateTask request. Optional fields
+// are only set when non-empty, so a task created without a finish override
+// (v11) sends exactly the v10 request.
+func buildCreateTaskRequest(projectID, title, prompt, criteria, status, agent, finish string) *pb.CreateTaskRequest {
+	req := &pb.CreateTaskRequest{
+		ProjectId: projectID,
+		Title:     title,
+		Prompt:    prompt,
+		Status:    status,
+	}
+	if criteria != "" {
+		req.AcceptanceCriteria = &criteria
+	}
+	if agent != "" {
+		req.Agent = &agent
+	}
+	if finish != "" {
+		req.Finish = &finish
+	}
+	return req
+}
+
+func createTaskCmd(conn *grpc.ClientConn, projectID, title, prompt, criteria, status, agent, finish string) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewTaskServiceClient(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		req := &pb.CreateTaskRequest{
-			ProjectId: projectID,
-			Title:     title,
-			Prompt:    prompt,
-			Status:    status,
-		}
-		if criteria != "" {
-			req.AcceptanceCriteria = &criteria
-		}
-		if agent != "" {
-			req.Agent = &agent
-		}
+		req := buildCreateTaskRequest(projectID, title, prompt, criteria, status, agent, finish)
 
 		task, err := client.CreateTask(ctx, req)
 		if err != nil {
@@ -311,35 +355,46 @@ func createTasksBatchCmd(conn *grpc.ClientConn, projectID, text, status string) 
 	}
 }
 
+// buildUpdateTaskRequest maps the loose updates map onto an UpdateTask
+// request. A key that is absent leaves the field untouched on the daemon;
+// "finish" (v11) present with "" clears the per-task finish override.
+func buildUpdateTaskRequest(projectID string, taskNumber int32, updates map[string]interface{}) *pb.UpdateTaskRequest {
+	req := &pb.UpdateTaskRequest{
+		ProjectId:  projectID,
+		TaskNumber: taskNumber,
+	}
+
+	if v, ok := updates["title"].(string); ok {
+		req.Title = &v
+	}
+	if v, ok := updates["prompt"].(string); ok {
+		req.Prompt = &v
+	}
+	if v, ok := updates["criteria"].(string); ok {
+		req.AcceptanceCriteria = &v
+	}
+	if v, ok := updates["status"].(string); ok {
+		req.Status = &v
+	}
+	if v, ok := updates["success"].(bool); ok {
+		req.Success = &v
+	}
+	if v, ok := updates["agent"].(string); ok {
+		req.Agent = &v
+	}
+	if v, ok := updates["finish"].(string); ok {
+		req.Finish = &v
+	}
+	return req
+}
+
 func updateTaskCmd(conn *grpc.ClientConn, projectID string, taskNumber int32, updates map[string]interface{}) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewTaskServiceClient(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		req := &pb.UpdateTaskRequest{
-			ProjectId:  projectID,
-			TaskNumber: taskNumber,
-		}
-
-		if v, ok := updates["title"].(string); ok {
-			req.Title = &v
-		}
-		if v, ok := updates["prompt"].(string); ok {
-			req.Prompt = &v
-		}
-		if v, ok := updates["criteria"].(string); ok {
-			req.AcceptanceCriteria = &v
-		}
-		if v, ok := updates["status"].(string); ok {
-			req.Status = &v
-		}
-		if v, ok := updates["success"].(bool); ok {
-			req.Success = &v
-		}
-		if v, ok := updates["agent"].(string); ok {
-			req.Agent = &v
-		}
+		req := buildUpdateTaskRequest(projectID, taskNumber, updates)
 
 		task, err := client.UpdateTask(ctx, req)
 		if err != nil {
@@ -459,49 +514,62 @@ func reorderTasksCmd(conn *grpc.ClientConn, projectID string, taskNumbers []int3
 	}
 }
 
+// buildUpdateProjectRequest maps the loose updates map onto an
+// UpdateProject request. "workflow" (v11) carries a whole ProjectWorkflow
+// block: the daemon replaces the stored block with it, so callers must
+// pass the complete current block with their change applied (see
+// SettingsForm.CurrentWorkflowConfig), never a partial one.
+func buildUpdateProjectRequest(projectID string, updates map[string]interface{}) *pb.UpdateProjectRequest {
+	req := &pb.UpdateProjectRequest{
+		ProjectId: projectID,
+	}
+
+	if v, ok := updates["name"].(string); ok {
+		req.Name = &v
+	}
+	if v, ok := updates["color"].(string); ok {
+		req.Color = &v
+	}
+	if v, ok := updates["default_agent"].(string); ok {
+		req.DefaultAgent = &v
+	}
+	if v, ok := updates["definition"].(string); ok {
+		req.Definition = &v
+	}
+	if v, ok := updates["auto_merge"].(bool); ok {
+		req.AutoMerge = &v
+	}
+	if v, ok := updates["auto_delete_branch"].(bool); ok {
+		req.AutoDeleteBranch = &v
+	}
+	if v, ok := updates["auto_start_tasks"].(bool); ok {
+		req.AutoStartTasks = &v
+	}
+	if v, ok := updates["notifications_muted"].(bool); ok {
+		req.NotificationsMuted = &v
+	}
+	if v, ok := updates["sandbox"].(string); ok {
+		req.Sandbox = &v
+	}
+	if v, ok := updates["status"].(string); ok {
+		req.Status = &v
+	}
+	if v, ok := updates["notifications"].(*pb.ProjectNotifications); ok {
+		req.Notifications = v
+	}
+	if v, ok := updates["workflow"].(*pb.ProjectWorkflow); ok && v != nil {
+		req.Workflow = v
+	}
+	return req
+}
+
 func updateProjectCmd(conn *grpc.ClientConn, projectID string, updates map[string]interface{}) tea.Cmd {
 	return func() tea.Msg {
 		client := pb.NewProjectServiceClient(conn)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		req := &pb.UpdateProjectRequest{
-			ProjectId: projectID,
-		}
-
-		if v, ok := updates["name"].(string); ok {
-			req.Name = &v
-		}
-		if v, ok := updates["color"].(string); ok {
-			req.Color = &v
-		}
-		if v, ok := updates["default_agent"].(string); ok {
-			req.DefaultAgent = &v
-		}
-		if v, ok := updates["definition"].(string); ok {
-			req.Definition = &v
-		}
-		if v, ok := updates["auto_merge"].(bool); ok {
-			req.AutoMerge = &v
-		}
-		if v, ok := updates["auto_delete_branch"].(bool); ok {
-			req.AutoDeleteBranch = &v
-		}
-		if v, ok := updates["auto_start_tasks"].(bool); ok {
-			req.AutoStartTasks = &v
-		}
-		if v, ok := updates["notifications_muted"].(bool); ok {
-			req.NotificationsMuted = &v
-		}
-		if v, ok := updates["sandbox"].(string); ok {
-			req.Sandbox = &v
-		}
-		if v, ok := updates["status"].(string); ok {
-			req.Status = &v
-		}
-		if v, ok := updates["notifications"].(*pb.ProjectNotifications); ok {
-			req.Notifications = v
-		}
+		req := buildUpdateProjectRequest(projectID, updates)
 
 		project, err := client.UpdateProject(ctx, req)
 		if err != nil {
@@ -806,10 +874,98 @@ func checkDaemonUpdateCmd(conn *grpc.ClientConn) tea.Cmd {
 		if err != nil {
 			return nil
 		}
-		if resp.UpdateAvailable {
-			return UpdateAvailableMsg{Version: resp.UpdateVersion}
+		// DaemonStatusMsg carries both the update notice and the v11
+		// api_level the TUI gates its newer features on.
+		return DaemonStatusMsg{Status: resp}
+	}
+}
+
+// ── v11 sessions ─────────────────────────────────────────────────
+
+// listSessionsCmd fetches the project's sessions: running agents plus
+// finished work waiting for a finish action. seq orders responses so a
+// slow, older one can never overwrite a newer view. Errors are swallowed
+// like the agent-status poll — the next tick retries.
+func listSessionsCmd(conn *grpc.ClientConn, projectID string, seq int) tea.Cmd {
+	return func() tea.Msg {
+		client := pb.NewSessionServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		resp, err := client.ListSessions(ctx, &pb.ListSessionsRequest{ProjectId: projectID})
+		if err != nil {
+			return nil
 		}
-		return nil
+		return SessionsLoadedMsg{Sessions: resp.Sessions, Seq: seq}
+	}
+}
+
+// startSessionCmd starts a hand-started session (taskNumber == 0) or
+// resumes the stopped session behind taskNumber.
+func startSessionCmd(conn *grpc.ClientConn, req *pb.StartSessionRequest) tea.Cmd {
+	return func() tea.Msg {
+		client := pb.NewSessionServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+
+		sess, err := client.StartSession(ctx, req)
+		return SessionStartedMsg{Session: sess, Err: err}
+	}
+}
+
+func stopSessionCmd(conn *grpc.ClientConn, projectID, sessionID string) tea.Cmd {
+	return func() tea.Msg {
+		client := pb.NewSessionServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		_, err := client.StopSession(ctx, &pb.SessionRef{ProjectId: projectID, SessionId: sessionID})
+		return SessionStoppedMsg{SessionID: sessionID, Err: err}
+	}
+}
+
+// finishSessionCmd applies a finish action. The daemon stops a still-running
+// agent first (up to 20s) and a PR/push talks to the network, hence the
+// generous timeout.
+func finishSessionCmd(conn *grpc.ClientConn, projectID string, taskNumber int32, action string) tea.Cmd {
+	return func() tea.Msg {
+		client := pb.NewSessionServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+
+		t, err := client.FinishSession(ctx, &pb.FinishSessionRequest{
+			ProjectId:  projectID,
+			TaskNumber: taskNumber,
+			Action:     action,
+		})
+		return SessionFinishedMsg{TaskNumber: taskNumber, Action: action, Task: t, Err: err}
+	}
+}
+
+// ── v11 GitHub issue import ──────────────────────────────────────
+
+func listGitHubIssuesCmd(conn *grpc.ClientConn, projectID, query string, seq int) tea.Cmd {
+	return func() tea.Msg {
+		client := pb.NewTaskServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		list, err := client.ListGitHubIssues(ctx, &pb.ListGitHubIssuesRequest{
+			ProjectId: projectID,
+			Query:     query,
+		})
+		return GitHubIssuesLoadedMsg{List: list, Seq: seq, Err: err}
+	}
+}
+
+func importGitHubIssuesCmd(conn *grpc.ClientConn, req *pb.ImportGitHubIssuesRequest) tea.Cmd {
+	return func() tea.Msg {
+		client := pb.NewTaskServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+
+		resp, err := client.ImportGitHubIssues(ctx, req)
+		return GitHubIssuesImportedMsg{Resp: resp, Err: err}
 	}
 }
 

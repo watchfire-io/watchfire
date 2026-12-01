@@ -128,13 +128,23 @@ const api = {
   focusProjectWindow: (
     projectId: string,
     target?: string,
-    taskNumber?: number
-  ): Promise<void> => ipcRenderer.invoke('focus-project-window', projectId, target, taskNumber),
+    taskNumber?: number,
+    // v11 — optional session routing: attach to a running session, or select
+    // a task's waiting work so its finish bar shows.
+    session?: { sessionId?: string; finishTask?: number }
+  ): Promise<void> =>
+    ipcRenderer.invoke('focus-project-window', projectId, target, taskNumber, session),
 
   // Receive a routing request for this window (sent by `focusProjectWindow`).
   // App.tsx translates it into an app-store focus request.
   onProjectFocus: (
-    callback: (payload: { projectId: string; target?: string; taskNumber?: number }) => void
+    callback: (payload: {
+      projectId: string
+      target?: string
+      taskNumber?: number
+      sessionId?: string
+      finishTask?: number
+    }) => void
   ): void => {
     ipcRenderer.on('project-focus', (_ev, payload) => callback(payload))
   },

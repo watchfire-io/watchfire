@@ -5,6 +5,8 @@ import { useAgentStore } from '../../stores/agent-store'
 import { Button } from '../../components/ui/Button'
 import { useToast } from '../../components/ui/Toast'
 import { cn } from '../../lib/utils'
+import { useSessionsSupported } from '../../stores/daemon-store'
+import { MAX_LANES, clampLanes, defaultLanes } from '../../lib/workflow'
 
 // Wildfire is intentionally absent here: it keeps its dedicated, confirm-gated
 // control (WildfireControl) because it is autonomous and spends tokens
@@ -30,6 +32,18 @@ export function ModesControl({ projectId, layout }: Props) {
   const stopAgent = useAgentStore((s) => s.stopAgent)
   const { toast } = useToast()
 
+  // v11 — Run-all lanes: how many ready tasks run at once. Defaults to the
+  // project's maxParallel (or 1 = one at a time, today's behaviour). Hidden —
+  // and never sent — against a pre-v11 daemon.
+  const sessionsSupported = useSessionsSupported()
+  const projectMaxParallel = useProjectsStore(
+    (s) => s.projects.find((p) => p.projectId === projectId)?.workflow?.maxParallel ?? 0
+  )
+  const [lanes, setLanes] = useState(() => defaultLanes({ maxParallel: projectMaxParallel }))
+  useEffect(() => {
+    setLanes(defaultLanes({ maxParallel: projectMaxParallel }))
+  }, [projectId, projectMaxParallel])
+
   const isRunning = !!agentStatus?.isRunning
   const activeMode = agentStatus?.mode
   const stopDisabled = !isRunning || activeMode === 'chat'
@@ -47,7 +61,11 @@ export function ModesControl({ projectId, layout }: Props) {
   // false-positive timeouts.
   const handleStart = async (mode: Mode) => {
     try {
-      await startAgent(projectId, mode)
+      await startAgent(
+        projectId,
+        mode,
+        mode === 'start-all' && sessionsSupported ? { parallel: clampLanes(lanes) } : undefined
+      )
       await fetchAgentStatus(projectId)
     } catch (err) {
       toast(String(err), 'error')
@@ -78,6 +96,24 @@ export function ModesControl({ projectId, layout }: Props) {
             {label}
           </Button>
         ))}
+        {sessionsSupported && (
+          <label
+            className="flex items-center gap-1 text-[11px] text-[var(--wf-text-muted)]"
+            title="Run All lanes — how many ready tasks run at once (1 = one at a time)"
+          >
+            <span>lanes</span>
+            <input
+              type="number"
+              min={1}
+              max={MAX_LANES}
+              step={1}
+              value={lanes}
+              onChange={(e) => setLanes(clampLanes(e.target.value))}
+              aria-label="Run All lanes"
+              className="w-10 px-1 py-0.5 text-xs text-center rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-primary)] border border-[var(--wf-border)] text-[var(--wf-text-primary)] focus:outline-none focus:border-fire-500 transition-colors"
+            />
+          </label>
+        )}
         <Button size="sm" variant="danger" onClick={handleStop} disabled={stopDisabled} title="Stop the running agent">
           <Square size={12} />
           Stop

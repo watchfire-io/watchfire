@@ -73,7 +73,9 @@ func (c *agentRunController) RestartChat(ctx context.Context, projectID string) 
 // StopAgent user-stops the running agent — /wildfire off. User-stop
 // semantics keep a wildfire / run-all chain from continuing.
 func (c *agentRunController) StopAgent(projectID string) error {
-	return c.mgr.StopAgentByUser(projectID)
+	// v11 — stops the project's run: the primary agent and any parallel
+	// run-all lanes. Hand-started sessions are left alone.
+	return c.mgr.StopRunByUser(projectID)
 }
 
 // start is the refusal-gated variant (used by StartChat): it refuses
