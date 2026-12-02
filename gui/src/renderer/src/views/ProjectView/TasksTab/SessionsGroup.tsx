@@ -3,6 +3,8 @@ import type { Session } from '../../../generated/watchfire_pb'
 import { useSessionsStore } from '../../../stores/sessions-store'
 import { useAgentsStore } from '../../../stores/agents-store'
 import { useSessionsSupported } from '../../../stores/daemon-store'
+import { useTasksStore } from '../../../stores/tasks-store'
+import { followUpLabel } from '../../../lib/pull-requests'
 import { useToast } from '../../../components/ui/Toast'
 import { FinishModal } from '../../../components/sessions/FinishModal'
 import { NewSessionButton } from './NewSessionModal'
@@ -49,6 +51,9 @@ export function SessionsGroup({ projectId }: Props) {
   const selectFinish = useSessionsStore((s) => s.selectFinish)
   const stopSession = useSessionsStore((s) => s.stopSession)
   const resumeSession = useSessionsStore((s) => s.resumeSession)
+  // The tasks behind the rows — a follow-up session's task names the task
+  // (and so the pull request) it follows up on.
+  const tasks = useTasksStore((s) => s.tasks[projectId])
   const agents = useAgentsStore((s) => s.agents)
   const ensureAgentsLoaded = useAgentsStore((s) => s.ensureLoaded)
   const { toast } = useToast()
@@ -113,6 +118,10 @@ export function SessionsGroup({ projectId }: Props) {
           const isAttached = s.isRunning && s.sessionId === attachedId
           const isSelected = !s.isRunning && s.taskNumber > 0 && s.taskNumber === finishTarget
           const busy = busyKey === key
+          const followUp =
+            s.taskNumber > 0
+              ? followUpLabel(tasks?.find((t) => t.taskNumber === s.taskNumber))
+              : ''
           const detail = s.isRunning
             ? [
                 s.state === 'needs_input' ? sessionStateLabel(s.state) : '',
@@ -151,7 +160,12 @@ export function SessionsGroup({ projectId }: Props) {
                   {formatTaskNumber(s.taskNumber)}
                 </span>
               )}
-              <span className="flex-1 min-w-0 text-sm truncate">{sessionTitle(s)}</span>
+              <span className="flex-1 min-w-0 text-sm truncate">
+                {sessionTitle(s)}
+                {followUp !== '' && (
+                  <span className="ml-2 text-[11px] text-[var(--wf-text-muted)]">{followUp}</span>
+                )}
+              </span>
               <span
                 className={cn(
                   'shrink-0 max-w-[40%] truncate text-[11px]',

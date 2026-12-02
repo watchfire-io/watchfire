@@ -231,6 +231,13 @@ func getKeyHints(m *Model) string {
 						context = append(context, hint{"f", "finish"})
 					}
 					context = append(context, hint{"g", "issues"})
+					// Pull request keys, only where they apply.
+					if taskCanFollowUp(m.taskList.SelectedTask()) {
+						context = append(context, hint{"F", "follow up"})
+					}
+					if anyOpenPR(m.tasks) {
+						context = append(context, hint{"P", "refresh PRs"})
+					}
 				}
 			}
 		case 1: // Definition

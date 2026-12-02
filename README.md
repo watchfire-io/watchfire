@@ -147,6 +147,16 @@ watchfire workflow --base upstream/main --push-remote fork --pr-base owner/repo 
 
 `--work-repo` leaves no trace in the repository (`.watchfire/` is hidden through `.git/info/exclude`, no commit is made), keeps worktrees under `~/.watchfire/worktrees`, and finishes by opening a pull request. Branches start from the freshly fetched base ref, your checkout and any uncommitted work in it are never touched, and the setup command runs once in each new worktree before the agent starts. Each session gets `WATCHFIRE_SESSION_SLOT` (1, 2, 3, …) in its environment for port offsets.
 
+**Follow your pull requests**
+
+```bash
+watchfire pr list                 # state, checks and review of every PR Watchfire opened
+watchfire pr fix 7                # a session on that PR's branch, prompted with the failing checks and review comments
+watchfire session finish 9 --push # push the fixes — the pull request updates
+```
+
+Watchfire re-reads open pull requests every few minutes through the `gh` CLI — no webhook, nothing written to GitHub. Failing checks and requested changes show up under "needs attention"; when a pull request merges, the local branch is cleaned up. Follow-ups only start when you ask, and nothing is pushed until you finish the session.
+
 **Turn GitHub issues into tasks**
 
 ```bash

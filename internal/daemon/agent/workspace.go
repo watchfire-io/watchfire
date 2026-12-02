@@ -265,3 +265,59 @@ func ComposeTaskPrompts(projectPath string, proj *models.Project, t *models.Task
 	return userPrompt, prompts.ComposeTaskSystemPromptIn(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria,
 		PromptWorkspace(projectPath, proj, t, ws))
 }
+
+// RestoreTaskBookkeeping puts back the daemon-owned fields of a task file
+// when the agent's edit lost them, and reports whether it changed anything.
+//
+// Agents mark a task done by editing its YAML. They are told to change only
+// the status lines, but an agent that rewrites the file from the schema it
+// was shown drops everything else — including the branch and worktree the
+// work lives in, without which the finish action would look for the v10
+// default names and find nothing. guard is the task as it stood when the
+// agent started; fields nobody but the daemon sets are restored from it
+// unconditionally, and the per-task finish action only when it went empty
+// (a person may legitimately change it while the agent runs).
+func RestoreTaskBookkeeping(projectPath string, guard *models.Task) bool {
+	if guard == nil {
+		return false
+	}
+	t, err := config.LoadTask(projectPath, guard.TaskNumber)
+	if err != nil || t == nil {
+		return false
+	}
+	changed := false
+	restore := func(cur *string, want string) {
+		if *cur != want {
+			*cur = want
+			changed = true
+		}
+	}
+	restore(&t.Kind, guard.Kind)
+	restore(&t.Branch, guard.Branch)
+	restore(&t.WorktreePath, guard.WorktreePath)
+	if t.FollowUpOf != guard.FollowUpOf {
+		t.FollowUpOf = guard.FollowUpOf
+		changed = true
+	}
+	if t.Source == nil && guard.Source != nil {
+		src := *guard.Source
+		t.Source = &src
+		changed = true
+	}
+	if t.Finish == "" && guard.Finish != "" {
+		t.Finish = guard.Finish
+		changed = true
+	}
+	if t.TaskID == "" && guard.TaskID != "" {
+		t.TaskID = guard.TaskID
+		changed = true
+	}
+	if !changed {
+		return false
+	}
+	if err := config.SaveTask(projectPath, t); err != nil {
+		log.Printf("[agent] could not restore bookkeeping on task #%04d: %v", guard.TaskNumber, err)
+		return false
+	}
+	return true
+}

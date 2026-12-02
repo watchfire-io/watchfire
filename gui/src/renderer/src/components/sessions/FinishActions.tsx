@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Task } from '../../generated/watchfire_pb'
 import { useSessionsStore } from '../../stores/sessions-store'
+import { useTasksStore } from '../../stores/tasks-store'
+import { FOLLOW_UP_FINISH_HINT, FOLLOW_UP_PRIMARY_ACTION } from '../../lib/pull-requests'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { useToast } from '../ui/Toast'
@@ -29,6 +31,11 @@ interface Props {
 export function FinishActions({ projectId, taskNumber, finishError, running, onFinished }: Props) {
   const finishSession = useSessionsStore((s) => s.finishSession)
   const { toast } = useToast()
+  // v11 — a follow-up session works on an existing PR's branch: pushing is
+  // the natural finish (it updates the PR), so that button leads.
+  const isFollowUp = useTasksStore(
+    (s) => (s.tasks[projectId]?.find((t) => t.taskNumber === taskNumber)?.followUpOf ?? 0) > 0
+  )
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -62,7 +69,13 @@ export function FinishActions({ projectId, taskNumber, finishError, running, onF
           <Button
             key={action}
             size="sm"
-            variant={destructive ? 'danger' : 'secondary'}
+            variant={
+              destructive
+                ? 'danger'
+                : isFollowUp && action === FOLLOW_UP_PRIMARY_ACTION
+                  ? 'primary'
+                  : 'secondary'
+            }
             disabled={busy !== null}
             title={title}
             onClick={() => (destructive ? setConfirmDiscard(true) : run(action))}
@@ -71,6 +84,9 @@ export function FinishActions({ projectId, taskNumber, finishError, running, onF
           </Button>
         ))}
       </div>
+      {isFollowUp && (
+        <p className="text-xs text-[var(--wf-text-muted)]">{FOLLOW_UP_FINISH_HINT}</p>
+      )}
       {shownError && (
         <p className="text-xs text-red-400 break-words" role="alert">
           {shownError}

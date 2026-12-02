@@ -127,6 +127,9 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 	case SessionFinishedMsg:
 		return true, m.handleSessionFinished(msg)
 
+	case PullRequestsRefreshedMsg:
+		return true, m.handlePullRequestsRefreshed(msg)
+
 	case GitHubIssuesLoadedMsg:
 		m.handleIssuesLoaded(msg)
 		return true, nil

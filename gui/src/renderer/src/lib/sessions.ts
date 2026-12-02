@@ -178,6 +178,24 @@ export function isSessionTask(task: { kind?: string }): boolean {
   return (task.kind ?? '') === SESSION_KIND_HAND_STARTED
 }
 
+/**
+ * Whether a task is kept out of the Todo / In Development / Done groups.
+ * Hand-started session tasks are — they live in the Sessions group — with
+ * one exception: a FINISHED session that left a pull request behind is no
+ * longer in the Sessions group, and its PR status / Follow up need a home,
+ * so it shows under Done like any other finished work.
+ */
+export function hiddenFromTaskGroups(task: {
+  kind?: string
+  status?: string
+  prUrl?: string
+  prState?: string
+}): boolean {
+  if (!isSessionTask(task)) return false
+  const hasPr = (task.prUrl ?? '') !== '' || (task.prState ?? '') !== ''
+  return !(task.status === 'done' && hasPr)
+}
+
 /** Task numbers that currently have an agent on them, in any session. */
 export function runningTaskNumbers(sessions: SessionLike[] | undefined): Set<number> {
   const out = new Set<number>()

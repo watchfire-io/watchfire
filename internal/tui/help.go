@@ -68,6 +68,9 @@ var helpSections = []helpSection{
 			{"s", "Resume a stopped session · run task alongside (workflow projects)"},
 			{"f", "Finish menu (PR, push, merge, keep, discard)"},
 			{"g", "Import GitHub issues as tasks"},
+			{"F", "Follow up on the selected task's open pull request"},
+			{"P", "Refresh pull request status now"},
+			{"PR#n", "PR badge: ✓ ✗ ● checks · + approved · ± changes requested"},
 		},
 	},
 	{

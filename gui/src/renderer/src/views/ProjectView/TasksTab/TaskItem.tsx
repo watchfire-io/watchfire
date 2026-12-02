@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Play, MoreHorizontal, ArrowUp, ArrowDown, Trash2, CheckCircle, GripVertical, GitPullRequest } from 'lucide-react'
+import { Play, MoreHorizontal, ArrowUp, ArrowDown, Trash2, CheckCircle, GripVertical, GitPullRequest, CornerDownRight } from 'lucide-react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { Task } from '../../../generated/watchfire_pb'
@@ -11,6 +11,9 @@ import { useSessionsStore } from '../../../stores/sessions-store'
 import { useSessionsSupported } from '../../../stores/daemon-store'
 import { canStartTask, shouldRunAlongside } from '../../../lib/workflow'
 import { FinishModal } from '../../../components/sessions/FinishModal'
+import { PrBadge } from '../../../components/sessions/PrBadge'
+import { FollowUpModal } from '../../../components/sessions/FollowUpModal'
+import { canFollowUp, followUpProminent, prBadge } from '../../../lib/pull-requests'
 import { TaskStatusBadge } from '../../../components/TaskStatusBadge'
 import { AgentOverrideBadge } from '../../../components/AgentBadge'
 import { formatTaskNumber, cn } from '../../../lib/utils'
@@ -37,6 +40,7 @@ export function TaskItem({ task, projectId, sortable }: Props) {
   const [showMenu, setShowMenu] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const [finishOpen, setFinishOpen] = useState(false)
+  const [followUpOpen, setFollowUpOpen] = useState(false)
   // v11 — false against a pre-v11 daemon, which also never sets the fields
   // the new badges read, so the row is then exactly the v10 row.
   const sessionsSupported = useSessionsSupported()
@@ -64,6 +68,11 @@ export function TaskItem({ task, projectId, sortable }: Props) {
 
   const needsFinish = sessionsSupported && (task.finishState ?? '') === 'pending'
   const prUrl = sessionsSupported ? (task.prUrl ?? '') : ''
+  // v11 — PR status badge (replaces the plain "PR" link once the daemon has
+  // read the PR's state) and the Follow up action on an open/draft PR.
+  const prInfo = sessionsSupported ? prBadge(task) : null
+  const followUp = canFollowUp(task, sessionsSupported)
+  const followUpLoud = followUpProminent(task, sessionsSupported)
   const issueSource =
     sessionsSupported && task.source && task.source.number > 0 ? task.source : undefined
   // v11 — "busy" means working on something other than chat. An idle chat
@@ -186,7 +195,22 @@ export function TaskItem({ task, projectId, sortable }: Props) {
             #{issueSource.number}
           </a>
         )}
-        {prUrl !== '' && (
+        {prInfo && <PrBadge task={task} />}
+        {followUpLoud && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              setFollowUpOpen(true)
+            }}
+            title="Start a session on the pull request's branch to fix the failing checks / review feedback"
+            className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-red-900/30 text-red-400 hover:bg-red-900/50 transition-colors"
+          >
+            <CornerDownRight size={10} />
+            Follow up
+          </button>
+        )}
+        {!prInfo && prUrl !== '' && (
           <a
             href={prUrl}
             target="_blank"
@@ -248,6 +272,15 @@ export function TaskItem({ task, projectId, sortable }: Props) {
               <Play size={14} />
             </button>
           )}
+          {followUp && !followUpLoud && (
+            <button
+              onClick={() => setFollowUpOpen(true)}
+              title="Follow up — start a session on the pull request's branch"
+              className="p-1 text-[var(--wf-text-muted)] hover:text-fire-500 transition-colors"
+            >
+              <CornerDownRight size={14} />
+            </button>
+          )}
           {task.status === 'ready' && (
             <button
               onClick={() => handleStatusChange('done')}
@@ -289,6 +322,17 @@ export function TaskItem({ task, projectId, sortable }: Props) {
         projectId={projectId}
         task={task}
       />
+
+      {(followUp || followUpOpen) && (
+        <FollowUpModal
+          open={followUpOpen}
+          onClose={() => setFollowUpOpen(false)}
+          projectId={projectId}
+          taskNumber={task.taskNumber}
+          title={task.title}
+          prLabel={prInfo?.label}
+        />
+      )}
 
       {/* Stays mounted while open so the result (PR link) is still shown
           after the finish flips the task out of the pending state. */}

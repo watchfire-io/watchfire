@@ -57,6 +57,18 @@ interface SessionsState {
   resumeSession: (projectId: string, taskNumber: number, dims?: { rows?: number; cols?: number }) => Promise<Session>
   stopSession: (projectId: string, sessionId: string) => Promise<void>
   finishSession: (projectId: string, taskNumber: number, action: string) => Promise<Task>
+  // v11 — open a follow-up session on a task's open pull request. The daemon
+  // adds the failing checks / review feedback to the prompt itself. Rejects
+  // with its message (PR merged/closed, a follow-up already running, gh
+  // unavailable).
+  startFollowUp: (projectId: string, taskNumber: number, opts?: {
+    prompt?: string
+    agent?: string
+    rows?: number
+    cols?: number
+  }) => Promise<Session>
+  // v11 — "refresh now": re-read every PR of the project through gh.
+  refreshPullRequests: (projectId: string) => Promise<void>
   attach: (projectId: string, sessionId: string) => void
   selectFinish: (projectId: string, taskNumber: number) => void
   clearLastFinished: (projectId: string) => void
@@ -178,6 +190,33 @@ export const useSessionsStore = create<SessionsState>((set, get) => {
       if (session.sessionId) get().attach(projectId, session.sessionId)
       void get().fetchProject(projectId)
       return session
+    },
+
+    startFollowUp: async (projectId, taskNumber, opts = {}) => {
+      if (!sessionsSupported()) throw new Error('The Watchfire daemon is too old for sessions')
+      const session = await getSessionClient().startFollowUp({
+        projectId,
+        taskNumber,
+        prompt: opts.prompt ?? '',
+        agent: opts.agent ?? '',
+        rows: opts.rows ?? 0,
+        cols: opts.cols ?? 0
+      })
+      bump(projectId)
+      upsert(projectId, session)
+      if (session.sessionId) get().attach(projectId, session.sessionId)
+      void get().fetchProject(projectId)
+      // The follow-up is backed by a new session task (followUpOf set).
+      void useTasksStore.getState().fetchTasks(projectId)
+      return session
+    },
+
+    refreshPullRequests: async (projectId) => {
+      if (!sessionsSupported()) throw new Error('The Watchfire daemon is too old for sessions')
+      await getSessionClient().refreshPullRequests({ projectId })
+      // The response lists only the PR tasks; re-read the whole list so
+      // every surface sees the fresh values through the usual path.
+      await useTasksStore.getState().fetchTasks(projectId)
     },
 
     stopSession: async (projectId, sessionId) => {

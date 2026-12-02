@@ -61,6 +61,9 @@ type FinishMenu struct {
 	TaskNumber int32
 	Title      string
 	Running    bool // the session's agent is still running (it is stopped first)
+	// Hint is an optional line under the title (e.g. what Push means for
+	// a follow-up session).
+	Hint string
 
 	cursor         int
 	confirmDiscard bool
@@ -170,6 +173,9 @@ func (f *FinishMenu) View(width int) string {
 		title += " — " + f.Title
 	}
 	parts := []string{overlayTitleStyle.Width(width - 6).Render(title)}
+	if f.Hint != "" {
+		parts = append(parts, lipgloss.NewStyle().Foreground(colorCyan).Render(f.Hint), "")
+	}
 	if f.Running {
 		parts = append(parts, dim.Render("The agent is still running; it is stopped first."), "")
 	}
@@ -223,7 +229,16 @@ func (m *Model) openFinishMenu(taskNumber int32, title, preselect, lastErr strin
 	if taskNumber <= 0 {
 		return
 	}
+	// A follow-up session works on an existing pull request's branch:
+	// pushing is what updates the PR, so that is the suggested action.
+	followUp := followUpOf(m.tasks, taskNumber) > 0
+	if followUp {
+		preselect = "push"
+	}
 	m.finishMenu = NewFinishMenu(taskNumber, title, preselect, lastErr, running)
+	if followUp {
+		m.finishMenu.Hint = finishMenuFollowUpHint
+	}
 	m.activeOverlay = overlayFinishMenu
 }
 

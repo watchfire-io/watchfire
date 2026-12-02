@@ -73,7 +73,8 @@ interface WatchfireAPI {
     target?: string,
     taskNumber?: number,
     // v11 — attach to a running session / select waiting work to finish
-    session?: { sessionId?: string; finishTask?: number }
+    // …or open the Follow up dialog for a task's pull request
+    session?: { sessionId?: string; finishTask?: number; followUpTask?: number }
   ): Promise<void>
   onProjectFocus(
     callback: (payload: {
@@ -82,6 +83,7 @@ interface WatchfireAPI {
       taskNumber?: number
       sessionId?: string
       finishTask?: number
+      followUpTask?: number
     }) => void
   ): void
 

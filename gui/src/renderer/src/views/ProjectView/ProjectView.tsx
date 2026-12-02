@@ -24,6 +24,7 @@ import { ExportPill } from '../../components/ExportPill'
 import { RunStatusLine } from './RunStatusLine'
 import { useSessionsStore } from '../../stores/sessions-store'
 import { useSessionsSupported } from '../../stores/daemon-store'
+import { FollowUpModal } from '../../components/sessions/FollowUpModal'
 
 // v8 Inferno: the reference region (Tasks/Definition/etc.) now lives in the
 // RIGHT pane; the agent chat/terminal is the primary LEFT pane.
@@ -130,6 +131,13 @@ export function ProjectView() {
   const fetchSessions = useSessionsStore((s) => s.fetchProject)
   const attachSession = useSessionsStore((s) => s.attach)
   const selectFinish = useSessionsStore((s) => s.selectFinish)
+  // v11 — Follow up requested from the dashboard's Needs attention panel.
+  const [followUpTask, setFollowUpTask] = useState(0)
+  const followUpTitle = useTasksStore((s) =>
+    followUpTask > 0
+      ? s.tasks[projectId || '']?.find((t) => t.taskNumber === followUpTask)?.title
+      : undefined
+  )
   useEffect(() => {
     if (!projectId || !sessionsSupported) return
     void fetchSessions(projectId)
@@ -143,7 +151,10 @@ export function ProjectView() {
     if (!focusRequest || focusRequest.projectId !== projectId || !projectId) return
     if (focusRequest.id <= lastSessionFocusId) return
     lastSessionFocusId = focusRequest.id
-    if (focusRequest.sessionId) {
+    if (focusRequest.followUpTask && focusRequest.followUpTask > 0) {
+      // Needs-attention "Follow up": open the dialog for that task's PR.
+      setFollowUpTask(focusRequest.followUpTask)
+    } else if (focusRequest.sessionId) {
       attachSession(projectId, focusRequest.sessionId)
     } else if (focusRequest.finishTask && focusRequest.finishTask > 0) {
       attachSession(projectId, '')
@@ -376,6 +387,16 @@ export function ProjectView() {
             </>
           )}
         </div>
+
+        {sessionsSupported && followUpTask > 0 && (
+          <FollowUpModal
+            open
+            onClose={() => setFollowUpTask(0)}
+            projectId={projectId}
+            taskNumber={followUpTask}
+            title={followUpTitle}
+          />
+        )}
 
         {/* Bottom panel — integrated terminal */}
         <BottomPanel projectId={projectId} projectPath={project.path} />

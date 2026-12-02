@@ -99,7 +99,7 @@ Watchfire dispatches agent-specific behaviour through a `Backend` interface defi
 | **Registry** | Process-wide `Register`/`Get`/`List` keyed by `Name()` (e.g. `"claude-code"`, `"codex"`, `"opencode"`, `"gemini"`, `"copilot"`, `"cursor"`); duplicate registration panics at startup |
 | **Shipped backends** | `claude-code` (Claude Code), `codex` (OpenAI Codex), `opencode` (opencode), `gemini` (Gemini CLI), `copilot` (GitHub Copilot CLI), `cursor` (Cursor Agent CLI) |
 | **Agent resolution** | Four-step chain resolved in `agent/manager.go:resolveBackend`: per-task (`task.agent`) → per-project (`project.default_agent`) → global default (`settings.defaults.default_agent`) → `claude-code` fallback. Empty string at any level defers to the next. Global default may be unset (empty string), meaning "Ask per project" — `watchfire init` always prompts for agent selection. Chat / wildfire-refine / wildfire-generate sessions aren't scoped to a single task, so they skip the task step and start from the project default. |
-| **Prompt pipeline** | `internal/daemon/agent/prompts/` composes one canonical, agent-agnostic prompt. `InstallSystemPrompt(workDir, composedPrompt)` delivers it — Claude Code uses the `--append-system-prompt` flag (no-op install), Codex writes `AGENTS.md` into a per-session `CODEX_HOME` directory, opencode writes `AGENTS.md` into a per-session `OPENCODE_CONFIG_DIR` (with the user's real `~/.config/opencode` entries symlinked in for auth) |
+| **Prompt pipeline** | `internal/daemon/agent/prompts/` composes one canonical, agent-agnostic prompt. `InstallSystemPrompt(workDir, composedPrompt)` delivers it — Claude Code uses the `--append-system-prompt` flag (no-op install), Codex writes `AGENTS.md` into a per-session `CODEX_HOME` directory, opencode writes `AGENTS.md` into a per-session `OPENCODE_CONFIG_DIR` (with the user's real `~/.config/opencode` entries symlinked in for auth) | v11: the task section is rendered with the task's actual worktree, branch and task-file path (`ComposeTaskSystemPromptIn`), hand-started sessions get `ComposeSessionSystemPrompt` (no completion step), and the base prompt tells agents that other agents may be working in parallel, to leave pushing and pull requests to Watchfire, to offset ports by `$WATCHFIRE_SESSION_SLOT`, and to change only the status lines of a task file.
 | **Transcript ownership** | Each backend owns `LocateTranscript(workDir, started, sessionHint)` and `FormatTranscript(jsonlPath)` — the daemon copies and renders whatever the backend returns |
 | **Sandbox contributions** | `SandboxExtras()` returns writable subpaths/literals, cache patterns, and env vars to strip; the sandbox layer merges these with the base policy |
 
@@ -322,6 +322,26 @@ Rules:
 
 `TaskService.ListGitHubIssues` and `ImportGitHubIssues` shell out to `gh api` (the auth the PR path already needs). Issues are read from `pr_base_repo` when set (the upstream in a fork workflow), else from the push remote's repository. Each imported issue becomes a task with `source: {kind: github_issue, repo, number, url}`, the issue body (optionally comments) as prompt, and status `draft` unless the caller asks for `ready` — issue text is written by other people. Re-import skips issues that already have a task. No status is synced back to GitHub beyond the PR's closing reference.
 
+#### Pull request tracking and follow-ups
+
+Once a finish action has opened a PR (`pr_url` on the task), the daemon keeps the task's view of it current.
+
+| Aspect | Behavior |
+|--------|----------|
+| **Mechanism** | Polling through the `gh` CLI (`git.GetPRStatus`), the same login that opened the PR. No webhook and no admin rights on the repository are needed, so it works on repositories the user does not own. Strictly read-only towards GitHub |
+| **Cadence** | `server.prTracker`: first pass 30 s after daemon start, then every 3 minutes, for every task with an open PR. A project with no open PR costs one directory scan and no `gh` call. `SessionService.RefreshPullRequests` does the same on demand |
+| **What is recorded** | `pr_state` (`open` \| `draft` \| `merged` \| `closed`), `pr_checks` (`pending` \| `passing` \| `failing`; check runs and commit statuses both count, since CI systems use either), `pr_review` (`approved` \| `changes_requested`; latest verdict per reviewer, any outstanding change request wins), `pr_checked_at` |
+| **Needs attention** | An open PR with failing checks or changes requested (`Task.PRNeedsAttention`, `pr_needs_attention` on the wire). The transition raises a `TASK_FAILED`-shaped notification; clients list it under "needs attention" |
+| **On merge** | A `RUN_COMPLETE`-shaped notification, and the local branch kept by the `pr` finish action is deleted — unless any session on that branch is running or has unfinished work. A PR closed without merging keeps its branch. Merged and closed PRs are no longer polled |
+| **gh unavailable** | Tracking pauses for that project with one log line; nothing else is affected |
+| **Legacy webhook** | The v8 inbound `pull_request` webhook (`echo/handler_github.go`) is unchanged and independent of this |
+
+**Follow-up sessions.** `SessionService.StartFollowUp(project, task_number, prompt)` opens a hand-started session on the PR's own branch. The daemon builds the session's prompt from the user's instruction, the failing checks and the review feedback (`git.FollowUpPrompt`; review text is marked as written by other people), records a session task with `follow_up_of: <n>` and default finish action `push`, and re-attaches the kept branch (fetching it from the push remote if the local copy is gone). Nothing is pushed until the user finishes the session; finishing with `push` updates the PR and triggers a re-read. One follow-up per PR at a time. Follow-ups are always started by a person, never automatically.
+
+#### Task file integrity
+
+Agents report completion by editing their task file, and an agent that rewrites the file from the schema drops the daemon's bookkeeping (`branch`, `worktree_path`, `kind`, `source`, …). The prompts tell agents to change only the status lines. As a backstop the agent manager snapshots the task when the agent starts and `agent.RestoreTaskBookkeeping` puts those fields back before the finish action runs.
+
 #### Client surfaces
 
 Every session capability is available from all three clients; the logic lives in the daemon.
@@ -338,6 +358,8 @@ Every session capability is available from all three clients; the logic lives in
 | Issue import | `task import` | `g` (import overlay) | "Import" button in the Tasks tab |
 | Parallel run-all | `run all --parallel N` | uses the project's `max_parallel` | "lanes" control next to Run All |
 | No-trace init | `init --work-repo` | — | "Work repository (leave no trace)" in Add Project |
+| PR status | `pr list` (`--cached` skips GitHub); shown in `task list` | PR badge on the task | PR badge on the task; failing checks and change requests under Needs attention |
+| Follow-up on a PR | `pr fix <n> [instruction]` | follow-up key on a task with an open PR | "Follow up" on the task |
 
 The TUI and GUI terminals follow an *attached session* (empty = the primary agent). Their chat auto-start only ever considers the primary agent. Starting a task while the primary agent is doing real work runs it alongside (`new_session`) on projects with a finish action; an idle chat is replaced as before, and legacy projects always replace.
 
@@ -478,8 +500,10 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 | `watchfire session stop <ref>` | | Stop a session's agent; worktree and branch are kept |
 | `watchfire session resume <taskid>` | | Restart a stopped session's agent in the same worktree |
 | `watchfire session finish <taskid>` | | Apply a finish action: `--pr`, `--push`, `--merge`, `--keep-branch`, `--keep-worktree`, `--discard` (confirm-gated; `--yes` skips) |
+| `watchfire pr list` | `pr ls`, `pr status` | Re-read this project's pull requests and show state, checks and review for each (`--cached` = last known, no GitHub call) |
+| `watchfire pr fix <taskid> [instruction]` | `pr follow-up` | Open a follow-up session on the PR's branch (`--agent`, `--detach`); finish it with `session finish <n> --push` to update the PR |
 
-Session commands refuse to run against a daemon older than API level 11 and say how to restart it.
+Session and PR commands refuse to run against a daemon older than API level 11 and say how to restart it.
 
 #### Daemon
 
@@ -1661,6 +1685,11 @@ finish_state: "pending"               # "" | "pending" (work kept, awaiting a ch
 finished_with: "pr"                   # Finish action that ran
 pr_url: "https://github.com/owner/name/pull/431"
 finish_error: "..."                   # Why the last finish attempt was not carried out
+pr_state: "open"                      # open | draft | merged | closed — refreshed by the daemon
+pr_checks: "failing"                  # pending | passing | failing
+pr_review: "changes_requested"        # approved | changes_requested
+pr_checked_at: "2026-12-02T09:00:00Z"
+follow_up_of: 7                       # Session that follows up on task 7's pull request
 ```
 
 **Task Status Flow:**
@@ -2051,6 +2080,8 @@ v11: every request above carries an optional `session_id` (on `ProjectId` too); 
 | `StartSession` | `StartSessionRequest` | `Session` | Start a hand-started session in its own worktree (`prompt`, `title`, `agent`, `finish`); `task_number` resumes a stopped one |
 | `StopSession` | `SessionRef` | `Empty` | Stop one session's agent; work is kept. Empty `session_id` = stop the project's run |
 | `FinishSession` | `FinishSessionRequest` | `Task` | Apply `pr` \| `push` \| `merge` \| `keep_branch` \| `keep_worktree` \| `discard`. An error means nothing was lost and another action can be chosen |
+| `RefreshPullRequests` | `ProjectId` | `TaskList` | Re-read the project's open PRs now; returns every task that has a PR |
+| `StartFollowUp` | `StartFollowUpRequest` | `Session` | Open a session on a PR's branch with its failing checks and review feedback as the prompt |
 
 ### BranchService
 

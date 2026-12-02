@@ -6,7 +6,7 @@ You are running at the project root. Do NOT make any code changes.
 ### Instructions
 
 1. Read the project definition in `.watchfire/project.yaml`.
-2. Read all existing tasks in `.watchfire/tasks/` (if any).
+2. Read all existing tasks in `.watchfire/tasks/` (if any). Never edit existing task files. Tasks with `kind: session` are sessions a person ran by hand, not planned work.
 3. Analyze the codebase to understand current state and what needs to be done.
 4. Create new task YAML files in `.watchfire/tasks/`:
    - Use the next available task number (check existing files and project.yaml next_task_number)

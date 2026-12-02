@@ -230,8 +230,9 @@ func firstLine(s string) string {
 }
 
 // taskMetaBadges renders the compact v11 badges of a task row: the imported
-// issue number, "needs finish" while a finish choice is pending, and "PR"
-// once a pull request exists. Empty for a task that uses none of it.
+// issue number, "needs finish" while a finish choice is pending, and the
+// pull request status badge (see prBadge) once a pull request exists.
+// Empty for a task that uses none of it.
 func taskMetaBadges(t *pb.Task) string {
 	if t == nil {
 		return ""
@@ -243,8 +244,8 @@ func taskMetaBadges(t *pb.Task) string {
 	if t.FinishState == "pending" {
 		parts = append(parts, lipgloss.NewStyle().Foreground(colorYellow).Render("needs finish"))
 	}
-	if t.PrUrl != "" {
-		parts = append(parts, lipgloss.NewStyle().Foreground(colorGreen).Render("PR"))
+	if badge, ok := prBadge(t); ok {
+		parts = append(parts, badge.Render())
 	}
 	return strings.Join(parts, " ")
 }
@@ -276,6 +277,14 @@ func (tl *TaskList) sessionRow(s *pb.Session, maxWidth int) string {
 		title = sessionStateLabel(s)
 	}
 	suffix := sessionSuffix(s)
+	// A follow-up session names the task whose pull request it works on.
+	if label := followUpLabel(tl.tasks, s); label != "" {
+		if suffix != "" {
+			suffix = label + " · " + suffix
+		} else {
+			suffix = label
+		}
+	}
 
 	if maxWidth > 0 {
 		available := maxWidth - ansi.StringWidth(prefix)
@@ -606,6 +615,10 @@ func (m *Model) handleSessionKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return nil, true
 	}
 
+	if cmd, handled := m.handlePullRequestKey(msg); handled {
+		return cmd, true
+	}
+
 	s := m.taskList.SelectedSession()
 	if s == nil {
 		return nil, false
@@ -661,9 +674,13 @@ func (m *Model) handleSessionStarted(msg SessionStartedMsg) tea.Cmd {
 		return clearErrorAfter(clearErrorTimeout)
 	}
 	if m.activeOverlay == overlayNewSession {
+		// A follow-up already has its prompt (built by the daemon), so
+		// focus stays on the list; a blank new session wants typing.
+		if m.sessionForm == nil || m.sessionForm.followUpTask == 0 {
+			m.focusedPanel = 1 // the user's next keystrokes belong to the new session
+		}
 		m.activeOverlay = overlayNone
 		m.sessionForm = nil
-		m.focusedPanel = 1 // the user's next keystrokes belong to the new session
 	}
 	if msg.Session == nil {
 		return m.refreshSessionsCmd()
@@ -686,6 +703,13 @@ type NewSessionForm struct {
 	width int
 	busy  bool
 	err   string
+
+	// Follow-up mode (see openFollowUpForm): followUpTask > 0 makes Enter
+	// call StartFollowUp on that task's pull request instead of
+	// StartSession; title / help replace the default texts.
+	followUpTask int32
+	title        string
+	help         string
 }
 
 // NewNewSessionForm creates the overlay state.
@@ -728,11 +752,18 @@ func (f *NewSessionForm) SetError(text string) {
 // View renders the overlay.
 func (f *NewSessionForm) View() string {
 	dim := lipgloss.NewStyle().Foreground(colorDim)
+	title, help := "New session — prompt (optional)", "Starts an agent in its own worktree, alongside whatever is running."
+	if f.title != "" {
+		title = f.title
+	}
+	if f.help != "" {
+		help = f.help
+	}
 	parts := []string{
-		overlayTitleStyle.Render("New session — prompt (optional)"),
+		overlayTitleStyle.Render(title),
 		f.input.View(),
 		"",
-		dim.Width(f.width - 6).Render("Starts an agent in its own worktree, alongside whatever is running."),
+		dim.Width(f.width - 6).Render(help),
 		"",
 	}
 	switch {
@@ -770,6 +801,15 @@ func (m *Model) handleNewSessionKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		f.SetBusy()
 		rows, cols := m.ptyDimensions()
+		if f.followUpTask > 0 {
+			return startFollowUpCmd(m.conn, &pb.StartFollowUpRequest{
+				ProjectId:  m.projectID,
+				TaskNumber: f.followUpTask,
+				Prompt:     f.Prompt(),
+				Rows:       int32(rows),
+				Cols:       int32(cols),
+			})
+		}
 		return startSessionCmd(m.conn, &pb.StartSessionRequest{
 			ProjectId: m.projectID,
 			Prompt:    f.Prompt(),

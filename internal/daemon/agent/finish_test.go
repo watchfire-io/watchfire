@@ -796,3 +796,62 @@ func TestFinishMergeRefusesToClobberUncommittedCheckoutEdits(t *testing.T) {
 		t.Errorf("merge did not land, or the untracked file was removed")
 	}
 }
+
+// An agent that rewrites its task file from scratch drops the daemon's
+// bookkeeping. The daemon restores it before finishing, so the work is
+// still found on its recorded branch.
+func TestRestoreTaskBookkeepingAfterAgentRewritesTaskFile(t *testing.T) {
+	dir, p := newRepo(t, func(p *models.Project) { p.FinishAction = models.FinishKeepBranch })
+	task := newTask(t, dir, 1, "Imported thing", func(tk *models.Task) {
+		tk.Finish = models.FinishKeepBranch
+		tk.Source = &models.TaskSource{Kind: models.TaskSourceGitHubIssue, Repo: "a/b", Number: 9}
+	})
+	ws, _, err := PrepareWorkspace(dir, p, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitIn(t, ws.Path, "x.txt", "x\n")
+	guard, _ := config.LoadTask(dir, 1)
+
+	// The agent "marks the task done" by writing a fresh minimal file.
+	minimal := "version: 1\ntask_id: abcd1234\ntask_number: 1\ntitle: Imported thing\nprompt: do the thing\nstatus: done\nsuccess: true\nposition: 0\nagent_sessions: 1\n"
+	if err := os.WriteFile(config.TaskFile(dir, 1), []byte(minimal), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lost, _ := config.LoadTask(dir, 1)
+	if lost.Branch != "" || lost.Source != nil {
+		t.Fatal("fixture error: the rewrite should have dropped the fields")
+	}
+
+	if !RestoreTaskBookkeeping(dir, guard) {
+		t.Fatal("nothing restored")
+	}
+	got, _ := config.LoadTask(dir, 1)
+	if got.Branch != ws.Branch || got.WorktreePath != ws.Path || got.Finish != models.FinishKeepBranch ||
+		got.Source == nil || got.Source.Number != 9 {
+		t.Fatalf("not restored: %+v", got)
+	}
+	if got.Status != models.TaskStatusDone || got.Success == nil || !*got.Success {
+		t.Fatalf("the agent's own result was lost: %+v", got)
+	}
+	// A second call has nothing to do, and a finish now finds the work.
+	if RestoreTaskBookkeeping(dir, guard) {
+		t.Errorf("restore is not idempotent")
+	}
+	res := handleTaskDoneWith((&recorder{}).fns(), dir, 1, ws.Path, nil)
+	if res.Outcome != TaskDoneOK || exists(ws.Path) || !branchExists(dir, ws.Branch) {
+		t.Errorf("finish after restore went wrong: outcome=%v", res.Outcome)
+	}
+
+	// A finish action a person changed during the run is not reverted.
+	got, _ = config.LoadTask(dir, 1)
+	got.Finish = models.FinishMerge
+	_ = config.SaveTask(dir, got)
+	RestoreTaskBookkeeping(dir, guard)
+	if again, _ := config.LoadTask(dir, 1); again.Finish != models.FinishMerge {
+		t.Errorf("a changed finish action was reverted to %q", again.Finish)
+	}
+	if RestoreTaskBookkeeping(dir, nil) {
+		t.Errorf("nil guard restored something")
+	}
+}

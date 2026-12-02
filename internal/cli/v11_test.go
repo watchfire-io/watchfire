@@ -311,3 +311,37 @@ func TestTaskAnnotations(t *testing.T) {
 		t.Errorf("merged task annotations = %q, want none", got)
 	}
 }
+
+func TestFormatPRRowsPutsAttentionFirst(t *testing.T) {
+	rows := formatPRRows([]*pb.Task{
+		{TaskNumber: 1, Title: "Merged one", PrUrl: "https://github.com/a/b/pull/1", PrNumber: 1, PrState: "merged"},
+		{TaskNumber: 2, Title: "Quiet one", PrUrl: "https://github.com/a/b/pull/2", PrNumber: 2, PrState: "open", PrChecks: "passing", PrReview: "approved"},
+		{TaskNumber: 3, Title: "Broken one", PrUrl: "https://github.com/a/b/pull/3", PrNumber: 3, PrState: "open", PrChecks: "failing", PrReview: "changes_requested", PrNeedsAttention: true},
+	})
+	if len(rows) != 7 {
+		t.Fatalf("got %d rows", len(rows))
+	}
+	if !strings.Contains(rows[1], "Broken one") || !strings.Contains(rows[1], "failing") || !strings.Contains(rows[1], "changes requested") {
+		t.Errorf("the PR needing attention should be first: %q", rows[1])
+	}
+	if !strings.Contains(rows[3], "Quiet one") || !strings.Contains(rows[5], "Merged one") {
+		t.Errorf("order wrong:\n%s", strings.Join(rows, "\n"))
+	}
+	if !strings.Contains(rows[2], "https://github.com/a/b/pull/3") {
+		t.Errorf("URL line missing: %q", rows[2])
+	}
+}
+
+func TestPRStatusWords(t *testing.T) {
+	cases := map[string]*models.Task{
+		"": {PRURL: "https://x/a/b/pull/1"},
+		"open, checks failing, changes requested": {PRURL: "u", PRState: "open", PRChecks: "failing", PRReview: "changes_requested"},
+		"draft, checks pending":                   {PRURL: "u", PRState: "draft", PRChecks: "pending"},
+		"merged":                                  {PRURL: "u", PRState: "merged", PRChecks: "failing"}, // stale check info is not shown once merged
+	}
+	for want, task := range cases {
+		if got := prStatusWords(task); got != want {
+			t.Errorf("prStatusWords(%+v) = %q, want %q", task, got, want)
+		}
+	}
+}

@@ -173,6 +173,9 @@ type Model struct {
 	// confirmSessionID is the session behind the confirmStopSession prompt.
 	confirmSessionID string
 
+	// prRefreshing is true while a RefreshPullRequests RPC is in flight.
+	prRefreshing bool
+
 	// v11 overlays.
 	sessionForm *NewSessionForm
 	finishMenu  *FinishMenu

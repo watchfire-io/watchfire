@@ -87,7 +87,7 @@ export default function App() {
   // so this (project) window surfaces the relevant tab/task. Reuses the same
   // requestFocus path as notification clicks.
   useEffect(() => {
-    window.watchfire.onProjectFocus(({ projectId, target, taskNumber, sessionId, finishTask }) => {
+    window.watchfire.onProjectFocus(({ projectId, target, taskNumber, sessionId, finishTask, followUpTask }) => {
       if (!projectId) return
       const t = target === 'tasks' || target === 'task' ? target : 'main'
       requestFocus({
@@ -96,7 +96,8 @@ export default function App() {
         taskNumber: taskNumber || undefined,
         // v11 — dashboard Sessions click-through.
         sessionId: sessionId || undefined,
-        finishTask: finishTask || undefined
+        finishTask: finishTask || undefined,
+        followUpTask: followUpTask || undefined
       })
     })
   }, [requestFocus])

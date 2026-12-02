@@ -392,6 +392,9 @@ func taskAnnotations(t *models.Task) string {
 		parts = append(parts, "open — see 'watchfire session list'")
 	case t.PRURL != "":
 		parts = append(parts, t.PRURL)
+		if st := prStatusWords(t); st != "" {
+			parts = append(parts, st)
+		}
 	case t.FinishedWith != "" && t.FinishedWith != models.FinishMerge:
 		parts = append(parts, strings.ReplaceAll(t.FinishedWith, "_", " "))
 	}
@@ -399,6 +402,24 @@ func taskAnnotations(t *models.Task) string {
 		return ""
 	}
 	return styleHint.Render("  (" + strings.Join(parts, "; ") + ")")
+}
+
+// prStatusWords summarises a tracked pull request: "open, checks failing,
+// changes requested". Empty until the daemon has read the PR once.
+func prStatusWords(t *models.Task) string {
+	var w []string
+	if t.PRState != "" {
+		w = append(w, t.PRState)
+	}
+	if t.HasOpenPR() {
+		if t.PRChecks != "" {
+			w = append(w, "checks "+t.PRChecks)
+		}
+		if t.PRReview != "" {
+			w = append(w, strings.ReplaceAll(t.PRReview, "_", " "))
+		}
+	}
+	return strings.Join(w, ", ")
 }
 
 func truncate(s string, maxLen int) string {

@@ -24,3 +24,5 @@ All your code changes should happen here.
 When done, update the task file at {{.TaskFileHint}}:
 - Set status: done
 - Set success: true (or false with failure_reason if blocked)
+
+Change only those lines. Leave every other field in the file exactly as it is — Watchfire stores this task's branch and other bookkeeping there.

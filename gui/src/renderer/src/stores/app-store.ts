@@ -34,6 +34,8 @@ export interface FocusRequest {
   sessionId?: string
   // …or select this task's waiting work so its finish bar shows.
   finishTask?: number
+  // …or open the Follow up dialog for this task's pull request.
+  followUpTask?: number
 }
 
 interface AppState {

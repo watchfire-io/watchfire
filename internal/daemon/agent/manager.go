@@ -92,7 +92,12 @@ type RunningAgent struct {
 	// sandbox the run was started with — before v11 chained tasks silently
 	// fell back to "auto", ignoring both the project's setting and a
 	// --sandbox override.
-	Sandbox     string
+	Sandbox string
+	// taskGuard is a copy of the task as it stood when the agent started
+	// (v11). Agents edit the task file to report completion; one that
+	// rewrites the whole file can drop the daemon's bookkeeping. The guard
+	// lets the daemon put those fields back before acting on the result.
+	taskGuard   *models.Task
 	userStopped bool // set by StopAgentByUser to prevent chaining in wildfire/start-all
 }
 
@@ -760,6 +765,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		Process:       proc,
 		Sandbox:       sandbox,
 	}
+	if isTaskScoped && taskModel != nil {
+		guard := *taskModel
+		ra.taskGuard = &guard
+	}
 
 	m.agents[key] = ra
 	m.persistStateLocked()
@@ -824,7 +833,11 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		taskNum := ag.TaskNumber
 		projPath := ag.ProjectPath
 		wtPath := ag.WorktreePath
+		guard := ag.taskGuard
 		m.mu.Unlock()
+		if RestoreTaskBookkeeping(projPath, guard) {
+			config.ProjectLogf(projectID, "[agent] Task #%04d: restored bookkeeping fields the agent removed from the task file", taskNum)
+		}
 		taskDoneResult = taskDoneFn(projPath, taskNum, wtPath)
 		config.ProjectLogf(projectID, "[chain] onTaskDoneFn returned outcome=%v reason=%q for task #%04d", taskDoneResult.Outcome, taskDoneResult.Reason, taskNum)
 		m.mu.Lock()
