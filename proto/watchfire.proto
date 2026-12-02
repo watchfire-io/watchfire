@@ -186,6 +186,14 @@ message Task {
   string pr_url = 26;                           // PR opened by the finish action
   string finish_error = 27;                     // Why the last finish attempt was not carried out
   string resolved_finish = 28;                  // Effective finish action (task → project); "" = legacy path
+  // v11 — pull request tracking (refreshed by the daemon while the PR is open).
+  string pr_state = 29;                         // "" | "open" | "draft" | "merged" | "closed"
+  string pr_checks = 30;                        // "" | "pending" | "passing" | "failing"
+  string pr_review = 31;                        // "" | "approved" | "changes_requested"
+  optional google.protobuf.Timestamp pr_checked_at = 32;
+  int32 follow_up_of = 33;                      // Task whose PR this session follows up on (0 = none)
+  int32 pr_number = 34;                         // Parsed from pr_url (0 = none)
+  bool pr_needs_attention = 35;                 // Open PR with failing checks or changes requested
 }
 
 // TaskSource records where an imported task came from.
@@ -491,6 +499,17 @@ message SessionRef {
   RequestMeta meta = 1;
   string project_id = 2;
   string session_id = 3;                        // "" = the project's primary agent
+}
+
+message StartFollowUpRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  int32 task_number = 3;                        // Task whose open pull request needs work
+  string prompt = 4;                            // Extra instruction; failing checks and review feedback are added by the daemon
+  string agent = 5;                             // Backend override; "" = the original task's agent, else project default
+  int32 rows = 6;
+  int32 cols = 7;
+  string sandbox = 8;
 }
 
 message FinishSessionRequest {
@@ -865,6 +884,13 @@ service SessionService {
   rpc StartSession(StartSessionRequest) returns (Session);
   rpc StopSession(SessionRef) returns (google.protobuf.Empty);
   rpc FinishSession(FinishSessionRequest) returns (Task);
+  // Pull request tracking. RefreshPullRequests re-reads the state, checks
+  // and reviews of the project's open PRs now (the daemon also does this
+  // on a timer) and returns every task that has a PR. StartFollowUp opens
+  // a session on a PR's branch with its failing checks and review feedback
+  // as the prompt; finishing that session with "push" updates the PR.
+  rpc RefreshPullRequests(ProjectId) returns (TaskList);
+  rpc StartFollowUp(StartFollowUpRequest) returns (Session);
 }
 
 // BranchService handles git worktree branch operations

@@ -293,11 +293,11 @@ func TestTaskAnnotations(t *testing.T) {
 		t.Errorf("a v10 task got annotations: %q", got)
 	}
 	cases := map[string]*models.Task{
-		"issue #412":    {Source: &models.TaskSource{Number: 412}},
-		"needs finish":  {FinishState: models.FinishStatePending},
-		"HTTP 422":      {FinishState: models.FinishStatePending, FinishError: "HTTP 422"},
-		"pull/9":        {FinishState: models.FinishStateFinished, FinishedWith: models.FinishPR, PRURL: "https://github.com/a/b/pull/9"},
-		"keep branch":   {FinishState: models.FinishStateFinished, FinishedWith: models.FinishKeepBranch},
+		"issue #412":   {Source: &models.TaskSource{Number: 412}},
+		"needs finish": {FinishState: models.FinishStatePending},
+		"HTTP 422":     {FinishState: models.FinishStatePending, FinishError: "HTTP 422"},
+		"pull/9":       {FinishState: models.FinishStateFinished, FinishedWith: models.FinishPR, PRURL: "https://github.com/a/b/pull/9"},
+		"keep branch":  {FinishState: models.FinishStateFinished, FinishedWith: models.FinishKeepBranch},
 		"session list": {Kind: models.TaskKindSession, Status: models.TaskStatusReady},
 	}
 	for want, task := range cases {

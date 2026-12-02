@@ -348,7 +348,19 @@ func (s *sessionService) FinishSession(_ context.Context, req *pb.FinishSessionR
 	if finishErr != nil {
 		return nil, finishErr
 	}
+	// A follow-up that pushed has changed its pull request: re-read the PR
+	// shortly so the original task stops showing the old failing checks.
+	if t.FollowUpOf > 0 && (req.Action == models.FinishPush || req.Action == models.FinishPR) {
+		go func() {
+			time.Sleep(prRefreshAfterPush)
+			_, _ = refreshProjectPRs(context.Background(), req.ProjectId, projectPath, s.manager, s.bus)
+		}()
+	}
 	pt := modelToProtoTask(t, req.ProjectId)
 	stampResolvedFinish(projectPath, pt)
 	return pt, nil
 }
+
+// prRefreshAfterPush gives GitHub a moment to register a push before the
+// pull request is re-read.
+var prRefreshAfterPush = 10 * time.Second

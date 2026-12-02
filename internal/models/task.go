@@ -51,6 +51,32 @@ type Task struct {
 	FinishedWith string      `yaml:"finished_with,omitempty"` // Finish action that actually ran
 	PRURL        string      `yaml:"pr_url,omitempty"`        // PR opened by the finish action, if any
 	FinishError  string      `yaml:"finish_error,omitempty"`  // Why the last finish attempt fell back or failed
+
+	// v11 — pull request tracking. Refreshed by the daemon through the gh
+	// CLI while the PR is open; read-only towards GitHub.
+	PRState     string     `yaml:"pr_state,omitempty"`      // open | draft | merged | closed
+	PRChecks    string     `yaml:"pr_checks,omitempty"`     // "" | pending | passing | failing
+	PRReview    string     `yaml:"pr_review,omitempty"`     // "" | approved | changes_requested
+	PRCheckedAt *time.Time `yaml:"pr_checked_at,omitempty"` // Last successful refresh
+	FollowUpOf  int        `yaml:"follow_up_of,omitempty"`  // Task whose PR this session follows up on
+}
+
+// PR states that end tracking.
+const (
+	PRStateMerged = "merged"
+	PRStateClosed = "closed"
+)
+
+// HasOpenPR reports whether the task has a pull request the daemon should
+// keep an eye on.
+func (t *Task) HasOpenPR() bool {
+	return t.PRURL != "" && t.PRState != PRStateMerged && t.PRState != PRStateClosed
+}
+
+// PRNeedsAttention reports whether the task's open PR is waiting on the
+// user: a failing check or a reviewer asking for changes.
+func (t *Task) PRNeedsAttention() bool {
+	return t.HasOpenPR() && (t.PRChecks == "failing" || t.PRReview == "changes_requested")
 }
 
 // Task kinds.
@@ -156,11 +182,12 @@ func (t *Task) Start() {
 // error which used to poison the entire LoadAllTasks call and silently halt
 // wildfire chaining (v7.2.0 fix).
 var taskTimeFields = map[string]struct{}{
-	"created_at":   {},
-	"started_at":   {},
-	"completed_at": {},
-	"updated_at":   {},
-	"deleted_at":   {},
+	"pr_checked_at": {},
+	"created_at":    {},
+	"started_at":    {},
+	"completed_at":  {},
+	"updated_at":    {},
+	"deleted_at":    {},
 }
 
 // UnmarshalYAML treats empty-string scalars on time-typed fields as null so a

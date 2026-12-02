@@ -41,6 +41,8 @@ type CreateOptions struct {
 	Kind               string             // v11 — "" | "session"
 	Finish             string             // v11 — per-task finish action override
 	Source             *models.TaskSource // v11 — import origin
+	Branch             string             // v11 — existing branch to work on (PR follow-up)
+	FollowUpOf         int                // v11 — task whose PR this session follows up on
 }
 
 // UpdateOptions contains options for updating a task.
@@ -163,6 +165,8 @@ func (m *Manager) CreateTask(projectPath string, opts CreateOptions) (*models.Ta
 	}
 	task.Kind = opts.Kind
 	task.Source = opts.Source
+	task.Branch = opts.Branch
+	task.FollowUpOf = opts.FollowUpOf
 
 	// Set position. Default: append to the bottom of the work queue
 	// (max(active.position)+1, or 1 if there are no active tasks). Using

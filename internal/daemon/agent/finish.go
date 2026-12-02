@@ -119,6 +119,13 @@ func runFinishAction(fns taskDoneFns, proj *models.Project, t *models.Task, proj
 			return keepPending(fmt.Sprintf("could not open PR: %v", err))
 		}
 		t.PRURL = res.URL
+		// Tracking starts from what was just created; the daemon's PR
+		// tracker fills in checks and reviews from here on.
+		t.PRState = "open"
+		if proj.PRDraft {
+			t.PRState = "draft"
+		}
+		t.PRChecks, t.PRReview = "", ""
 		config.ProjectLogf(proj.ProjectID, "[finish] Task #%04d PR opened: %s", n, res.URL)
 		emitPROpenedNotification(fns, bus, proj, n, res.URL)
 		recordCodeStats(fns, proj, t, projectPath, false, models.MergeKindAutoPR, codeStats)

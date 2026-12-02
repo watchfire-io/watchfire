@@ -803,3 +803,171 @@ func TestE2EIssueImport(t *testing.T) {
 	_, _ = e.agents.StopAgent(e.ctx(), &pb.ProjectId{ProjectId: id})
 	_ = dir
 }
+
+// Pull request tracking and follow-up sessions, end to end: a task is
+// pushed, its PR's state is tracked (GitHub stubbed), failing checks raise
+// attention, a follow-up session works on the same branch and pushes to it,
+// and a merge removes the local branch — but never while a follow-up is
+// still using it.
+func TestE2EPullRequestTrackingAndFollowUp(t *testing.T) {
+	t.Setenv("FAKE_AGENT_TASK_SECONDS", "1")
+	prevRefresh := prRefreshAfterPush
+	prRefreshAfterPush = 50 * time.Millisecond
+	t.Cleanup(func() { prRefreshAfterPush = prevRefresh })
+
+	e := newE2E(t)
+	id, dir := e.project("prs", &pb.ProjectWorkflow{FinishAction: models.FinishPush, BranchTemplate: "fix/{number}-{slug}"}, true)
+	remote := filepath.Join(e.home, "remote.git")
+	e.git(dir, "init", "-q", "--bare", remote)
+	e.git(dir, "remote", "add", "origin", remote)
+
+	n := e.readyTask(id, "Crash on empty input")
+	if _, err := e.agents.StartAgent(e.ctx(), &pb.StartAgentRequest{ProjectId: id, Mode: "task", TaskNumber: n}); err != nil {
+		t.Fatalf("StartAgent: %v", err)
+	}
+	e.waitFor("the task to be pushed", 45*time.Second, func() bool {
+		return e.task(id, n).FinishState == models.FinishStateFinished
+	})
+	branch := e.task(id, n).Branch
+	firstTip := e.git(remote, "rev-parse", "refs/heads/"+branch)
+
+	// The "pr" finish action would have recorded this; stand in for it.
+	tk, _ := config.LoadTask(dir, int(n))
+	tk.PRURL = "https://github.com/acme/app/pull/77"
+	if err := config.SaveTask(dir, tk); err != nil {
+		t.Fatal(err)
+	}
+
+	status := &gitpkg.PRStatus{State: gitpkg.PRStateOpen, Checks: gitpkg.PRChecksPending, HeadBranch: branch}
+	var asked []gitpkg.PRRef
+	prevStatus, prevNotes := getPRStatusFn, getPRReviewNotesFn
+	getPRStatusFn = func(_ context.Context, _ string, ref gitpkg.PRRef) (*gitpkg.PRStatus, error) {
+		asked = append(asked, ref)
+		cp := *status
+		return &cp, nil
+	}
+	getPRReviewNotesFn = func(context.Context, string, gitpkg.PRRef) ([]gitpkg.ReviewNote, error) {
+		return []gitpkg.ReviewNote{{Author: "alice", Path: "src/a.go", Line: 12, Body: "This can be nil."}}, nil
+	}
+	t.Cleanup(func() { getPRStatusFn, getPRReviewNotesFn = prevStatus, prevNotes })
+
+	refresh := func() *pb.Task {
+		t.Helper()
+		list, err := e.sessions.RefreshPullRequests(e.ctx(), &pb.ProjectId{ProjectId: id})
+		if err != nil {
+			t.Fatalf("RefreshPullRequests: %v", err)
+		}
+		for _, x := range list.Tasks {
+			if x.TaskNumber == n {
+				return x
+			}
+		}
+		t.Fatalf("task %d missing from the PR list: %+v", n, list.Tasks)
+		return nil
+	}
+
+	got := refresh()
+	if got.PrState != "open" || got.PrChecks != "pending" || got.PrNumber != 77 || got.PrNeedsAttention || got.PrCheckedAt == nil {
+		t.Fatalf("after first refresh: %+v", got)
+	}
+	if len(asked) != 1 || asked[0].Repo != "acme/app" || asked[0].Number != 77 {
+		t.Errorf("gh asked about %+v", asked)
+	}
+
+	// Checks fail and a reviewer asks for changes → needs attention.
+	status = &gitpkg.PRStatus{
+		State: gitpkg.PRStateOpen, Checks: gitpkg.PRChecksFailing, Review: gitpkg.PRReviewChangesRequested, HeadBranch: branch,
+		FailedChecks: []gitpkg.FailedCheck{{Name: "unit tests", Summary: "3 tests failed", URL: "https://ci/1"}},
+		Reviews:      []gitpkg.ReviewNote{{Author: "alice", State: "changes_requested", Body: "Please add a test."}},
+	}
+	got = refresh()
+	if got.PrChecks != "failing" || got.PrReview != "changes_requested" || !got.PrNeedsAttention {
+		t.Fatalf("failing PR not flagged: %+v", got)
+	}
+
+	// Follow up on it.
+	fu, err := e.sessions.StartFollowUp(e.ctx(), &pb.StartFollowUpRequest{ProjectId: id, TaskNumber: n, Prompt: "Keep the API stable."})
+	if err != nil {
+		t.Fatalf("StartFollowUp: %v", err)
+	}
+	if fu.Branch != branch || fu.Kind != models.TaskKindSession || fu.FinishAction != models.FinishPush || !fu.IsRunning {
+		t.Fatalf("follow-up session = %+v", fu)
+	}
+	fuTask := e.task(id, fu.TaskNumber)
+	if fuTask.FollowUpOf != n || fuTask.PrUrl != "" {
+		t.Errorf("follow-up task = follow_up_of %d, pr_url %q", fuTask.FollowUpOf, fuTask.PrUrl)
+	}
+	for _, want := range []string{"Keep the API stable.", "unit tests: 3 tests failed", "Please add a test.", "`src/a.go:12`", "This can be nil."} {
+		if !strings.Contains(fuTask.Prompt, want) {
+			t.Errorf("follow-up prompt missing %q:\n%s", want, fuTask.Prompt)
+		}
+	}
+	if got := e.git(fu.WorktreePath, "rev-parse", "--abbrev-ref", "HEAD"); got != branch {
+		t.Fatalf("follow-up works on %q, want the PR branch %q", got, branch)
+	}
+	// A second follow-up on the same PR is refused while this one is open.
+	if _, err := e.sessions.StartFollowUp(e.ctx(), &pb.StartFollowUpRequest{ProjectId: id, TaskNumber: n}); err == nil ||
+		!strings.Contains(err.Error(), "already has a follow-up") {
+		t.Errorf("second follow-up: err=%v", err)
+	}
+
+	e.waitFor("the follow-up to commit", 20*time.Second, func() bool {
+		return e.git(dir, "rev-parse", branch) != firstTip
+	})
+
+	// The PR merges while the follow-up is still open: the branch must stay.
+	status = &gitpkg.PRStatus{State: gitpkg.PRStateMerged, HeadBranch: branch}
+	if got = refresh(); got.PrState != "merged" {
+		t.Fatalf("merged not recorded: %+v", got)
+	}
+	if e.git(dir, "branch", "--list", branch) == "" || !fileExists(fu.WorktreePath) {
+		t.Fatalf("the merge cleanup removed a branch a follow-up session is still using")
+	}
+
+	// Reopen the scenario as "still open" and finish the follow-up with a
+	// push: the remote branch (the PR) gets the new commit.
+	tk, _ = config.LoadTask(dir, int(n))
+	tk.PRState = "open"
+	if err := config.SaveTask(dir, tk); err != nil {
+		t.Fatal(err)
+	}
+	status = &gitpkg.PRStatus{State: gitpkg.PRStateOpen, Checks: gitpkg.PRChecksPending, HeadBranch: branch}
+	if _, err := e.sessions.FinishSession(e.ctx(), &pb.FinishSessionRequest{ProjectId: id, TaskNumber: fu.TaskNumber, Action: models.FinishPush}); err != nil {
+		t.Fatalf("finish follow-up: %v", err)
+	}
+	newTip := e.git(remote, "rev-parse", "refs/heads/"+branch)
+	if newTip == firstTip {
+		t.Fatalf("the follow-up's commit was not pushed to the PR branch")
+	}
+	if files := e.git(remote, "ls-tree", "--name-only", branch); !strings.Contains(files, fmt.Sprintf("session-%04d.txt", fu.TaskNumber)) {
+		t.Errorf("pushed branch lacks the follow-up's work:\n%s", files)
+	}
+	// The push triggers a re-read, so the stale "failing" clears on its own.
+	e.waitFor("the PR to be re-read after the push", 10*time.Second, func() bool {
+		return e.task(id, n).PrChecks == "pending"
+	})
+
+	// Now the PR merges with nothing in flight: the kept local branch goes.
+	status = &gitpkg.PRStatus{State: gitpkg.PRStateMerged, HeadBranch: branch}
+	if got = refresh(); got.PrState != "merged" || got.PrNeedsAttention {
+		t.Fatalf("after merge: %+v", got)
+	}
+	if out := e.git(dir, "branch", "--list", branch); out != "" {
+		t.Errorf("local branch %q not removed after the PR merged", branch)
+	}
+	// A merged PR is no longer polled, and cannot be followed up.
+	before := len(asked)
+	refresh()
+	if len(asked) != before {
+		t.Errorf("a merged PR was polled again")
+	}
+	if _, err := e.sessions.StartFollowUp(e.ctx(), &pb.StartFollowUpRequest{ProjectId: id, TaskNumber: n}); err == nil {
+		t.Errorf("follow-up on a merged PR was allowed")
+	}
+	// A task without a PR cannot be followed up either.
+	other := e.readyTask(id, "No PR here")
+	if _, err := e.sessions.StartFollowUp(e.ctx(), &pb.StartFollowUpRequest{ProjectId: id, TaskNumber: other}); err == nil ||
+		!strings.Contains(err.Error(), "no pull request") {
+		t.Errorf("follow-up without a PR: err=%v", err)
+	}
+}

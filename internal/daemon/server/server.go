@@ -51,6 +51,7 @@ type Server struct {
 	watcher        *watcher.Watcher
 	notifyBus      *notify.Bus
 	digestRunner   *digestRunner
+	prTracker      *prTracker // v11 — keeps tasks' pull request status current
 	relayDispatch  *relay.Dispatcher
 	relayCancel    context.CancelFunc
 	echoServer     *echo.Server
@@ -320,6 +321,8 @@ func New(port int) (*Server, error) {
 	// against `defaults.notifications.events.weekly_digest`, so leaving it
 	// running unconditionally is fine; the gate suppresses the emit, the
 	// runner still persists the rendered digest under ~/.watchfire/digests/.
+	srv.prTracker = newPRTracker(agentMgr, notifyBus)
+	srv.prTracker.Start()
 	if srv.digestRunner != nil {
 		srv.digestRunner.Start()
 	}
@@ -370,6 +373,9 @@ func (s *Server) Stop() {
 	// Flush analytics
 	analytics.Close()
 	// Stop weekly-digest scheduler (no-op if not started).
+	if s.prTracker != nil {
+		s.prTracker.Stop()
+	}
 	if s.digestRunner != nil {
 		s.digestRunner.Stop()
 	}

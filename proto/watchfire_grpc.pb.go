@@ -2168,10 +2168,12 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	SessionService_ListSessions_FullMethodName  = "/watchfire.SessionService/ListSessions"
-	SessionService_StartSession_FullMethodName  = "/watchfire.SessionService/StartSession"
-	SessionService_StopSession_FullMethodName   = "/watchfire.SessionService/StopSession"
-	SessionService_FinishSession_FullMethodName = "/watchfire.SessionService/FinishSession"
+	SessionService_ListSessions_FullMethodName        = "/watchfire.SessionService/ListSessions"
+	SessionService_StartSession_FullMethodName        = "/watchfire.SessionService/StartSession"
+	SessionService_StopSession_FullMethodName         = "/watchfire.SessionService/StopSession"
+	SessionService_FinishSession_FullMethodName       = "/watchfire.SessionService/FinishSession"
+	SessionService_RefreshPullRequests_FullMethodName = "/watchfire.SessionService/RefreshPullRequests"
+	SessionService_StartFollowUp_FullMethodName       = "/watchfire.SessionService/StartFollowUp"
 )
 
 // SessionServiceClient is the client API for SessionService service.
@@ -2186,6 +2188,13 @@ type SessionServiceClient interface {
 	StartSession(ctx context.Context, in *StartSessionRequest, opts ...grpc.CallOption) (*Session, error)
 	StopSession(ctx context.Context, in *SessionRef, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	FinishSession(ctx context.Context, in *FinishSessionRequest, opts ...grpc.CallOption) (*Task, error)
+	// Pull request tracking. RefreshPullRequests re-reads the state, checks
+	// and reviews of the project's open PRs now (the daemon also does this
+	// on a timer) and returns every task that has a PR. StartFollowUp opens
+	// a session on a PR's branch with its failing checks and review feedback
+	// as the prompt; finishing that session with "push" updates the PR.
+	RefreshPullRequests(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*TaskList, error)
+	StartFollowUp(ctx context.Context, in *StartFollowUpRequest, opts ...grpc.CallOption) (*Session, error)
 }
 
 type sessionServiceClient struct {
@@ -2236,6 +2245,26 @@ func (c *sessionServiceClient) FinishSession(ctx context.Context, in *FinishSess
 	return out, nil
 }
 
+func (c *sessionServiceClient) RefreshPullRequests(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*TaskList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TaskList)
+	err := c.cc.Invoke(ctx, SessionService_RefreshPullRequests_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sessionServiceClient) StartFollowUp(ctx context.Context, in *StartFollowUpRequest, opts ...grpc.CallOption) (*Session, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Session)
+	err := c.cc.Invoke(ctx, SessionService_StartFollowUp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SessionServiceServer is the server API for SessionService service.
 // All implementations must embed UnimplementedSessionServiceServer
 // for forward compatibility.
@@ -2248,6 +2277,13 @@ type SessionServiceServer interface {
 	StartSession(context.Context, *StartSessionRequest) (*Session, error)
 	StopSession(context.Context, *SessionRef) (*emptypb.Empty, error)
 	FinishSession(context.Context, *FinishSessionRequest) (*Task, error)
+	// Pull request tracking. RefreshPullRequests re-reads the state, checks
+	// and reviews of the project's open PRs now (the daemon also does this
+	// on a timer) and returns every task that has a PR. StartFollowUp opens
+	// a session on a PR's branch with its failing checks and review feedback
+	// as the prompt; finishing that session with "push" updates the PR.
+	RefreshPullRequests(context.Context, *ProjectId) (*TaskList, error)
+	StartFollowUp(context.Context, *StartFollowUpRequest) (*Session, error)
 	mustEmbedUnimplementedSessionServiceServer()
 }
 
@@ -2269,6 +2305,12 @@ func (UnimplementedSessionServiceServer) StopSession(context.Context, *SessionRe
 }
 func (UnimplementedSessionServiceServer) FinishSession(context.Context, *FinishSessionRequest) (*Task, error) {
 	return nil, status.Error(codes.Unimplemented, "method FinishSession not implemented")
+}
+func (UnimplementedSessionServiceServer) RefreshPullRequests(context.Context, *ProjectId) (*TaskList, error) {
+	return nil, status.Error(codes.Unimplemented, "method RefreshPullRequests not implemented")
+}
+func (UnimplementedSessionServiceServer) StartFollowUp(context.Context, *StartFollowUpRequest) (*Session, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartFollowUp not implemented")
 }
 func (UnimplementedSessionServiceServer) mustEmbedUnimplementedSessionServiceServer() {}
 func (UnimplementedSessionServiceServer) testEmbeddedByValue()                        {}
@@ -2363,6 +2405,42 @@ func _SessionService_FinishSession_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SessionService_RefreshPullRequests_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProjectId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).RefreshPullRequests(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_RefreshPullRequests_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).RefreshPullRequests(ctx, req.(*ProjectId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SessionService_StartFollowUp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartFollowUpRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).StartFollowUp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_StartFollowUp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).StartFollowUp(ctx, req.(*StartFollowUpRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SessionService_ServiceDesc is the grpc.ServiceDesc for SessionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2385,6 +2463,14 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FinishSession",
 			Handler:    _SessionService_FinishSession_Handler,
+		},
+		{
+			MethodName: "RefreshPullRequests",
+			Handler:    _SessionService_RefreshPullRequests_Handler,
+		},
+		{
+			MethodName: "StartFollowUp",
+			Handler:    _SessionService_StartFollowUp_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

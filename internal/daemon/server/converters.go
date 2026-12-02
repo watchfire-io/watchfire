@@ -1,6 +1,7 @@
 package server
 
 import (
+	gitpkg "github.com/watchfire-io/watchfire/internal/daemon/git"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/watchfire-io/watchfire/internal/config"
@@ -194,6 +195,17 @@ func modelToProtoTask(t *models.Task, projectID string) *pb.Task {
 	protoTask.FinishedWith = t.FinishedWith
 	protoTask.PrUrl = t.PRURL
 	protoTask.FinishError = t.FinishError
+	protoTask.PrState = t.PRState
+	protoTask.PrChecks = t.PRChecks
+	protoTask.PrReview = t.PRReview
+	protoTask.FollowUpOf = int32(t.FollowUpOf)
+	protoTask.PrNeedsAttention = t.PRNeedsAttention()
+	if t.PRCheckedAt != nil {
+		protoTask.PrCheckedAt = timestamppb.New(*t.PRCheckedAt)
+	}
+	if ref, ok := gitpkg.ParsePRURL(t.PRURL); ok {
+		protoTask.PrNumber = int32(ref.Number)
+	}
 	if t.Source != nil {
 		protoTask.Source = &pb.TaskSource{
 			Kind:   t.Source.Kind,
