@@ -32,7 +32,7 @@ describe('old-daemon gate', () => {
   const store = stripComments(read('stores', 'sessions-store.ts'))
 
   test('every SessionService call sits behind sessionsSupported()', () => {
-    for (const action of ['fetchProject', 'fetchAll', 'startSession', 'resumeSession', 'stopSession', 'finishSession']) {
+    for (const action of ['fetchProject', 'fetchAll', 'startSession', 'resumeSession', 'stopSession', 'finishSession', 'startFollowUp', 'refreshPullRequests']) {
       const body = actionBody(store, action)
       const gate = body.indexOf('sessionsSupported()')
       const call = body.indexOf('getSessionClient()')

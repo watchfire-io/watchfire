@@ -130,7 +130,16 @@ export function NewSessionModal({ open, onClose, projectId }: ModalProps) {
  * nothing against a pre-v11 daemon. Used in the Sessions group header and —
  * so it is reachable while that group is hidden — next to the mode controls.
  */
-export function NewSessionButton({ projectId, className }: { projectId: string; className?: string }) {
+export function NewSessionButton({
+  projectId,
+  className,
+  label = 'New session'
+}: {
+  projectId: string
+  className?: string
+  /** Shorter text for tight spots such as the mode toolbar. */
+  label?: string
+}) {
   const supported = useSessionsSupported()
   const [open, setOpen] = useState(false)
 
@@ -146,7 +155,7 @@ export function NewSessionButton({ projectId, className }: { projectId: string; 
         className={className}
       >
         <Plus size={12} />
-        New session
+        {label}
       </Button>
       <NewSessionModal open={open} onClose={() => setOpen(false)} projectId={projectId} />
     </>

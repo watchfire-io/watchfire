@@ -151,7 +151,7 @@ export function ChatTab({ projectId }: Props) {
             the Sessions group (which carries its own) is hidden; renders
             nothing against a pre-v11 daemon. */}
         {!sessionsGroupVisible && (
-          <NewSessionButton projectId={projectId} className="ml-auto shrink-0" />
+          <NewSessionButton projectId={projectId} className="ml-auto shrink-0" label="Session" />
         )}
       </div>
 
