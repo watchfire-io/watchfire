@@ -54,6 +54,7 @@ type server struct {
 	projects     pb.ProjectServiceClient
 	tasks        pb.TaskServiceClient
 	agents       pb.AgentServiceClient
+	sessions     pb.SessionServiceClient
 	settings     pb.SettingsServiceClient
 	insights     pb.InsightsServiceClient
 	logs         pb.LogServiceClient
@@ -159,6 +160,7 @@ func allTools() []toolDef {
 	defs = append(defs, projectTools...)
 	defs = append(defs, taskTools...)
 	defs = append(defs, runTools...)
+	defs = append(defs, sessionTools...)
 	defs = append(defs, inspectTools...)
 	defs = append(defs, telegramTools...)
 	return defs
@@ -217,6 +219,7 @@ Before you start:
 - Creating a task never starts it. status "ready" only queues a task — for run_all, and for an already-running run_all/wildfire to chain into. Use run_task to run one now.
 - Watchfire runs at most ONE agent per project. run_task, run_all and start_wildfire refuse while an agent is running; they never queue or replace it. Wait with wait_for_task or abort with stop_agent.
 - Agent runs take minutes, not seconds. Block with wait_for_task, diagnose an apparently stuck run with get_agent_screen, abort with stop_agent.
+- Sessions are the exception to "one agent": start_session starts an agent NEXT TO the main one, in its own worktree or in the main checkout, and it does not merge by itself. list_sessions shows everything at work in a project — interactive sessions and automated runs — and stop_session stops one.
 - start_wildfire is autonomous: it creates AND executes tasks nobody reviewed. Start it only when the user explicitly asked for autonomous operation.
 
 Most tools take an optional "project" argument (project id or name; see list_projects). When the server was started inside a registered project directory, that project is the default and "project" may be omitted.`
@@ -237,11 +240,12 @@ func Serve(ctx context.Context, opts Options) error {
 		projects:     pb.NewProjectServiceClient(conn),
 		tasks:        pb.NewTaskServiceClient(conn),
 		agents:       pb.NewAgentServiceClient(conn),
+		sessions:     pb.NewSessionServiceClient(conn),
 		settings:     pb.NewSettingsServiceClient(conn),
 		insights:     pb.NewInsightsServiceClient(conn),
 		logs:         pb.NewLogServiceClient(conn),
 		integrations: pb.NewIntegrationsServiceClient(conn),
-		readOnly: opts.ReadOnly,
+		readOnly:     opts.ReadOnly,
 	}
 
 	defaultID, err := detectDefaultProject()

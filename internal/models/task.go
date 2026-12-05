@@ -47,6 +47,7 @@ type Task struct {
 	Source       *TaskSource `yaml:"source,omitempty"`        // Where the task was imported from (GitHub issue)
 	Branch       string      `yaml:"branch,omitempty"`        // Branch created for this task. Set once, never recomputed
 	WorktreePath string      `yaml:"worktree_path,omitempty"` // Absolute worktree path. Set once with Branch
+	BaseRef      string      `yaml:"base_ref,omitempty"`      // Ref this task's branch starts from; empty = the project's base_ref, else the current HEAD
 	FinishState  string      `yaml:"finish_state,omitempty"`  // "" | "pending" (work kept, waiting for a finish choice) | "finished"
 	FinishedWith string      `yaml:"finished_with,omitempty"` // Finish action that actually ran
 	PRURL        string      `yaml:"pr_url,omitempty"`        // PR opened by the finish action, if any

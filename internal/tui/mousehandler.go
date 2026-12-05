@@ -1,6 +1,9 @@
 package tui
 
-import tea "github.com/charmbracelet/bubbletea"
+import (
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
 
 // wheelTarget identifies which scrollable component a wheel event should
 // drive. Resolved purely from cursor X + tab state — independent of
@@ -15,6 +18,7 @@ const (
 	wheelTargetSettings
 	wheelTargetTerminal
 	wheelTargetLogs
+	wheelTargetSessionList
 )
 
 // isWheelMsg returns true if the mouse button on the event is one of
@@ -33,11 +37,13 @@ func isWheelMsg(msg tea.MouseMsg) bool {
 func resolveWheelTarget(x, dividerCol, leftTab, rightTab int) wheelTarget {
 	if x < dividerCol {
 		switch leftTab {
-		case 0:
+		case tabTasks:
 			return wheelTargetTaskList
-		case 1:
+		case tabSessions:
+			return wheelTargetSessionList
+		case tabDefinition:
 			return wheelTargetDefinition
-		case 2:
+		case tabSettings:
 			return wheelTargetSettings
 		}
 		return wheelTargetNone
@@ -114,6 +120,8 @@ func (m *Model) dispatchWheel(msg tea.MouseMsg, layout panelLayout) tea.Cmd {
 		switch target {
 		case wheelTargetTaskList:
 			m.taskList.MoveUp()
+		case wheelTargetSessionList:
+			m.sessList().MoveUp()
 		case wheelTargetDefinition:
 			m.definitionView.ScrollUp()
 		case wheelTargetSettings:
@@ -127,6 +135,8 @@ func (m *Model) dispatchWheel(msg tea.MouseMsg, layout panelLayout) tea.Cmd {
 		switch target {
 		case wheelTargetTaskList:
 			m.taskList.MoveDown()
+		case wheelTargetSessionList:
+			m.sessList().MoveDown()
 		case wheelTargetDefinition:
 			m.definitionView.ScrollDown()
 		case wheelTargetSettings:
@@ -141,25 +151,26 @@ func (m *Model) dispatchWheel(msg tea.MouseMsg, layout panelLayout) tea.Cmd {
 }
 
 func (m *Model) handleHeaderClick(x int) tea.Cmd {
-	layout := computeLayout(m.width, m.height, m.splitRatio)
-	if x < layout.dividerCol {
-		offset := 15
-		tabWidth := 12
-		tabIdx := (x - offset) / tabWidth
-		if tabIdx >= 0 && tabIdx <= 2 {
-			m.leftTab = tabIdx
+	// The tab bar follows " ● <name>  ": find which label the click is on.
+	name := "Watchfire"
+	if m.project != nil {
+		name = m.project.Name
+	}
+	col := 3 + lipgloss.Width(name) + 2
+	if m.textSelectMode {
+		col += lipgloss.Width(" text-select ") + 1
+	}
+	for i, tab := range leftTabOrder {
+		label := leftTabLabel(tab)
+		if tab == tabTasks && m.taskList != nil && m.taskList.TrashMode() {
+			label += " · Trash"
+		}
+		w := lipgloss.Width(label)
+		if x >= col && x < col+w {
 			m.focusedPanel = 0
+			return m.selectLeftTab(leftTabOrder[i])
 		}
-	} else {
-		rightStart := layout.dividerCol
-		rightOffset := (x - rightStart)
-		if rightOffset < 15 {
-			m.rightTab = 0
-		} else {
-			m.rightTab = 1
-			return m.loadLogsIfNeeded()
-		}
-		m.focusedPanel = 1
+		col += w + 3 // " | "
 	}
 	return nil
 }

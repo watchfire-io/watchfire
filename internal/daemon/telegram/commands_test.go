@@ -388,7 +388,7 @@ func TestBridgeHelpAndUnknown(t *testing.T) {
 	help := sent[0].Text
 	for _, want := range []string{
 		"/projects", "/use", "/status", "/tasks", "/agent",
-		"/run", "/new", "/wildfire", "/stop", "/generate", "/plan",
+		"/run", "/new", "/sessions", "/session", "/wildfire", "/stop", "/generate", "/plan",
 		"/retry", "/cancel", "/screen", "/say", "/watch", "/mute",
 		"/approve", "/deny", "/answer",
 		"/pair", "/help",

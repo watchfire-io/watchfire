@@ -99,7 +99,7 @@ func renderStatusBar(m *Model, width int) string {
 	// always sees they're operating on the deleted set, not the active
 	// list. Count is the deleted population (the rendered list may be
 	// shorter under a stale snapshot).
-	if m.focusedPanel == 0 && m.leftTab == 0 && m.taskList != nil && m.taskList.TrashMode() {
+	if m.focusedPanel == 0 && m.leftTab == tabTasks && m.taskList != nil && m.taskList.TrashMode() {
 		n := m.taskList.DeletedCount()
 		return renderTrashBar(
 			fmt.Sprintf("Trash mode — %d deleted task(s) · u restore · x delete · D back", n),
@@ -121,11 +121,8 @@ func renderStatusBar(m *Model, width int) string {
 		return renderSavedBar(width)
 	}
 
-	// Context-sensitive key hints
-	hints := getKeyHints(m)
-	left := " " + hints
-
-	// Update notice + connection status
+	// Update notice + connection status. Built first: the key hints get
+	// whatever room it leaves, so the bar never wraps onto a second line.
 	right := ""
 	// Malformed task files sitting on disk — surface a persistent warning so a
 	// broken task file is visible instead of silently vanishing from the list.
@@ -155,6 +152,10 @@ func renderStatusBar(m *Model, width int) string {
 		right += lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("⚠ Disconnected") + " "
 	}
 
+	// Context-sensitive key hints, shortened to fit beside the right side.
+	hints := getKeyHints(m, width-lipgloss.Width(right)-3)
+	left := " " + hints
+
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
 		gap = 1
@@ -168,7 +169,9 @@ type hint struct {
 	desc string
 }
 
-func getKeyHints(m *Model) string {
+// getKeyHints renders the hints for the current focus into `available`
+// columns.
+func getKeyHints(m *Model, available int) string {
 	switch m.activeOverlay {
 	case overlayNone:
 	case overlayNewSession:
@@ -182,7 +185,7 @@ func getKeyHints(m *Model) string {
 	}
 
 	// Task search mode
-	if m.focusedPanel == 0 && m.leftTab == 0 && m.taskList.searchMode {
+	if m.focusedPanel == 0 && m.leftTab == tabTasks && m.taskList.searchMode {
 		searchDisplay := "/" + m.taskList.searchQuery
 		return keyHint("", searchDisplay) + "  " + keyHint("Esc", "clear") + "  " + keyHint("Enter", "confirm")
 	}
@@ -197,7 +200,9 @@ func getKeyHints(m *Model) string {
 
 	if m.focusedPanel == 0 {
 		switch m.leftTab {
-		case 0: // Tasks
+		case tabSessions:
+			context = m.sessionTabHints()
+		case tabTasks:
 			agentRunning := m.agentStatus != nil && m.agentStatus.IsRunning
 			context = []hint{
 				{"/", "search"},
@@ -219,9 +224,7 @@ func getKeyHints(m *Model) string {
 			// keys trail the v10 ones (and are the first to be dropped
 			// on a narrow terminal). Hidden against an older daemon.
 			if m.v11() {
-				if s := m.taskList.SelectedSession(); s != nil {
-					context = sessionRowHints(s, m.attachedSessionID != "")
-				} else {
+				{
 					if m.attachedSessionID != "" {
 						context = append(context, hint{"Esc", "primary"})
 					}
@@ -240,9 +243,9 @@ func getKeyHints(m *Model) string {
 					}
 				}
 			}
-		case 1: // Definition
+		case tabDefinition:
 			context = []hint{{"e", "edit in $EDITOR"}, {"r", "retrofit"}}
-		case 2: // Settings
+		case tabSettings:
 			// The MCP section has no editable values — Enter installs a
 			// harness or reveals the snippet to paste.
 			if m.settingsForm != nil && m.settingsForm.ActiveSection() == sectionMcp {
@@ -261,23 +264,23 @@ func getKeyHints(m *Model) string {
 		}
 	} else {
 		switch m.rightTab {
-		case 0: // Chat/Terminal
+		case rightTerminal:
 			context = []hint{{"", "(input goes to agent)"}}
-		case 1: // Logs
-			context = []hint{{"Enter", "view"}, {"d", "delete"}, {"Esc", "back"}}
+		case rightTranscript:
+			context = []hint{{"↑↓", "scroll"}, {"Esc", "back to terminal"}}
 		}
 	}
 
 	allHints := make([]hint, 0, len(base)+len(context))
 	allHints = append(allHints, base...)
 	allHints = append(allHints, context...)
-	return renderHintsProgressive(allHints, m.width)
+	return renderHintsProgressive(allHints, available)
 }
 
 // renderHintsProgressive renders hints, progressively truncating for narrow terminals.
-func renderHintsProgressive(hints []hint, width int) string {
-	// Reserve space for right section (~25 chars for "Connected" + update notice)
-	available := width - 30
+// renderHintsProgressive fits the hints into `available` columns: full key
+// names, then abbreviated ones, then as many as fit.
+func renderHintsProgressive(hints []hint, available int) string {
 
 	// Level 0: Full hints
 	full := renderHintSlice(hints)

@@ -36,8 +36,8 @@ type Model struct {
 	gitInfo *pb.GitInfo
 
 	// UI state
-	leftTab       int     // 0=Tasks, 1=Definition, 2=Settings
-	rightTab      int     // 0=Chat, 1=Logs
+	leftTab       int     // tabTasks | tabDefinition | tabSettings | tabSessions
+	rightTab      int     // 0 = the terminal, 1 = a past session's transcript
 	focusedPanel  int     // 0=left, 1=right
 	activeOverlay int     // overlayNone, overlayHelp, overlayAddTask, overlayEditTask
 	splitRatio    float64 // Default 0.4
@@ -62,7 +62,16 @@ type Model struct {
 	malformedTasks []*pb.MalformedTask
 
 	// Child components
-	taskList           *TaskList
+	taskList *TaskList
+	// sessionList is the Sessions tab: every running session, waiting work,
+	// and past conversations. The Tasks tab (taskList) lists only the queue.
+	sessionList *TaskList
+	// historyLogs is the latest LogService.ListLogs, behind the History group.
+	historyLogs []*pb.LogEntry
+	// historyLoaded / historyRunning decide when History is re-read: once
+	// at first, then whenever the number of running sessions changes.
+	historyLoaded      bool
+	historyRunning     int
 	terminal           *Terminal
 	definitionView     *DefinitionView
 	settingsForm       *SettingsForm
@@ -189,6 +198,8 @@ func NewModel(projectID string, program *programRef) Model {
 		projectID:          projectID,
 		splitRatio:         defaultSplitRatio,
 		taskList:           NewTaskList(),
+		sessionList:        NewSessionList(),
+		leftTab:            tabSessions,
 		terminal:           NewTerminal(),
 		definitionView:     NewDefinitionView(),
 		settingsForm:       NewSettingsForm(),
@@ -303,6 +314,7 @@ func (m *Model) updateDimensions() {
 	}
 
 	m.taskList.SetHeight(innerHeight)
+	m.sessList().SetHeight(innerHeight)
 	m.terminal.SetSize(rightInner, innerHeight)
 	m.definitionView.SetSize(leftInner, innerHeight)
 	m.settingsForm.SetSize(leftInner, innerHeight)
@@ -352,7 +364,7 @@ func (m Model) View() string {
 	layout := computeLayout(m.width, m.height, m.splitRatio)
 
 	// Header
-	header := renderHeader(m.project, m.leftTab, m.rightTab, m.agentStatus, m.gitInfo, m.width, m.textSelectMode, m.taskList != nil && m.taskList.TrashMode())
+	header := renderHeader(m.project, m.leftTab, m.agentStatus, m.gitInfo, m.width, m.textSelectMode, m.taskList != nil && m.taskList.TrashMode())
 
 	// Left panel content
 	leftContent := m.renderLeftPanel(layout.leftWidth - 2)
@@ -366,8 +378,10 @@ func (m Model) View() string {
 	// Status bar
 	statusBar := renderStatusBar(&m, m.width)
 
-	// Compose
-	view := lipgloss.JoinVertical(lipgloss.Left, header, panels, statusBar)
+	// Compose. The header and the status bar are one line each, always:
+	// anything taller makes the view outgrow the terminal, which scrolls
+	// the header off the top.
+	view := lipgloss.JoinVertical(lipgloss.Left, oneLine(header, m.width), panels, oneLine(statusBar, m.width))
 
 	// Overlay
 	if m.activeOverlay != overlayNone {
@@ -455,11 +469,16 @@ func (m Model) View() string {
 
 func (m Model) renderLeftPanel(width int) string {
 	switch m.leftTab {
-	case 0:
+	case tabSessions:
+		if m.sessionList == nil {
+			return ""
+		}
+		return m.sessionList.View(width)
+	case tabTasks:
 		return m.taskList.View(width)
-	case 1:
+	case tabDefinition:
 		return m.definitionView.View()
-	case 2:
+	case tabSettings:
 		return m.settingsForm.View()
 	}
 	return ""
@@ -467,9 +486,9 @@ func (m Model) renderLeftPanel(width int) string {
 
 func (m Model) renderRightPanel(width int) string {
 	switch m.rightTab {
-	case 0:
+	case rightTerminal:
 		return m.terminal.View()
-	case 1:
+	case rightTranscript:
 		return m.logViewer.View()
 	}
 	return ""

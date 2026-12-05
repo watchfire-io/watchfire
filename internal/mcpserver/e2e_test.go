@@ -330,6 +330,7 @@ func testFactoryLoop(t *testing.T, env *e2eEnv) {
 		"run_task", "run_all", "start_wildfire", "stop_agent", "get_agent_status", "wait_for_task",
 		"get_task_diff", "get_agent_screen", "get_insights", "list_logs", "get_log",
 		"telegram_status", "telegram_configure", "telegram_pair", "telegram_unpair", // v10.1 Torch
+		"list_sessions", "start_session", "stop_session", // v11
 	} {
 		tool, ok := got[name]
 		if !ok {
@@ -511,6 +512,7 @@ func testReadOnlyServer(t *testing.T, env *e2eEnv) {
 	for _, name := range []string{
 		"create_task", "update_task", "delete_task",
 		"run_task", "run_all", "start_wildfire", "stop_agent", "wait_for_task",
+		"start_session", "stop_session", // v11
 	} {
 		if served[name] {
 			t.Errorf("--read-only exposes write/run tool %q", name)

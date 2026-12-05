@@ -221,20 +221,25 @@ type TabSwitchKeys struct {
 	Tab3  key.Binding
 	Left  key.Binding
 	Right key.Binding
+	Tab4  key.Binding
 }
 
 var tabSwitchKeys = TabSwitchKeys{
 	Tab1: key.NewBinding(
 		key.WithKeys("1"),
-		key.WithHelp("1", "Tasks"),
+		key.WithHelp("1", "Sessions"),
 	),
 	Tab2: key.NewBinding(
 		key.WithKeys("2"),
-		key.WithHelp("2", "Definition"),
+		key.WithHelp("2", "Tasks"),
 	),
 	Tab3: key.NewBinding(
 		key.WithKeys("3"),
-		key.WithHelp("3", "Settings"),
+		key.WithHelp("3", "Definition"),
+	),
+	Tab4: key.NewBinding(
+		key.WithKeys("4"),
+		key.WithHelp("4", "Settings"),
 	),
 	Left: key.NewBinding(
 		key.WithKeys("left", "h"),

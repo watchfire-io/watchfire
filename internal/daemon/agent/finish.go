@@ -95,7 +95,7 @@ func runFinishAction(fns taskDoneFns, proj *models.Project, t *models.Task, proj
 		return TaskDoneResult{Outcome: TaskDoneOK}, nil
 
 	case models.FinishPR, models.FinishPush:
-		if !branchHasWork(projectPath, proj, ws.Branch) {
+		if !branchHasWork(projectPath, taskBaseRef(proj, t), ws.Branch) {
 			// Nothing was committed: there is no PR to open and no reason
 			// to publish an empty branch.
 			remove(BranchDeleteSafe)
@@ -196,10 +196,9 @@ func trackedChanges(projectPath string) string {
 // branchHasWork reports whether branch has commits its base does not.
 // Unknown (git error) counts as "has work" so nothing is ever dropped on a
 // guess.
-func branchHasWork(projectPath string, proj *models.Project, branch string) bool {
-	base := "HEAD"
-	if proj != nil && strings.TrimSpace(proj.BaseRef) != "" {
-		base = strings.TrimSpace(proj.BaseRef)
+func branchHasWork(projectPath, base, branch string) bool {
+	if base == "" {
+		base = "HEAD"
 	}
 	out, err := gitOutputErr(projectPath, "rev-list", "--count", base+".."+branch)
 	if err != nil {
@@ -226,7 +225,7 @@ func managedPROptions(proj *models.Project, t *models.Task, projectPath string, 
 		Branch:             ws.Branch,
 		PushRemote:         proj.PushRemote,
 		BaseRepo:           proj.PRBaseRepo,
-		BaseBranch:         PRBaseBranch(projectPath, proj),
+		BaseBranch:         taskPRBaseBranch(projectPath, proj, t),
 		Title:              t.Title,
 	}
 	if t.Source != nil && t.Source.Kind == models.TaskSourceGitHubIssue && t.Source.Number > 0 {
@@ -253,6 +252,30 @@ func PRBaseBranch(projectPath string, proj *models.Project) string {
 		return branch
 	}
 	return ""
+}
+
+// taskPRBaseBranch is PRBaseBranch for one task. A task started from a
+// branch of its own choosing opens its PR against that branch — the remote
+// branch for "origin/develop", the same-named branch for a local "develop" —
+// unless the project pins pr_base_branch. A base that is not a branch (a
+// tag, a commit) falls back to the project rule.
+func taskPRBaseBranch(projectPath string, proj *models.Project, t *models.Task) string {
+	if proj != nil && strings.TrimSpace(proj.PRBaseBranch) != "" {
+		return strings.TrimSpace(proj.PRBaseBranch)
+	}
+	// With a separate PR base repository (a fork workflow) the task's branch
+	// names something in the fork, not in the repository the PR targets.
+	if t != nil && (proj == nil || strings.TrimSpace(proj.PRBaseRepo) == "") {
+		if base := strings.TrimSpace(t.BaseRef); base != "" {
+			if _, branch, ok := splitRemoteRef(projectPath, base); ok {
+				return branch
+			}
+			if branchExists(projectPath, base) {
+				return base
+			}
+		}
+	}
+	return PRBaseBranch(projectPath, proj)
 }
 
 // emitFinishFailed raises a TASK_FAILED-shaped notification when a finish

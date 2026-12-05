@@ -112,11 +112,24 @@ Watchfire can run several agents side by side in one project, each in its own gi
 
 ```bash
 watchfire session new "fix the flaky login test"   # an agent in its own worktree, next to whatever else runs
+watchfire session new --main "tidy the readme"     # same, but working directly in the project checkout
+watchfire session new --from develop "port the fix" # start the session's new branch from a branch of your choice
+watchfire session new --resume <log-id>            # continue a past session's conversation, where it ran
 watchfire session list                             # running sessions + work waiting for a decision
 watchfire session attach 2                         # Ctrl+] detaches and leaves it running
 watchfire run all --parallel 3                     # work through the task queue in three sessions
 watchfire run 12 --alongside                       # run one queue task next to the running agent
 ```
+
+In the GUI every project opens on its **Sessions** tab: the agents at work, split into *Interactive* (sessions you chat with — the project chat and the ones you start with **New session**) and *Automated* (wildfire, Run All, task runs), with the selected session's terminal next to the list. **New session** asks where it works: a new worktree branched from any local or remote branch, the worktree of a stopped session, or the main checkout. The **Worktrees** tab lists the worktrees those sessions and tasks made. The TUI has the same shape: tabs across the top, opening on **Sessions**.
+
+**Past sessions stay around**
+
+Sessions that have ended are listed under **History** in the Sessions tab, one row per conversation, and survive daemon and app restarts. Open one to read it as a conversation — your messages, the agent's replies, tool calls folded away — and press **Resume** to continue it in a live session, in the folder it ran in. A resumed session joins the conversation it continues, so it never shows up twice. Resume works for Claude Code sessions that left a transcript.
+
+**See what the agents did**
+
+The dashboard and each project's **Insights** tab lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
 
 **Choose how work finishes**
 
@@ -201,6 +214,8 @@ port forward**, and only chats you explicitly pair ever see project data.
 | `/projects`, `/use <name>` | List projects / pick the active one for this chat |
 | `/status`, `/tasks` | Agent + task status of the active project |
 | `/run <n>`, `/runall` | Start a task / all ready tasks (refuses if an agent is already running) |
+| `/sessions` | Every session of the project — interactive and automated, main checkout or worktree |
+| `/session [main\|worktree] <prompt>`, `/session stop <slot>` | Start an interactive session next to the main agent / stop one |
 | `/retry <n>`, `/cancel <n>` | Re-queue a failed task / cancel a running one |
 | `/screen` | Plain-text snapshot of the live agent session |
 | `/watch on\|off` | Relay the agent conversation live to this chat |
@@ -277,12 +292,17 @@ the run tools refuse rather than queue while one is busy, so use
 The rest of the catalog: `list_projects`, `get_project`, `list_tasks`,
 `update_task`, `delete_task`, `run_all`, `start_wildfire`, `stop_agent`,
 `get_agent_status`, `get_agent_screen`, `get_insights`, `list_logs`,
-`get_log`.
+`get_log`, the `telegram_*` tools, and the session tools: `list_sessions`
+(everything at work in a project — interactive sessions and automated runs,
+in the main checkout or a worktree), `start_session` (an agent on a prompt
+*next to* the running one, in its own worktree or in the main checkout; it
+does not merge by itself) and `stop_session`.
 
 ### Read-only mode
 
-`watchfire mcp serve --read-only` serves only the 10 observation tools
-(projects, tasks, diffs, screens, insights, logs, agent status) — no task
+`watchfire mcp serve --read-only` serves only the 12 observation tools
+(projects, tasks, sessions, diffs, screens, insights, logs, agent and
+Telegram status) — no task
 creation, editing, or agent control. The write and run tools aren't merely
 refused: they are never registered, so they don't appear in `tools/list` at
 all. Useful for dashboards or less-trusted callers.

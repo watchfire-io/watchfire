@@ -29,6 +29,10 @@ export interface StartSessionOptions {
   title?: string
   agent?: string
   finish?: string
+  /** 'main' = the project's own checkout; '' / 'worktree' = its own worktree. */
+  workspace?: string
+  /** Branch (or any ref) a new worktree session starts from; '' = the default. */
+  baseRef?: string
   rows?: number
   cols?: number
 }
@@ -55,6 +59,10 @@ interface SessionsState {
   fetchAll: () => Promise<void>
   startSession: (projectId: string, opts?: StartSessionOptions) => Promise<Session>
   resumeSession: (projectId: string, taskNumber: number, dims?: { rows?: number; cols?: number }) => Promise<Session>
+  // v11 — continue the conversation of a past session (a History row). It
+  // runs where that session ran; the daemon rejects with the reason when it
+  // cannot (the folder is gone, the agent cannot resume, no conversation).
+  resumeFromHistory: (projectId: string, logId: string) => Promise<Session>
   stopSession: (projectId: string, sessionId: string) => Promise<void>
   finishSession: (projectId: string, taskNumber: number, action: string) => Promise<Task>
   // v11 — open a follow-up session on a task's open pull request. The daemon
@@ -165,6 +173,8 @@ export const useSessionsStore = create<SessionsState>((set, get) => {
         title: opts.title ?? '',
         agent: opts.agent ?? '',
         finish: opts.finish ?? '',
+        workspace: opts.workspace ?? '',
+        baseRef: opts.baseRef ?? '',
         rows: opts.rows ?? 0,
         cols: opts.cols ?? 0
       })
@@ -185,6 +195,16 @@ export const useSessionsStore = create<SessionsState>((set, get) => {
         rows: dims.rows ?? 0,
         cols: dims.cols ?? 0
       })
+      bump(projectId)
+      upsert(projectId, session)
+      if (session.sessionId) get().attach(projectId, session.sessionId)
+      void get().fetchProject(projectId)
+      return session
+    },
+
+    resumeFromHistory: async (projectId, logId) => {
+      if (!sessionsSupported()) throw new Error('The Watchfire daemon is too old for sessions')
+      const session = await getSessionClient().startSession({ projectId, resumeLogId: logId })
       bump(projectId)
       upsert(projectId, session)
       if (session.sessionId) get().attach(projectId, session.sessionId)

@@ -38,6 +38,8 @@ func botCommands() []telegrambot.BotCommand {
 		{Command: "agent", Description: "Show or switch the project's agent backend"},
 		{Command: "run", Description: "Start a task, or 'all' for every ready task"},
 		{Command: "new", Description: "Start a fresh chat session (clears context)"},
+		{Command: "sessions", Description: "List the project's sessions (interactive and automated)"},
+		{Command: "session", Description: "Start a session: [main|worktree] <prompt> (stop <slot> to stop)"},
 		{Command: "wildfire", Description: "Start the autonomous loop (off to stop)"},
 		{Command: "stop", Description: "Stop the running agent (chains end too)"},
 		{Command: "login", Description: "Re-authenticate Claude in the session (link + code)"},
@@ -89,6 +91,12 @@ func (b *Bridge) dispatchCommand(ctx context.Context, msg *telegrambot.Message, 
 		b.cmdWildfire(ctx, chatID, rest)
 	case "/new":
 		b.cmdNew(ctx, chatID)
+	case "/sessions":
+		b.cmdSessions(ctx, chatID)
+	case "/session":
+		// The verbatim remainder, like /say: a session prompt keeps its
+		// line breaks.
+		b.cmdSession(ctx, chatID, sayVerbatim(msg.Text))
 	case "/stop":
 		b.cmdStop(ctx, chatID)
 	case "/login":
@@ -160,6 +168,8 @@ func helpHTML() string {
 		"<b>Run</b>",
 		"/run &lt;n&gt;|all — start a task, or every ready task in sequence",
 		"/new — fresh chat session (clears the conversation context)",
+		"/sessions — every session of the project: interactive and automated, main checkout or worktree",
+		"/session [main|worktree] &lt;prompt&gt; — start an interactive session next to the main agent (/session stop &lt;slot&gt; stops one)",
 		"/wildfire — start the autonomous loop (milestones via watch; /wildfire off stops)",
 		"/stop — stop whatever agent is running (a run-all/wildfire chain ends too)",
 		"/login — re-auth Claude: I send the sign-in link, you send me back the code",

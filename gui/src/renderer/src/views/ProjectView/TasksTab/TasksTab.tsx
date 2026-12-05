@@ -12,7 +12,6 @@ import { Button } from '../../../components/ui/Button'
 import { TaskGroup } from './TaskGroup'
 import { TaskModal } from './TaskModal'
 import { QuickAddModal } from './QuickAddModal'
-import { SessionsGroup } from './SessionsGroup'
 import { ImportIssuesModal } from './ImportIssuesModal'
 
 const EMPTY: never[] = []
@@ -26,7 +25,7 @@ export function TasksTab({ projectId }: Props) {
   const reorderTasks = useTasksStore((s) => s.reorderTasks)
   const [modalOpen, setModalOpen] = useState(false)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
-  // v11 — sessions group + GitHub issue import; both hidden on an older daemon.
+  // v11 — GitHub issue import; hidden on an older daemon.
   const sessionsSupported = useSessionsSupported()
   const [importOpen, setImportOpen] = useState(false)
   // v11 — "Refresh PRs": only for a project that has an open/draft PR.
@@ -52,7 +51,7 @@ export function TasksTab({ projectId }: Props) {
   )
 
   // Hand-started session tasks (v11, kind "session") live in the Sessions
-  // group above, not in the Todo / In Development / Done groups — except a
+  // tab, not in the Todo / In Development / Done groups — except a
   // finished one that left a pull request, which shows under Done.
   const activeTasks = tasks.filter((t) => !t.deletedAt && !hiddenFromTaskGroups(t))
   const filtered = search
@@ -112,7 +111,6 @@ export function TasksTab({ projectId }: Props) {
 
       {/* Task groups */}
       <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-4">
-        {sessionsSupported && <SessionsGroup projectId={projectId} />}
         {ready.length > 0 && (
           <TaskGroup
             title="In Development"

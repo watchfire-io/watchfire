@@ -141,7 +141,7 @@ export function useAgentTerminal({ projectId, containerRef, active = false, sess
 
   // Subscribe to AgentStatus.startedAt so the subscribe effect below
   // re-runs when the daemon spawns a new Process (kill+restart from
-  // Run All, Wildfire, phase transitions, or a manual ChatTab auto-
+  // Run All, Wildfire, phase transitions, or a manual SessionTerminal auto-
   // restart). The proto Timestamp is the only reliable client-visible
   // signal of a daemon-side generation change; without it we'd either
   // miss the new agent's initial prompt (stale cursor races the new

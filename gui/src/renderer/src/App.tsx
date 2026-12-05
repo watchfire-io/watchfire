@@ -107,20 +107,25 @@ export default function App() {
   // connected so one failed status call cannot leave the v11 surfaces hidden.
   // Until this resolves the level is unknown and nothing v11 renders or fires.
   const refreshDaemon = useDaemonStore((s) => s.refresh)
+  const daemonPort = useAppStore((s) => s.daemonPort)
   useEffect(() => {
     if (!connected) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
     const attempt = async (): Promise<void> => {
       const ok = await refreshDaemon()
-      if (!ok && !cancelled) timer = setTimeout(attempt, 3000)
+      // Retry a failure soon. After a success keep re-reading at a slow
+      // cadence: the daemon can be swapped for another build (an upgrade, a
+      // restart the outdated-daemon banner asked for) without this window
+      // ever seeing a disconnect, and the level must follow it.
+      if (!cancelled) timer = setTimeout(attempt, ok ? 15000 : 3000)
     }
     void attempt()
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [connected, refreshDaemon])
+  }, [connected, daemonPort, refreshDaemon])
 
   // Open the tray-driven focus stream when the daemon connects so a click
   // in the menu bar can route the GUI to a specific project / tab. The
@@ -150,8 +155,7 @@ export default function App() {
 
   // Cmd+, / Ctrl+, and the app-menu "Settings…" item (v10 Torch, task 0148):
   // in a project window this opens the PROJECT Settings surface — routed as a
-  // focus request so ProjectView expands the reference region even when
-  // chat-focus has it collapsed. The home window keeps its historical
+  // focus request so ProjectView switches to its Settings tab. The home window keeps its historical
   // behavior and opens global app settings.
   const openSettings = useCallback(() => {
     const scope = useAppStore.getState().windowScope

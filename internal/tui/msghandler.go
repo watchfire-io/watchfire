@@ -79,6 +79,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 		if m.attachedSessionID != "" {
 			m.attachedSessionID = ""
 			m.taskList.SetAttachedSession("", false)
+			m.sessList().SetAttachedSession("", true)
 			m.terminal.Clear()
 			m.terminal.SetIssue(nil)
 			m.terminal.SetAgentStatus(nil)
@@ -89,6 +90,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 		m.settingsForm.SetWorkflowEnabled(false)
 		m.sessions = nil
 		m.taskList.SetSessions(nil)
+		m.sessList().SetSessions(nil)
 		m.installInputForwarder()
 		cmds = append(cmds,
 			loadProjectCmd(m.conn, m.projectID),
@@ -193,6 +195,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 		m.malformedTasks = msg.Malformed
 		m.taskList.SetTasks(msg.Tasks)
 		m.taskList.SetAgentStatus(m.agentStatus)
+		m.sessList().SetTasks(msg.Tasks)
 		return true, nil
 
 	case TaskSavedMsg:
@@ -311,6 +314,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 	case spinnerTickMsg:
 		if (m.agentStatus != nil && m.agentStatus.IsRunning) || m.anySessionRunning() {
 			m.taskList.Tick()
+			m.sessList().Tick()
 			cmds = append(cmds, spinnerTick())
 		} else {
 			m.spinnerRunning = false
@@ -429,10 +433,16 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 	// ── Log viewer ────────────────────────────────────────────────
 	case LogsLoadedMsg:
 		m.logViewer.SetLogs(msg.Logs)
+		m.historyLogs = msg.Logs
+		m.applyHistory()
 		return true, nil
 
 	case LogContentMsg:
 		m.logViewer.SetLogContent(msg.Entry, msg.Content)
+		// A past session opened from History takes the right panel; the
+		// arrow keys then scroll it and Esc returns to the terminal.
+		m.rightTab = rightTranscript
+		m.focusedPanel = 1
 		return true, nil
 
 	case LogDeletedMsg:
@@ -572,6 +582,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 		m.tasks = msg.Tasks
 		m.taskList.SetTasks(msg.Tasks)
 		m.taskList.SetAgentStatus(m.agentStatus)
+		m.sessList().SetTasks(msg.Tasks)
 		if msg.Focused != 0 {
 			m.taskList.SelectTaskByNumber(msg.Focused)
 		}

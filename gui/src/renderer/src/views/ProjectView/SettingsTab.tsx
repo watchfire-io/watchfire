@@ -226,7 +226,7 @@ export function SettingsTab({ projectId, project }: Props) {
             setDefaultAgent(v)
             await save({ defaultAgent: v })
             // If a chat session is running with the old backend, stop it so
-            // ChatTab's auto-start restarts the chat with the new backend.
+            // SessionTerminal's auto-start restarts the chat with the new backend.
             // Task/wildfire sessions are left alone — interrupting mid-task
             // would be destructive.
             if (v !== prev && agentStatus?.isRunning && agentStatus.mode === 'chat') {

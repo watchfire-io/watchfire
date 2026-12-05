@@ -138,16 +138,13 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.focusedPanel == 0 {
 		switch {
 		case key.Matches(msg, tabSwitchKeys.Tab1):
-			m.leftTab = 0
-			return nil
+			return m.selectLeftTab(leftTabOrder[0])
 		case key.Matches(msg, tabSwitchKeys.Tab2):
-			m.leftTab = 1
-			return nil
+			return m.selectLeftTab(leftTabOrder[1])
 		case key.Matches(msg, tabSwitchKeys.Tab3):
-			m.leftTab = 2
-			// The Settings tab keeps its section across tab switches, so
-			// re-entering it on MCP has to (re-)fetch the client status.
-			return m.mcpStatusFetchCmd()
+			return m.selectLeftTab(leftTabOrder[2])
+		case key.Matches(msg, tabSwitchKeys.Tab4):
+			return m.selectLeftTab(leftTabOrder[3])
 		}
 	}
 
@@ -173,11 +170,13 @@ func (m *Model) toggleTextSelectMode() tea.Cmd {
 
 func (m *Model) handleLeftPanelKey(msg tea.KeyMsg) tea.Cmd {
 	switch m.leftTab {
-	case 0: // Tasks
+	case tabSessions:
+		return m.handleSessionListKey(msg)
+	case tabTasks:
 		return m.handleTaskListKey(msg)
-	case 1: // Definition
+	case tabDefinition:
 		return m.handleDefinitionKey(msg)
-	case 2: // Settings
+	case tabSettings:
 		return m.handleSettingsKey(msg)
 	}
 	return nil
@@ -185,9 +184,9 @@ func (m *Model) handleLeftPanelKey(msg tea.KeyMsg) tea.Cmd {
 
 func (m *Model) handleRightPanelKey(msg tea.KeyMsg) tea.Cmd {
 	switch m.rightTab {
-	case 0: // Chat/Terminal
+	case rightTerminal:
 		return m.handleTerminalKey(msg)
-	case 1: // Logs
+	case rightTranscript:
 		return m.handleLogKey(msg)
 	}
 	return nil
@@ -724,13 +723,14 @@ func (m *Model) handleLogKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return nil
 	case tea.KeyEscape:
-		if m.logViewer.IsViewing() {
-			m.logViewer.GoBack()
-		}
+		// Back to the live terminal and the session list.
+		m.closeTranscript()
 		return nil
 	}
 
-	if key.Matches(msg, logKeys.DeleteLog) {
+	// Deleting acts on the log list's selection, which is not the open
+	// transcript — it stays off while one is being read.
+	if key.Matches(msg, logKeys.DeleteLog) && !m.logViewer.IsViewing() {
 		return m.confirmDeleteLog()
 	}
 

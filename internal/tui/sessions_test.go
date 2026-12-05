@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
@@ -30,6 +31,9 @@ func v11TestModel(t *testing.T, apiLevel int32) *Model {
 	m.updateDimensions()
 	m.project = minimalProject()
 	m.applyDaemonStatus(&pb.DaemonStatus{ApiLevel: apiLevel})
+	// The TUI opens on Sessions; most of these tests drive the Tasks tab
+	// and say so here. selectSessionRow moves to the Sessions tab.
+	m.leftTab = tabTasks
 	return &m
 }
 
@@ -89,12 +93,10 @@ func TestTaskListSessionsGroupOnTop(t *testing.T) {
 	tl.SetTasks(tasks)
 	tl.SetSessions(sampleSessions())
 
-	if len(tl.flatItems) == 0 || !tl.flatItems[0].isHeader || tl.flatItems[0].headerStr != "Sessions (4)" {
-		t.Fatalf("first item should be the Sessions (4) header, got %+v", tl.flatItems[0])
-	}
-	for i := 1; i <= 4; i++ {
-		if tl.flatItems[i].session == nil {
-			t.Fatalf("item %d should be a session row", i)
+	// Sessions have their own tab: the Tasks list carries no session rows.
+	for i, it := range tl.flatItems {
+		if it.session != nil {
+			t.Fatalf("item %d is a session row; sessions belong to the Sessions tab", i)
 		}
 	}
 	// Hand-started session tasks never show in Draft/Ready/Done.
@@ -107,7 +109,7 @@ func TestTaskListSessionsGroupOnTop(t *testing.T) {
 			t.Fatalf("session-kind task #%d leaked into the task groups", it.task.TaskNumber)
 		}
 	}
-	want := []string{"Sessions (4)", "Draft (1)", "Ready (1)"}
+	want := []string{"Draft (1)", "Ready (1)"}
 	if strings.Join(headers, "|") != strings.Join(want, "|") {
 		t.Fatalf("headers = %v, want %v", headers, want)
 	}
@@ -157,28 +159,41 @@ func TestSetSessionsKeepsSelectionOnTheSameRow(t *testing.T) {
 	}
 
 	// A selected session row is followed across a reordering refresh.
-	tl.selectSessionByKey("run:s-run")
+	sl := NewSessionList()
+	sl.SetHeight(20)
+	sl.SetSessions(sampleSessions())
+	sl.selectSessionByKey("run:s-run")
 	reordered := sampleSessions()
 	reordered[0], reordered[2] = reordered[2], reordered[0]
-	tl.SetSessions(reordered)
-	if got := tl.SelectedSession(); got == nil || got.SessionId != "s-run" {
+	sl.SetSessions(reordered)
+	if got := sl.SelectedSession(); got == nil || got.SessionId != "s-run" {
 		t.Fatalf("selection should stay on session s-run, got %+v", got)
 	}
 
-	// The group disappearing leaves the cursor on a real row.
-	tl.SetSessions(nil)
-	if tl.SelectedTask() == nil {
-		t.Fatalf("after the group vanished the cursor should rest on a task")
+	// …and across History arriving below it.
+	sl.SetHistory([]*conversation{{ID: "c1", Runs: []*pb.LogEntry{{LogId: "chat-0-a", Mode: "chat", HasTranscript: true}}}})
+	if got := sl.SelectedSession(); got == nil || got.SessionId != "s-run" {
+		t.Fatalf("selection should stay on session s-run when History loads, got %+v", got)
+	}
+
+	// The sessions going away leaves the cursor on a real row.
+	sl.SetSessions(nil)
+	if sl.SelectedConversation() == nil {
+		t.Fatalf("with no sessions left the cursor should rest on a History row")
 	}
 }
 
 func TestSessionRowRendering(t *testing.T) {
-	tl := NewTaskList()
+	tl := NewSessionList()
 	tl.SetSessions(sampleSessions())
-	out := renderRow(t, tl, 100)
+	tl.SetHeight(20)
+	out := stripANSI(tl.View(100))
 
 	for _, want := range []string{
-		"Sessions (4)",
+		// The project's chat is a session like any other and leads the
+		// interactive group; the stopped hand-started session is there too.
+		"Interactive (3)", "Chat", "claude-code · slot 1",
+		"Automated (2)",
 		"[?] #0008 Needs approval", "codex · slot 3",
 		"#0007 Refactor parser", "codex · slot 2",
 		"[◆] #0005 Stopped scratch session", "finish: choose",
@@ -288,8 +303,9 @@ func TestNextSessionIDRing(t *testing.T) {
 
 func selectSessionRow(t *testing.T, m *Model, key string) {
 	t.Helper()
-	m.taskList.selectSessionByKey(key)
-	if s := m.taskList.SelectedSession(); s == nil || sessionKey(s) != key {
+	m.leftTab = tabSessions
+	m.sessList().selectSessionByKey(key)
+	if s := m.selectedSession(); s == nil || sessionKey(s) != key {
 		t.Fatalf("could not select session row %q", key)
 	}
 }
@@ -699,12 +715,18 @@ func TestWaitingWorkIsListedOnce(t *testing.T) {
 		{TaskNumber: 1, Title: "Merged long ago", Status: "done"},
 		{TaskNumber: 2, Title: "Waiting for a choice", Status: "done", FinishState: "pending"},
 	})
-	tl.SetSessions([]*pb.Session{{TaskNumber: 2, Title: "Waiting for a choice", State: "ready_to_finish"}})
+	waiting := []*pb.Session{{TaskNumber: 2, Title: "Waiting for a choice", State: "ready_to_finish"}}
+	tl.SetSessions(waiting)
+	sl := NewSessionList()
+	sl.SetHeight(30)
+	sl.SetSessions(waiting)
 	var taskRows, sessionRowCount int
 	for _, it := range tl.activeItems() {
 		if it.task != nil && it.task.TaskNumber == 2 {
 			taskRows++
 		}
+	}
+	for _, it := range sl.activeItems() {
 		if it.session != nil && it.session.TaskNumber == 2 {
 			sessionRowCount++
 		}
@@ -722,5 +744,174 @@ func TestWaitingWorkIsListedOnce(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("task 2 vanished when no session list is available")
+	}
+}
+
+// ── The Sessions tab ─────────────────────────────────────────────
+
+func TestSessionsTabIsFirstAndDefault(t *testing.T) {
+	m := NewModel("test-project", &programRef{})
+	if m.leftTab != tabSessions {
+		t.Fatalf("the TUI should open on Sessions, got tab %d", m.leftTab)
+	}
+	if got, _ := leftTabAt(0); got != tabSessions {
+		t.Fatalf("Sessions should lead the tab bar")
+	}
+	// Number keys follow the tab bar, left to right.
+	m.focusedPanel = 0
+	for i, want := range []int{tabSessions, tabTasks, tabDefinition, tabSettings} {
+		m.handleKey(keyRunes(string(rune('1' + i))))
+		if m.leftTab != want {
+			t.Fatalf("key %d selected tab %d, want %d", i+1, m.leftTab, want)
+		}
+	}
+}
+
+// The header must stay one line whatever the branch is called: a wrapped
+// header makes the view a row too tall and pushes the tab bar off screen.
+func TestHeaderIsAlwaysOneLine(t *testing.T) {
+	git := &pb.GitInfo{CurrentBranch: "claude/a-very-long-branch-name-that-does-not-fit-anywhere-at-all", IsDirty: true}
+	for _, width := range []int{40, 60, 80, 100, 107, 140} {
+		out := renderHeader(minimalProject(), tabSessions, &pb.AgentStatus{IsRunning: true, Mode: "chat"}, git, width, false, false)
+		if n := strings.Count(out, "\n") + 1; n != 1 {
+			t.Fatalf("width %d: header is %d lines", width, n)
+		}
+		plain := stripANSI(out)
+		for _, tab := range []string{"Sessions", "Tasks", "Definition", "Settings"} {
+			if width >= 80 && !strings.Contains(plain, tab) {
+				t.Fatalf("width %d: tab %q missing from %q", width, tab, plain)
+			}
+		}
+	}
+}
+
+func historyLog(id, conv, mode, started string, transcript bool) *pb.LogEntry {
+	return &pb.LogEntry{
+		LogId: id, ConversationId: conv, Mode: mode, Agent: "claude-code", HasTranscript: transcript,
+		StartedAt: "2026-12-05T" + started + ":00Z", EndedAt: "2026-12-05T" + started + ":30Z",
+	}
+}
+
+func TestHistoryListsConversationsNotRuns(t *testing.T) {
+	logs := []*pb.LogEntry{
+		historyLog("chat-0-a", "c1", "chat", "10:00", true),
+		historyLog("session-0-b", "c1", "session", "15:00", true), // resumed c1
+		historyLog("chat-0-idle", "c2", "chat", "11:00", false),   // nobody typed
+		historyLog("0007-0-x", "c3", "task", "12:00", false),      // automated: kept
+		historyLog("chat-0-live", "c4", "chat", "13:00", true),    // live right now
+	}
+	live := []*pb.Session{{SessionId: "s1", IsRunning: true, Mode: "session", ConversationId: "c4"}}
+	got := groupConversations(logs, live)
+	var ids []string
+	for _, c := range got {
+		ids = append(ids, c.ID)
+	}
+	if strings.Join(ids, ",") != "c1,c3" {
+		t.Fatalf("history = %v, want the resumed chat once and the task run", ids)
+	}
+	c1 := got[0]
+	if len(c1.Runs) != 2 || c1.Shown().LogId != "session-0-b" || c1.First().LogId != "chat-0-a" {
+		t.Fatalf("c1 runs = %+v", c1.Runs)
+	}
+	if conversationTitle(c1) != "Chat" {
+		t.Fatalf("a resumed chat is still titled Chat, got %q", conversationTitle(c1))
+	}
+	if !conversationCanResume(c1) || conversationCanResume(got[1]) {
+		t.Fatalf("only the conversation with a transcript can be resumed")
+	}
+}
+
+func TestSessionsTabHistoryKeys(t *testing.T) {
+	m := v11TestModel(t, 11)
+	m.leftTab = tabSessions
+	m.sessions = sampleSessions()
+	m.sessList().SetSessions(m.sessions)
+	m.historyLogs = []*pb.LogEntry{historyLog("chat-0-a", "c1", "chat", "10:00", true)}
+	m.applyHistory()
+
+	out := stripANSI(m.sessList().View(100))
+	if !strings.Contains(out, "History (1)") || !strings.Contains(out, "Chat") {
+		t.Fatalf("History group missing:\n%s", out)
+	}
+
+	// Walk down to the History row.
+	for i := 0; i < 10 && m.sessList().SelectedConversation() == nil; i++ {
+		m.handleLeftPanelKey(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	if m.sessList().SelectedConversation() == nil {
+		t.Fatalf("could not reach the History row")
+	}
+	bar := stripANSI(renderStatusBar(m, 220))
+	if !strings.Contains(bar, "read") || !strings.Contains(bar, "resume") {
+		t.Fatalf("a resumable History row should hint read and resume; got %q", bar)
+	}
+	if cmd := m.handleLeftPanelKey(keyRunes("r")); cmd == nil {
+		t.Fatalf("r on a resumable conversation should start a session")
+	}
+	if cmd := m.handleLeftPanelKey(tea.KeyMsg{Type: tea.KeyEnter}); cmd == nil {
+		t.Fatalf("Enter on a History row should load its transcript")
+	}
+
+	// The transcript takes the right panel; Esc gives the terminal back.
+	m.handleMessage(LogContentMsg{Entry: m.historyLogs[0], Content: "## User\n\nhi"})
+	if m.rightTab != rightTranscript || m.focusedPanel != 1 {
+		t.Fatalf("an opened transcript should take the right panel (tab %d, focus %d)", m.rightTab, m.focusedPanel)
+	}
+	m.handleRightPanelKey(tea.KeyMsg{Type: tea.KeyEscape})
+	if m.rightTab != rightTerminal || m.focusedPanel != 0 {
+		t.Fatalf("Esc should return to the terminal and the list")
+	}
+}
+
+// The view must be exactly as tall as the terminal: one row more and the
+// terminal scrolls the header — the tab bar — off the top.
+func TestViewFitsTheTerminalHeight(t *testing.T) {
+	for _, size := range [][2]int{{107, 30}, {80, 24}, {160, 50}} {
+		m := v11TestModel(t, 11)
+		m.leftTab = tabSessions
+		m.width, m.height = size[0], size[1]
+		m.updateDimensions()
+		m.gitInfo = &pb.GitInfo{CurrentBranch: "claude/friendly-goldberg-vadin8", IsDirty: true}
+		m.applySessions(SessionsLoadedMsg{Sessions: sampleSessions(), Seq: 1})
+		lines := strings.Split(stripANSI(m.View()), "\n")
+		if len(lines) != size[1] {
+			t.Fatalf("%dx%d: view is %d lines tall", size[0], size[1], len(lines))
+		}
+		if !strings.Contains(lines[0], "Sessions") || !strings.Contains(lines[0], "Tasks") {
+			t.Fatalf("%dx%d: first line is not the tab bar: %q", size[0], size[1], lines[0])
+		}
+	}
+}
+
+// The status bar shares its line with the update notice and the connection
+// state; however much that takes, the hints must give way rather than wrap —
+// a second line pushes the header off the screen.
+func TestStatusBarNeverWraps(t *testing.T) {
+	for _, width := range []int{60, 80, 100, 107, 140} {
+		m := v11TestModel(t, 11)
+		m.leftTab = tabSessions
+		m.width, m.height = width, 30
+		m.updateDimensions()
+		m.updateVersion = "10.3.0"
+		m.applySessions(SessionsLoadedMsg{Sessions: sampleSessions(), Seq: 1})
+		for _, focus := range []int{0, 1} {
+			m.focusedPanel = focus
+			bar := renderStatusBar(m, width)
+			if strings.Contains(bar, "\n") || ansi.StringWidth(bar) > width {
+				t.Fatalf("width %d focus %d: status bar is %d wide / wraps: %q", width, focus, ansi.StringWidth(bar), stripANSI(bar))
+			}
+			if width < 80 {
+				continue // below the minimum size the view is a notice, not the layout
+			}
+			lines := strings.Split(stripANSI(m.View()), "\n")
+			if len(lines) != 30 || !strings.Contains(lines[0], "Sessions") {
+				t.Fatalf("width %d focus %d: view is %d lines, first %q", width, focus, len(lines), lines[0])
+			}
+		}
+		// Even a bar that does not size itself — a long error — stays put.
+		m.err = errString(strings.Repeat("something went wrong ", 20))
+		if lines := strings.Split(stripANSI(m.View()), "\n"); len(lines) != 30 {
+			t.Fatalf("width %d: a long error made the view %d lines tall", width, len(lines))
+		}
 	}
 }

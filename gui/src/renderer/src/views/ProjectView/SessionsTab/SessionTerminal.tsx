@@ -1,19 +1,17 @@
 import { useRef, useEffect } from 'react'
-import { ArrowLeft, ExternalLink, Play, X } from 'lucide-react'
+import { ExternalLink, Play, X } from 'lucide-react'
 import type { Session } from '../../../generated/watchfire_pb'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useSessionsStore } from '../../../stores/sessions-store'
 import { useSessionsSupported } from '../../../stores/daemon-store'
 import { useAgentsStore } from '../../../stores/agents-store'
+import { useGitStore } from '../../../stores/git-store'
 import { useAgentTerminal } from '../../../hooks/useAgentTerminal'
 import { IssueBanner } from '../../../components/IssueBanner'
 import { Button } from '../../../components/ui/Button'
 import { useToast } from '../../../components/ui/Toast'
-import { ModesControl } from '../ModesControl'
-import { WildfireControl } from '../WildfireControl'
-import { NewSessionButton } from '../TasksTab/NewSessionModal'
 import { FinishBar } from '../../../components/sessions/FinishBar'
-import { canFinishSession, sessionStateLabel, sessionTitle, visibleSessions } from '../../../lib/sessions'
+import { canFinishSession, sessionStateLabel, sessionTitle, workspaceLabel } from '../../../lib/sessions'
 import { finishedText } from '../../../lib/finish-actions'
 import { formatTaskNumber } from '../../../lib/utils'
 
@@ -23,7 +21,12 @@ interface Props {
   projectId: string
 }
 
-export function ChatTab({ projectId }: Props) {
+/**
+ * The terminal pane of the Sessions tab: the session picked in the list
+ * next to it — the project's primary agent ('' attached) by default — with
+ * its finish bar, issue banner and the result of the last finish action.
+ */
+export function SessionTerminal({ projectId }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   // `agentStatus` is ALWAYS the project's PRIMARY agent (GetAgentStatus with
   // no session). Everything about auto-starting chat below reads only this —
@@ -46,11 +49,11 @@ export function ChatTab({ projectId }: Props) {
   const storedAttachedId = useSessionsStore((s) => s.attached[projectId] ?? '')
   const finishTarget = useSessionsStore((s) => s.finishTarget[projectId] ?? 0)
   const lastFinished = useSessionsStore((s) => s.lastFinished[projectId])
-  const attach = useSessionsStore((s) => s.attach)
   const selectFinish = useSessionsStore((s) => s.selectFinish)
   const clearLastFinished = useSessionsStore((s) => s.clearLastFinished)
   const fetchSessions = useSessionsStore((s) => s.fetchProject)
   const agents = useAgentsStore((s) => s.agents)
+  const checkoutBranch = useGitStore((s) => s.gitInfo[projectId]?.currentBranch ?? '')
 
   const attachedId = sessionsSupported ? storedAttachedId : ''
   const attachedSession = attachedId
@@ -77,9 +80,6 @@ export function ChatTab({ projectId }: Props) {
     : canFinishSession(selectedSession)
       ? selectedSession
       : undefined
-
-  // The Tasks tab's Sessions group shows exactly when there are rows.
-  const sessionsGroupVisible = sessionsSupported && visibleSessions(sessions).length > 0
 
   const autoStarted = useRef(false)
   const wasRunning = useRef(false)
@@ -120,7 +120,7 @@ export function ChatTab({ projectId }: Props) {
     }
   }, [agentStatus])
 
-  // Poll agent status so ChatTab reacts to agents started externally (e.g. header buttons)
+  // Poll agent status so the terminal reacts to agents started externally (e.g. header buttons)
   useEffect(() => {
     const interval = setInterval(() => fetchStatus(projectId), 2000)
     return () => clearInterval(interval)
@@ -137,26 +137,8 @@ export function ChatTab({ projectId }: Props) {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Modes toolbar. Wildfire leads the mode cluster (v10 Torch, task
-          0148) with fire-orange emphasis — it's the flagship action; its
-          confirm gate is unchanged. Live run state (badge, phase, current
-          task, stop) lives in the project header's RunStatusLine, not here —
-          duplicated in this toolbar it wrapped into a two-row jumble. */}
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-[var(--wf-border)]">
-        <div className="flex items-center gap-1">
-          <WildfireControl projectId={projectId} />
-          <ModesControl projectId={projectId} layout="row" />
-        </div>
-        {/* v11 — discreet entry point for hand-started sessions, only while
-            the Sessions group (which carries its own) is hidden; renders
-            nothing against a pre-v11 daemon. */}
-        {!sessionsGroupVisible && (
-          <NewSessionButton projectId={projectId} className="ml-auto shrink-0" label="Session" />
-        )}
-      </div>
-
-      {/* v11 — which session the terminal shows, with the way back. Only
-          while attached to an additional session. */}
+      {/* v11 — which additional session the terminal shows. The way back to
+          the project's main agent is its row in the session list. */}
       {attachedId && (
         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-fire-500/20 bg-fire-500/5 text-xs min-w-0">
           <span className="w-1.5 h-1.5 rounded-full bg-fire-500 animate-pulse shrink-0" />
@@ -170,9 +152,10 @@ export function ChatTab({ projectId }: Props) {
             {attachedSession ? sessionTitle(attachedSession) : 'Attaching…'}
           </span>
           {attachedSession && (
-            <span className="shrink-0 text-[var(--wf-text-muted)]">
+            <span className="ml-auto shrink min-w-0 truncate text-[var(--wf-text-muted)]">
               {[
                 attachedSession.state === 'needs_input' ? sessionStateLabel(attachedSession.state) : '',
+                workspaceLabel(attachedSession, checkoutBranch),
                 agents.find((a) => a.name === attachedSession.agent)?.displayName || attachedSession.agent,
                 attachedSession.slot > 0 ? `slot ${attachedSession.slot}` : ''
               ]
@@ -180,16 +163,6 @@ export function ChatTab({ projectId }: Props) {
                 .join(' · ')}
             </span>
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => attach(projectId, '')}
-            title="Show the project's main agent in the terminal"
-            className="ml-auto shrink-0"
-          >
-            <ArrowLeft size={12} />
-            Back to main agent
-          </Button>
         </div>
       )}
 

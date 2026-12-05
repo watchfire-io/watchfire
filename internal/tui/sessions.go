@@ -353,6 +353,7 @@ func (m *Model) applyDaemonStatus(st *pb.DaemonStatus) tea.Cmd {
 		m.sessions = nil
 		if m.taskList != nil {
 			m.taskList.SetSessions(nil)
+			m.sessList().SetSessions(nil)
 		}
 		return nil
 	}
@@ -427,6 +428,8 @@ func (m *Model) upsertSession(s *pb.Session) {
 	}
 	m.sessions = out
 	m.taskList.SetSessions(out)
+	m.sessList().SetSessions(out)
+	m.applyHistory()
 }
 
 // applySessions installs a ListSessions response. When the attached
@@ -453,8 +456,22 @@ func (m *Model) applySessions(msg SessionsLoadedMsg) tea.Cmd {
 	m.sessionsApplied = msg.Seq
 	m.sessions = msg.Sessions
 	m.taskList.SetSessions(msg.Sessions)
+	m.sessList().SetSessions(msg.Sessions)
+	m.applyHistory()
 
 	var cmds []tea.Cmd
+	// A session that ended has a new log; one that started may be a past
+	// conversation that is live again. Either way History is stale.
+	running := 0
+	for _, s := range msg.Sessions {
+		if s != nil && s.IsRunning {
+			running++
+		}
+	}
+	if !m.historyLoaded || running != m.historyRunning {
+		m.historyLoaded, m.historyRunning = true, running
+		cmds = append(cmds, m.refreshHistoryCmd())
+	}
 	if attached {
 		if s := m.runningSession(m.attachedSessionID); s != nil {
 			m.terminal.SetAgentStatus(sessionAgentStatus(s))
@@ -546,6 +563,9 @@ func (m *Model) switchTerminal(sessionID string) tea.Cmd {
 	m.attachedSessionID = sessionID
 	m.attachSeq = m.sessionsSeq
 	m.taskList.SetAttachedSession(sessionID, sessionID != "")
+	// On the Sessions tab every running row can be the one on screen,
+	// the project's chat included.
+	m.sessList().SetAttachedSession(sessionID, true)
 
 	m.streamCancel()
 	m.streamCtx, m.streamCancel = context.WithCancel(context.Background())
@@ -603,7 +623,7 @@ func (m *Model) handleSessionKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		return nil, false
 	case key.Matches(msg, sessionKeys.Finish):
-		if s := m.taskList.SelectedSession(); s != nil {
+		if s := m.selectedSession(); s != nil {
 			if sessionCanFinish(s) {
 				m.openFinishMenu(s.TaskNumber, s.Title, s.FinishAction, s.FinishError, s.IsRunning)
 			}
@@ -619,7 +639,7 @@ func (m *Model) handleSessionKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return cmd, true
 	}
 
-	s := m.taskList.SelectedSession()
+	s := m.selectedSession()
 	if s == nil {
 		return nil, false
 	}

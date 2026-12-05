@@ -83,6 +83,7 @@ type Bridge struct {
 	cmdCtxFor   CommandContextFactory
 	runner      RunController
 	agents      AgentSelector
+	sessionCtl  SessionController // v11 — /sessions and /session; nil until SetSessionController
 
 	mu     sync.Mutex
 	paired map[int64]models.TelegramPairedChat

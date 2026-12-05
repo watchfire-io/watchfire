@@ -87,7 +87,7 @@ func PrepareWorkspace(projectPath string, proj *models.Project, t *models.Task) 
 		return ws, true, nil
 	}
 
-	base, err := resolveBaseRef(projectPath, proj)
+	base, err := resolveBaseRef(projectPath, taskBaseRef(proj, t))
 	if err != nil {
 		return ws, false, err
 	}
@@ -101,14 +101,42 @@ func PrepareWorkspace(projectPath string, proj *models.Project, t *models.Task) 
 	return ws, true, nil
 }
 
+// CheckBaseRef reports whether ref can be the start of a new branch, with
+// an error a person can act on when it cannot.
+func CheckBaseRef(projectPath, ref string) error {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
+	if strings.HasPrefix(ref, "-") {
+		return fmt.Errorf("invalid base ref %q", ref)
+	}
+	if err := gitRun(projectPath, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+		return fmt.Errorf("base ref %q does not exist in this repository", ref)
+	}
+	return nil
+}
+
+// taskBaseRef is the ref a task's branch starts from: the task's own choice
+// (a session started "from" a branch), else the project's base_ref, else ""
+// (whatever is checked out).
+func taskBaseRef(proj *models.Project, t *models.Task) string {
+	if t != nil && strings.TrimSpace(t.BaseRef) != "" {
+		return strings.TrimSpace(t.BaseRef)
+	}
+	if proj != nil {
+		return strings.TrimSpace(proj.BaseRef)
+	}
+	return ""
+}
+
 // resolveBaseRef returns the ref new branches start from, fetching it first
 // when it names a remote branch ("upstream/main"). An empty result means
 // "whatever is checked out", the v10 behaviour.
-func resolveBaseRef(projectPath string, proj *models.Project) (string, error) {
-	if proj == nil || strings.TrimSpace(proj.BaseRef) == "" {
+func resolveBaseRef(projectPath, base string) (string, error) {
+	if base == "" {
 		return "", nil
 	}
-	base := strings.TrimSpace(proj.BaseRef)
 	if remote, branch, ok := splitRemoteRef(projectPath, base); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()

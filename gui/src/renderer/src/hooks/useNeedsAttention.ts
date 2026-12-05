@@ -12,8 +12,8 @@ import { buildAttentionEntries, type AttentionEntry } from '../lib/needs-attenti
  *   - failed tasks come from the task list (the Dashboard cards load tasks per
  *     project; here we also poll so the panel stays live as runs fail); and
  *   - agent issues (auth / rate-limit) come from AgentService.SubscribeAgentIssues.
- *     In a project window the ChatTab owns that subscription, but the home
- *     window has no ChatTab — so this hook opens one issue stream per running
+ *     In a project window the SessionTerminal owns that subscription, but the home
+ *     window has no SessionTerminal — so this hook opens one issue stream per running
  *     agent. Each renderer (window) has its own agent-store, so there's no
  *     double subscription within a window.
  */

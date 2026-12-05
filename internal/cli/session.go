@@ -55,6 +55,9 @@ var (
 	sessionNewAgent  string
 	sessionNewFinish string
 	sessionNewDetach bool
+	sessionNewMain   bool
+	sessionNewFrom   string
+	sessionNewResume string
 	sessionListAll   bool
 	sessionYes       bool
 	sessionAction    string
@@ -64,8 +67,11 @@ var (
 
 var sessionNewCmd = &cobra.Command{
 	Use:   "new [prompt]",
-	Short: "Start a session in its own worktree",
+	Short: "Start a session in its own worktree (or, with --main, in the project checkout)",
 	Long: `Start a session in its own worktree and attach to it.
+
+With --main the session works in the project's own checkout instead: no
+branch, no worktree, nothing to finish — its edits are simply there.
 
 The prompt is the first message the agent gets; leave it out to start an
 idle agent and type to it yourself. The session runs alongside anything else
@@ -133,6 +139,9 @@ func init() {
 	sessionNewCmd.Flags().StringVar(&sessionNewAgent, "agent", "", "Agent backend for this session (default: the project's)")
 	sessionNewCmd.Flags().StringVar(&sessionNewFinish, "finish", "", "Finish action to apply when the session ends: "+strings.Join(models.FinishActions(), ", ")+" (default: ask)")
 	sessionNewCmd.Flags().BoolVar(&sessionNewDetach, "detach", false, "Start the session without attaching the terminal")
+	sessionNewCmd.Flags().StringVar(&sessionNewFrom, "from", "", "Branch (or any ref) the session's new branch starts from (default: the project's base ref, else the current HEAD)")
+	sessionNewCmd.Flags().StringVar(&sessionNewResume, "resume", "", "Continue the conversation of a past session, by log ID (see `watchfire logs`); it runs where that session ran")
+	sessionNewCmd.Flags().BoolVar(&sessionNewMain, "main", false, "Work in the project's own checkout instead of a new worktree (no branch, nothing to finish)")
 	sessionNewCmd.Flags().StringVar(&sandboxOverride, "sandbox", "", "Sandbox backend: auto, seatbelt, landlock, bwrap, none")
 	sessionNewCmd.Flags().BoolVar(&noSandbox, "no-sandbox", false, "Disable sandboxing for this session")
 
@@ -261,6 +270,18 @@ func runSessionNew(cmd *cobra.Command, args []string) error {
 		Agent:     sessionNewAgent,
 		Finish:    sessionNewFinish,
 		Sandbox:   sessionSandbox(),
+
+		BaseRef:     strings.TrimSpace(sessionNewFrom),
+		ResumeLogId: strings.TrimSpace(sessionNewResume),
+	}
+	if sessionNewMain {
+		if req.BaseRef != "" {
+			return errors.New("--main and --from cannot be combined: a session in the main checkout works on the branch checked out there")
+		}
+		if sessionNewFinish != "" {
+			return errors.New("--main and --finish cannot be combined: a session in the main checkout has no branch to finish")
+		}
+		req.Workspace = "main"
 	}
 	if cols, rows, sizeErr := term.GetSize(int(os.Stdin.Fd())); sizeErr == nil {
 		req.Rows, req.Cols = int32(rows), int32(cols)
@@ -279,6 +300,13 @@ func runSessionNew(cmd *cobra.Command, args []string) error {
 }
 
 func printSessionStarted(sess *pb.Session) {
+	if sess.Workspace == "main" {
+		// No task, branch or worktree: it works in the project checkout.
+		fmt.Println(styleSuccess.Render("Session started: " + sess.Title))
+		fmt.Printf("  %s %s\n", styleLabel.Render(fmt.Sprintf("%-9s", "Slot")), styleValue.Render(strconv.Itoa(int(sess.Slot))))
+		fmt.Printf("  %s %s\n", styleLabel.Render(fmt.Sprintf("%-9s", "Workspace")), styleValue.Render("main checkout"))
+		return
+	}
 	fmt.Println(styleSuccess.Render(fmt.Sprintf("Session #%04d started: %s", sess.TaskNumber, sess.Title)))
 	fmt.Printf("  %s %s\n", styleLabel.Render(fmt.Sprintf("%-9s", "Slot")), styleValue.Render(strconv.Itoa(int(sess.Slot))))
 	fmt.Printf("  %s %s\n", styleLabel.Render(fmt.Sprintf("%-9s", "Branch")), styleValue.Render(sess.Branch))

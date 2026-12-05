@@ -37,6 +37,14 @@ const api = {
     ipcRenderer.on('daemon-shutdown', () => callback())
   },
 
+  // The main process found (or restarted) the daemon. It may be a new
+  // process on a new port, so the renderer must re-read where it lives.
+  onDaemonReady: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('daemon-ready', listener)
+    return () => ipcRenderer.removeListener('daemon-ready', listener)
+  },
+
   // CLI installation
   installCLI: (): Promise<boolean> =>
     ipcRenderer.invoke('install-cli'),

@@ -152,11 +152,13 @@ func TestFinishKeyOpensMenuOnlyWhereItApplies(t *testing.T) {
 		t.Helper()
 		m.activeOverlay, m.finishMenu = overlayNone, nil
 		if strings.HasPrefix(key, "tasknum:") {
+			m.leftTab = tabTasks
 			m.taskList.SelectTaskByNumber(map[string]int32{"tasknum:2": 2, "tasknum:3": 3}[key])
 		} else {
 			selectSessionRow(t, m, key)
 		}
-		m.handleTaskListKey(k)
+		// Through the panel, so each key reaches the tab it was pressed on.
+		m.handleLeftPanelKey(k)
 		if m.activeOverlay != overlayFinishMenu {
 			return nil
 		}

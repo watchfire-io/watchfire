@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
@@ -48,6 +49,11 @@ type TaskList struct {
 	// shows the primary agent's default view.
 	attachedSessionID string
 	sessionAttached   bool
+
+	// sessionsOnly makes this the Sessions tab's list (see sessionstab.go):
+	// sessions and history, no task queue. history is its History group.
+	sessionsOnly bool
+	history      []*conversation
 }
 
 // taskItem is one line of the flattened list: a section header, a task
@@ -56,6 +62,7 @@ type TaskList struct {
 type taskItem struct {
 	task      *pb.Task
 	session   *pb.Session
+	history   *conversation
 	isHeader  bool
 	headerStr string
 }
@@ -306,6 +313,10 @@ func (tl *TaskList) ensureVisible() {
 }
 
 func (tl *TaskList) rebuild() {
+	if tl.sessionsOnly {
+		tl.flatItems = tl.sessionTabItems()
+		return
+	}
 	items := make([]taskItem, 0, len(tl.tasks)+3)
 
 	if tl.trashMode {
@@ -331,17 +342,8 @@ func (tl *TaskList) rebuild() {
 		return
 	}
 
-	// v11 — Sessions group first. No rows, no group: a project that uses
-	// none of this renders exactly as before.
-	if rows := sessionRows(tl.sessions); len(rows) > 0 {
-		items = append(items, taskItem{
-			isHeader:  true,
-			headerStr: fmt.Sprintf("Sessions (%d)", len(rows)),
-		})
-		for _, s := range rows {
-			items = append(items, taskItem{session: s})
-		}
-	}
+	// v11 — sessions are not listed here: they have their own tab. This
+	// list is the task queue.
 
 	// Active view — drop soft-deleted tasks. The daemon's default
 	// ListTasks already filters them out, but a stale snapshot can carry
@@ -445,6 +447,9 @@ func (tl *TaskList) View(width int) string {
 		if tl.trashMode {
 			return lipgloss.NewStyle().Foreground(colorDim).Render("No deleted tasks. Press D to return.")
 		}
+		if tl.sessionsOnly {
+			return lipgloss.NewStyle().Foreground(colorDim).Render("Nothing running. Press 'n' to start a session.")
+		}
 		if tl.searchMode || tl.searchQuery != "" {
 			return lipgloss.NewStyle().Foreground(colorDim).Render("No matching tasks.")
 		}
@@ -504,6 +509,16 @@ func (tl *TaskList) View(width int) string {
 				line = "\n" + line
 			}
 			lines = append(lines, line)
+			continue
+		}
+
+		if item.history != nil {
+			title := conversationRow(item.history, width-2, time.Now())
+			line := title
+			if i == tl.cursor {
+				line = selectedItemStyle.Width(width).Render(title)
+			}
+			lines = append(lines, "  "+line)
 			continue
 		}
 

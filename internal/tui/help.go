@@ -29,7 +29,7 @@ var helpSections = []helpSection{
 			{"Ctrl+b", "Branches"},
 			{"Ctrl+t", "Toggle text-select mode (drops mouse capture for drag-select)"},
 			{"Tab", "Switch panel focus"},
-			{"1/2/3", "Switch left panel tab"},
+			{"1/2/3/4", "Sessions / Tasks / Definition / Settings"},
 		},
 	},
 	{
@@ -67,6 +67,8 @@ var helpSections = []helpSection{
 			{"S", "Stop the selected session"},
 			{"s", "Resume a stopped session · run task alongside (workflow projects)"},
 			{"f", "Finish menu (PR, push, merge, keep, discard)"},
+			{"Enter", "On a History row: read the past session (Esc returns)"},
+			{"r", "On a History row: resume that conversation in a live session"},
 			{"g", "Import GitHub issues as tasks"},
 			{"F", "Follow up on the selected task's open pull request"},
 			{"P", "Refresh pull request status now"},
@@ -128,7 +130,7 @@ var helpSections = []helpSection{
 
 // helpSessionsTitle is the help section that documents the v11 keys; it is
 // left out when the daemon is too old to serve them.
-const helpSessionsTitle = "Sessions (Tasks tab)"
+const helpSessionsTitle = "Sessions tab"
 
 // renderHelp renders the help overlay content. showV11 includes the
 // Sessions section (daemon api_level >= 11).

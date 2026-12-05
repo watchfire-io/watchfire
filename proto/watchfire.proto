@@ -150,6 +150,8 @@ message GitInfo {
   int32 uncommitted_count = 4;
   int32 ahead = 5;
   int32 behind = 6;
+  repeated string local_branches = 7;           // v11 — local branch names, most recently committed first
+  repeated string remote_branches = 8;          // v11 — remote-tracking branches ("origin/main"), most recently committed first
 }
 
 // ============================================================================
@@ -471,6 +473,9 @@ message Session {
   string finish_error = 17;                     // why an earlier finish attempt was not carried out
   string wildfire_phase = 18;
   bool is_running = 19;
+  string workspace = 20;                        // "main" (the project's own checkout) | "worktree" (its own branch + worktree)
+  bool interactive = 21;                        // true = a person chats with it (chat, hand-started); false = automated (task run, run-all, wildfire, generate)
+  string conversation_id = 22;                  // conversation a running session belongs to (matches LogEntry.conversation_id of the sessions it resumed)
 }
 
 message ListSessionsRequest {
@@ -493,6 +498,9 @@ message StartSessionRequest {
   int32 cols = 8;
   string sandbox = 9;
   int32 task_number = 10;                       // Resume the stopped session behind this task instead of creating one
+  string workspace = 11;                        // "" / "worktree" = its own worktree and branch; "main" = the project's own checkout (no task, no finish action)
+  string base_ref = 12;                         // Branch (or any ref) a new worktree session starts from; "" = the project's base_ref, else the current HEAD
+  string resume_log_id = 13;                    // Continue the conversation of this past session (a log ID from LogService) instead of starting a fresh one
 }
 
 message SessionRef {
@@ -839,6 +847,15 @@ message LogEntry {
   string started_at = 7;
   string ended_at = 8;
   string status = 9;
+  // v11 — tokens the session used (input + output + cache), summed from its
+  // transcript. Zero when the session has no token data.
+  int64 tokens = 10;
+  // v11 — the agent's own transcript was kept for this session. A session
+  // with one can be resumed (when its agent supports that).
+  bool has_transcript = 11;
+  // v11 — the conversation this session belongs to. A session and every
+  // later session that resumed it share it; clients show them as one.
+  string conversation_id = 12;
 }
 
 message LogList {
@@ -1017,6 +1034,12 @@ message DayBucket {
   // metrics (pre-v8.0 captures).
   int32 lines_added = 5;
   int32 lines_removed = 6;
+
+  // v11 — agent sessions that ended on the day and the tokens they used
+  // (input + output + cache reads + cache writes). A day can carry
+  // sessions and no completed task.
+  int32 sessions = 7;
+  int64 tokens = 8;
 }
 
 // AgentBreakdown — one row per backend agent that touched tasks in the
@@ -1036,6 +1059,13 @@ message AgentBreakdown {
   int32 commits = 8;
   int32 lines_added = 9;
   int32 lines_removed = 10;
+
+  // v11 — sessions this agent ran in the window. total_tokens_in (uncached
+  // input) and total_tokens_out above are summed from those sessions'
+  // transcripts, as are the two cache figures here.
+  int32 sessions = 11;
+  int64 tokens_cache_read = 12;
+  int64 tokens_cache_write = 13;
 }
 
 // TopProject — one row of the fleet rollup's top-projects pill list,
@@ -1059,6 +1089,12 @@ message TopProject {
   // mission-control home window show a per-card "shipped" line including merge
   // count alongside churn. Zero for projects whose tasks lack code metrics.
   int32 merges = 10;
+
+  // v11 — sessions the project ran in the window and the tokens they used.
+  // Rows are ranked by sessions, and a project that ran sessions without
+  // completing a task is listed too (with count = 0).
+  int32 sessions = 11;
+  int64 tokens = 12;
 }
 
 // GlobalInsights is the cross-project rollup the daemon returns from
@@ -1090,6 +1126,20 @@ message GlobalInsights {
   int32 tasks_merged = 17;
   int32 tasks_via_pr = 18;
   int32 metrics_missing_code = 19;
+
+  // v11 — sessions run and tokens spent. A session is one agent run (a
+  // chat, a hand-started session, a task run, a wildfire phase); the count
+  // comes from the session logs. Tokens are summed from each session's
+  // transcript, and sessions_with_tokens says how many sessions had one —
+  // only Claude Code transcripts carry usage today.
+  int32 sessions_total = 20;
+  int32 sessions_interactive = 21;
+  int64 sessions_duration_ms = 22;
+  int64 tokens_input = 23;        // uncached prompt tokens
+  int64 tokens_output = 24;
+  int64 tokens_cache_read = 25;
+  int64 tokens_cache_write = 26;
+  int32 sessions_with_tokens = 27;
 }
 
 // GetProjectInsightsRequest scopes a per-project insights query. Both
@@ -1132,6 +1182,16 @@ message ProjectInsights {
   int32 tasks_merged = 20;
   int32 tasks_via_pr = 21;
   int32 metrics_missing_code = 22;
+
+  // v11 — sessions run and tokens spent. Mirrors GlobalInsights.
+  int32 sessions_total = 23;
+  int32 sessions_interactive = 24;
+  int64 sessions_duration_ms = 25;
+  int64 tokens_input = 26;
+  int64 tokens_output = 27;
+  int64 tokens_cache_read = 28;
+  int64 tokens_cache_write = 29;
+  int32 sessions_with_tokens = 30;
 }
 
 // GetTaskDiffRequest names a task whose diff the daemon should compute

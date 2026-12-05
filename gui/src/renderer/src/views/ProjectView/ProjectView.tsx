@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { ListTodo, FileText, Trash2, Settings, GitBranch, Globe, Circle, KeyRound, Sparkles, Maximize2, Minimize2 } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { ListTodo, FileText, Trash2, Settings, GitBranch, Globe, Circle, KeyRound, Sparkles, MessagesSquare, FolderGit2 } from 'lucide-react'
 import { useAppStore } from '../../stores/app-store'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useTasksStore } from '../../stores/tasks-store'
@@ -8,14 +8,14 @@ import { StatusDot } from '../../components/StatusDot'
 import { isAgentWorking } from '../../lib/agent-utils'
 import { AgentBadge } from '../../components/AgentBadge'
 import { cn } from '../../lib/utils'
-import { usePanelResize } from '../../hooks/usePanelResize'
 import { TasksTab } from './TasksTab/TasksTab'
 import { DefinitionTab } from './DefinitionTab'
 import { SecretsTab } from './SecretsTab'
 import { TrashTab } from './TrashTab'
 import { SettingsTab } from './SettingsTab'
 import { InsightsTab } from './InsightsTab'
-import { RightPanel } from './RightPanel/RightPanel'
+import { SessionsTab } from './SessionsTab/SessionsTab'
+import { WorktreesTab } from './WorktreesTab'
 import { BottomPanel } from './BottomPanel/BottomPanel'
 import { useTerminalStore } from '../../stores/terminal-store'
 import { useIntegrationsStore } from '../../stores/integrations-store'
@@ -25,28 +25,38 @@ import { RunStatusLine } from './RunStatusLine'
 import { useSessionsStore } from '../../stores/sessions-store'
 import { useSessionsSupported } from '../../stores/daemon-store'
 import { FollowUpModal } from '../../components/sessions/FollowUpModal'
+import { sessionsTabBadge } from '../../lib/sessions'
 
-// v8 Inferno: the reference region (Tasks/Definition/etc.) now lives in the
-// RIGHT pane; the agent chat/terminal is the primary LEFT pane.
-type RefTab = 'tasks' | 'definition' | 'insights' | 'secrets' | 'trash' | 'settings'
+// v11 — everything inside a project is one row of tabs. Sessions (the
+// agents at work, and their terminal) comes first and is where a project
+// opens; the rest are the project's reference surfaces.
+type ProjectTab =
+  | 'sessions'
+  | 'tasks'
+  | 'definition'
+  | 'insights'
+  | 'worktrees'
+  | 'secrets'
+  | 'trash'
+  | 'settings'
 
 // v11 — the last focus request whose session routing was applied. Module
 // scope so a ProjectView remount (navigating away and back) does not replay
 // a stale attach.
 let lastSessionFocusId = 0
 
-// v10 Torch (task 0148): the six reference surfaces are split by visit
-// frequency — Tasks/Definition/Insights are the daily working set and keep
-// full icon+label weight; Secrets/Trash/Settings are admin surfaces grouped
-// as an icon-only utility cluster at the strip's end. All six stay one click
-// away; only the visual weight changed.
-const PRIMARY_TABS: { key: RefTab; icon: typeof ListTodo; label: string }[] = [
+// The working set keeps full icon+label weight; Secrets/Trash/Settings are
+// admin surfaces grouped as an icon-only utility cluster at the strip's end
+// (v10 Torch, task 0148). Every surface stays one click away.
+const PRIMARY_TABS: { key: ProjectTab; icon: typeof ListTodo; label: string }[] = [
+  { key: 'sessions', icon: MessagesSquare, label: 'Sessions' },
   { key: 'tasks', icon: ListTodo, label: 'Tasks' },
   { key: 'definition', icon: FileText, label: 'Definition' },
-  { key: 'insights', icon: Sparkles, label: 'Insights' }
+  { key: 'insights', icon: Sparkles, label: 'Insights' },
+  { key: 'worktrees', icon: FolderGit2, label: 'Worktrees' }
 ]
 
-const UTILITY_TABS: { key: RefTab; icon: typeof ListTodo; label: string }[] = [
+const UTILITY_TABS: { key: ProjectTab; icon: typeof ListTodo; label: string }[] = [
   { key: 'secrets', icon: KeyRound, label: 'Secrets' },
   { key: 'trash', icon: Trash2, label: 'Trash' },
   { key: 'settings', icon: Settings, label: 'Settings' }
@@ -77,60 +87,55 @@ export function ProjectView() {
     return gh.projectScopes.includes(projectId)
   })()
 
-  const [refTab, setRefTab] = useState<RefTab>('tasks')
-  // v8 Inferno: chatFocus now means "hide the right reference region" so the
-  // primary left chat/terminal pane goes full-width.
-  const [chatFocus, setChatFocus] = useState(() => {
-    return localStorage.getItem(`wf-chat-focus-${projectId ?? ''}`) === 'true'
-  })
-  // Width of the now-right reference region. We keep the historical
-  // `wf-right-panel-width` key (its semantics — the width of the right panel —
-  // are unchanged; only the panel's contents flipped).
-  const { width: refPanelWidth, handleDragStart } = usePanelResize({
-    storageKey: 'wf-right-panel-width',
-    defaultWidth: 560,
-    minWidth: 360,
-    maxWidth: 900
-  })
+  const [tab, setTab] = useState<ProjectTab>('sessions')
 
-  // Per-project: re-hydrate focus state when the active project changes,
-  // and mirror updates back to localStorage.
+  // A project always opens on its sessions.
   useEffect(() => {
-    if (!projectId) return
-    setChatFocus(localStorage.getItem(`wf-chat-focus-${projectId}`) === 'true')
+    setTab('sessions')
   }, [projectId])
 
-  useEffect(() => {
-    if (projectId) localStorage.setItem(`wf-chat-focus-${projectId}`, String(chatFocus))
-  }, [chatFocus, projectId])
-
-  const toggleFocus = () => setChatFocus((v) => !v)
-
-  // Honour tray-driven focus requests: when a focus event lands on this
-  // project, surface the Tasks tab — and reveal the reference region if it's
-  // currently collapsed behind focus mode. The 'settings' target (v10 Torch,
-  // task 0148) is how Cmd+, and the app-menu Settings item reach the project
-  // Settings surface even when chat-focus has the region collapsed.
+  // Honour focus requests (tray, notifications, needs-attention, Cmd+,):
+  // 'tasks' / 'task' land on the Tasks tab, 'settings' on project Settings,
+  // 'main' on the sessions.
   const focusRequest = useAppStore((s) => s.focusRequest)
   useEffect(() => {
     if (!focusRequest || focusRequest.projectId !== projectId) return
     if (focusRequest.target === 'tasks' || focusRequest.target === 'task') {
-      setRefTab('tasks')
-      setChatFocus(false)
+      setTab('tasks')
     } else if (focusRequest.target === 'settings') {
-      setRefTab('settings')
-      setChatFocus(false)
+      setTab('settings')
+    } else if (focusRequest.target === 'main') {
+      setTab('sessions')
     }
   }, [focusRequest, projectId])
 
-  // v11 — sessions. Polled on the same 2 s cadence ChatTab polls the agent
+  // v11 — sessions. Polled on the same 2 s cadence SessionTerminal polls the agent
   // status, from here because ProjectView is the one surface that is mounted
-  // for the whole life of the project view (the Sessions group and the chat
-  // tab both come and go). Never runs against a pre-v11 daemon.
+  // for the whole life of the project view (the Sessions tab comes and
+  // goes). Never runs against a pre-v11 daemon.
   const sessionsSupported = useSessionsSupported()
   const fetchSessions = useSessionsStore((s) => s.fetchProject)
   const attachSession = useSessionsStore((s) => s.attach)
   const selectFinish = useSessionsStore((s) => s.selectFinish)
+  const sessions = useSessionsStore((s) => s.byProject[projectId || ''])
+  const sessionsBadge = sessionsSupported ? sessionsTabBadge(sessions) : { count: 0, attention: false }
+
+  // Attaching to a session, or selecting waiting work to finish, can happen
+  // from another tab (a task's Run or Finish…, the dashboard): bring the
+  // Sessions tab forward so the result is visible. Both values stay at
+  // their defaults against a pre-v11 daemon, so this never fires there.
+  const attachedId = useSessionsStore((s) => s.attached[projectId || ''] ?? '')
+  const finishTarget = useSessionsStore((s) => s.finishTarget[projectId || ''] ?? 0)
+  const seenSelection = useRef({ projectId, attachedId, finishTarget })
+  useEffect(() => {
+    const prev = seenSelection.current
+    seenSelection.current = { projectId, attachedId, finishTarget }
+    if (prev.projectId !== projectId) return
+    const attachedChanged = prev.attachedId !== attachedId && attachedId !== ''
+    const targetChanged = prev.finishTarget !== finishTarget && finishTarget !== 0
+    if (attachedChanged || targetChanged) setTab('sessions')
+  }, [projectId, attachedId, finishTarget])
+
   // v11 — Follow up requested from the dashboard's Needs attention panel.
   const [followUpTask, setFollowUpTask] = useState(0)
   const followUpTitle = useTasksStore((s) =>
@@ -156,18 +161,15 @@ export function ProjectView() {
       setFollowUpTask(focusRequest.followUpTask)
     } else if (focusRequest.sessionId) {
       attachSession(projectId, focusRequest.sessionId)
+      setTab('sessions')
     } else if (focusRequest.finishTask && focusRequest.finishTask > 0) {
       attachSession(projectId, '')
       selectFinish(projectId, focusRequest.finishTask)
+      setTab('sessions')
     }
   }, [focusRequest, projectId, attachSession, selectFinish])
 
-  // Open the project Settings surface from anywhere — including chat-focus,
-  // where the reference region is collapsed: expand it to the Settings tab.
-  const openProjectSettings = () => {
-    setRefTab('settings')
-    setChatFocus(false)
-  }
+  const openProjectSettings = () => setTab('settings')
 
   const project = projects.find((p) => p.projectId === projectId)
   const isAgentRunning = agentStatus?.isRunning
@@ -249,22 +251,12 @@ export function ProjectView() {
           <div className="flex items-center gap-2">
             <ExportPill scope={{ kind: 'project', projectId }} />
             <OpenInIDEButton projectPath={project.path} />
-            {/* Persistent Settings affordance — lives OUTSIDE the collapsible
-                reference region so project Settings stays one click away even
-                in chat-focus (v10 Torch, task 0148). */}
             <button
               onClick={openProjectSettings}
               title="Project settings (⌘,)"
               className="p-1.5 text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)] transition-colors"
             >
               <Settings size={18} />
-            </button>
-            <button
-              onClick={toggleFocus}
-              title={chatFocus ? 'Show reference panel' : 'Focus chat — hide reference panel'}
-              className="p-1.5 text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)] transition-colors"
-            >
-              {chatFocus ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
             </button>
           </div>
         </div>
@@ -306,86 +298,82 @@ export function ProjectView() {
         <RunStatusLine projectId={projectId} />
       </div>
 
-      {/* Content area */}
+      {/* Content area: one row of tabs for everything inside the project */}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="flex-1 flex overflow-hidden min-h-0">
-          {/* LEFT (primary): agent chat / terminal — always present, full-width
-              when the reference region is collapsed via focus mode. Note:
-              RightPanel keeps its historical name but now renders on the left. */}
-          <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-            <RightPanel projectId={projectId} />
+        <div role="tablist" aria-label="Project" className="flex items-center gap-1 px-4 py-1 border-b border-[var(--wf-border)]">
+          {PRIMARY_TABS.map((t) => {
+            const Icon = t.icon
+            const showBadge = t.key === 'sessions' && sessionsBadge.count > 0
+            return (
+              <button
+                key={t.key}
+                role="tab"
+                aria-selected={tab === t.key}
+                onClick={() => setTab(t.key)}
+                className={cn(
+                  'flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-[var(--wf-radius-md)] transition-colors',
+                  tab === t.key
+                    ? 'bg-[var(--wf-bg-elevated)] text-[var(--wf-text-primary)]'
+                    : 'text-[var(--wf-text-muted)] hover:text-[var(--wf-text-secondary)]'
+                )}
+              >
+                <Icon size={14} />
+                {t.label}
+                {showBadge && (
+                  <span
+                    title={
+                      sessionsBadge.attention
+                        ? 'A session is waiting for you'
+                        : 'Sessions running or waiting to be finished'
+                    }
+                    className={cn(
+                      'min-w-[16px] px-1 rounded-full text-[10px] leading-4 text-center font-semibold',
+                      sessionsBadge.attention
+                        ? 'bg-[var(--wf-warning)] text-black'
+                        : 'bg-fire-500/20 text-fire-400'
+                    )}
+                  >
+                    {sessionsBadge.count}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+          <div className="ml-auto flex items-center gap-0.5 pl-2 border-l border-[var(--wf-border)]">
+            {UTILITY_TABS.map((t) => {
+              const Icon = t.icon
+              return (
+                <button
+                  key={t.key}
+                  role="tab"
+                  aria-selected={tab === t.key}
+                  aria-label={t.label}
+                  onClick={() => setTab(t.key)}
+                  title={t.label}
+                  className={cn(
+                    'p-1.5 rounded-[var(--wf-radius-md)] transition-colors',
+                    tab === t.key
+                      ? 'bg-[var(--wf-bg-elevated)] text-[var(--wf-text-primary)]'
+                      : 'text-[var(--wf-text-muted)] hover:text-[var(--wf-text-secondary)]'
+                  )}
+                >
+                  <Icon size={14} />
+                </button>
+              )
+            })}
           </div>
+        </div>
 
-          {/* RIGHT: reference region (Tasks/Definition/etc.) — hidden in focus mode */}
-          {!chatFocus && (
-            <>
-              <div
-                onMouseDown={handleDragStart}
-                onDoubleClick={toggleFocus}
-                title="Drag to resize · double-click to focus chat"
-                className="shrink-0 w-1 group relative cursor-col-resize"
-              >
-                <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 opacity-0 group-hover:opacity-100 bg-[var(--wf-accent)] transition-opacity" />
-              </div>
-              <div
-                className="shrink-0 flex flex-col overflow-hidden border-l border-[var(--wf-border)]"
-                style={{ width: refPanelWidth }}
-              >
-                {/* Tab bar — daily tabs left at full weight, admin surfaces as
-                    an icon-only utility cluster on the right (task 0148) */}
-                <div className="flex items-center gap-1 px-4 py-1 border-b border-[var(--wf-border)]">
-                  {PRIMARY_TABS.map((tab) => {
-                    const Icon = tab.icon
-                    return (
-                      <button
-                        key={tab.key}
-                        onClick={() => setRefTab(tab.key)}
-                        className={cn(
-                          'flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-[var(--wf-radius-md)] transition-colors',
-                          refTab === tab.key
-                            ? 'bg-[var(--wf-bg-elevated)] text-[var(--wf-text-primary)]'
-                            : 'text-[var(--wf-text-muted)] hover:text-[var(--wf-text-secondary)]'
-                        )}
-                      >
-                        <Icon size={14} />
-                        {tab.label}
-                      </button>
-                    )
-                  })}
-                  <div className="ml-auto flex items-center gap-0.5 pl-2 border-l border-[var(--wf-border)]">
-                    {UTILITY_TABS.map((tab) => {
-                      const Icon = tab.icon
-                      return (
-                        <button
-                          key={tab.key}
-                          onClick={() => setRefTab(tab.key)}
-                          title={tab.label}
-                          className={cn(
-                            'p-1.5 rounded-[var(--wf-radius-md)] transition-colors',
-                            refTab === tab.key
-                              ? 'bg-[var(--wf-bg-elevated)] text-[var(--wf-text-primary)]'
-                              : 'text-[var(--wf-text-muted)] hover:text-[var(--wf-text-secondary)]'
-                          )}
-                        >
-                          <Icon size={14} />
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {/* Tab content */}
-                <div className="flex-1 flex flex-col overflow-hidden">
-                  {refTab === 'tasks' && <TasksTab projectId={projectId} />}
-                  {refTab === 'definition' && <DefinitionTab projectId={projectId} project={project} />}
-                  {refTab === 'insights' && <InsightsTab projectId={projectId} />}
-                  {refTab === 'secrets' && <SecretsTab projectId={projectId} project={project} />}
-                  {refTab === 'trash' && <TrashTab projectId={projectId} />}
-                  {refTab === 'settings' && <SettingsTab projectId={projectId} project={project} />}
-                </div>
-              </div>
-            </>
-          )}
+        {/* Tab content — one surface at a time, full width */}
+        <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+          {tab === 'sessions' && <SessionsTab projectId={projectId} />}
+          {tab === 'tasks' && <TasksTab projectId={projectId} />}
+          {tab === 'definition' && <DefinitionTab projectId={projectId} project={project} />}
+          {tab === 'insights' && <InsightsTab projectId={projectId} />}
+          {tab === 'worktrees' && <WorktreesTab projectId={projectId} />}
+          {tab === 'secrets' && <SecretsTab projectId={projectId} project={project} />}
+          {tab === 'trash' && <TrashTab projectId={projectId} />}
+          {tab === 'settings' && <SettingsTab projectId={projectId} project={project} />}
         </div>
 
         {sessionsSupported && followUpTask > 0 && (

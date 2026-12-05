@@ -1,5 +1,5 @@
 // v11 — sessions: pure ordering / filtering / row-action logic shared by the
-// project Sessions group, the dashboard Sessions list and the mini monitor.
+// project Sessions tab, the dashboard Sessions list and the mini monitor.
 //
 // A Session is one unit of work in progress: a running agent, or finished
 // work waiting for a finish choice. The project's ordinary agent is the
@@ -19,6 +19,12 @@ export interface SessionLike {
   agent: string
   finishAction: string
   isRunning: boolean
+  /** 'main' (the project's own checkout) | 'worktree'. Absent on an early v11 daemon. */
+  workspace?: string
+  /** True when a person chats with it; false for an automated run. */
+  interactive?: boolean
+  branch?: string
+  worktreePath?: string
 }
 
 export const SESSION_KIND_HAND_STARTED = 'session'
@@ -65,6 +71,104 @@ export function visibleSessions<T extends SessionLike>(sessions: T[] | undefined
  */
 export function runningVisibleSessions<T extends SessionLike>(sessions: T[] | undefined): T[] {
   return visibleSessions(sessions).filter((s) => s.isRunning)
+}
+
+// ---------------------------------------------------------------------------
+// The project Sessions tab: every session of the project, in two groups.
+//
+//   interactive — a person chats with it: the project's chat, and sessions
+//                 started by hand (in the main checkout or in a worktree).
+//   automated   — it runs by itself: a task run, a Run All lane, wildfire,
+//                 the generate modes; plus queue work waiting for a finish
+//                 choice.
+// ---------------------------------------------------------------------------
+
+export const WORKSPACE_MAIN = 'main'
+export const WORKSPACE_WORKTREE = 'worktree'
+
+const INTERACTIVE_MODES = new Set(['chat', 'session'])
+
+/**
+ * Whether a person chats with this session. The daemon says so; the
+ * fallback (mode / kind) covers a daemon that predates the field, and
+ * agrees with it.
+ */
+export function isInteractiveSession(s: SessionLike): boolean {
+  if (s.interactive) return true
+  if (s.isRunning) return INTERACTIVE_MODES.has(s.mode)
+  return s.kind === SESSION_KIND_HAND_STARTED
+}
+
+/** Where a session works: the project's own checkout, or its own worktree. */
+export function sessionWorkspace(s: SessionLike): string {
+  if (s.workspace === WORKSPACE_MAIN || s.workspace === WORKSPACE_WORKTREE) return s.workspace
+  return (s.worktreePath ?? '') !== '' || (s.branch ?? '') !== '' || !s.isRunning
+    ? WORKSPACE_WORKTREE
+    : WORKSPACE_MAIN
+}
+
+/**
+ * The branch a session works on. A worktree session carries its own; a
+ * session in the main checkout is on whatever branch the checkout has
+ * checked out (`checkoutBranch`, from the project's git info) — "main
+ * checkout" only when that is unknown, since it reads like a branch named
+ * main.
+ */
+export function workspaceLabel(s: SessionLike, checkoutBranch = ''): string {
+  if (sessionWorkspace(s) === WORKSPACE_MAIN) return checkoutBranch !== '' ? checkoutBranch : 'main checkout'
+  return (s.branch ?? '') !== '' ? (s.branch as string) : 'worktree'
+}
+
+export interface SessionGroups<T> {
+  interactive: T[]
+  automated: T[]
+}
+
+/**
+ * Rows for the Sessions tab. Unlike `visibleSessions`, nothing is hidden:
+ * the project's chat is a session like any other and leads the interactive
+ * group. Within a group: the primary agent first, then attention order.
+ */
+export function groupSessions<T extends SessionLike>(sessions: T[] | undefined): SessionGroups<T> {
+  const sorted = sortSessions(sessions ?? [])
+  const primaryFirst = (rows: T[]): T[] => [
+    ...rows.filter((s) => s.isRunning && s.sessionId === ''),
+    ...rows.filter((s) => !(s.isRunning && s.sessionId === ''))
+  ]
+  return {
+    interactive: primaryFirst(sorted.filter((s) => isInteractiveSession(s))),
+    automated: primaryFirst(sorted.filter((s) => !isInteractiveSession(s)))
+  }
+}
+
+/**
+ * The count shown on the Sessions tab: running sessions other than the
+ * project's idle chat, plus work waiting for a finish choice. `attention`
+ * is true when any of them needs the user.
+ */
+export function sessionsTabBadge(sessions: SessionLike[] | undefined): { count: number; attention: boolean } {
+  const rows = visibleSessions(sessions)
+  return { count: rows.length, attention: rows.some((s) => s.state === 'needs_input') }
+}
+
+/**
+ * Row actions in the Sessions tab. Same as `sessionActions`, except the
+ * project's plain chat cannot be stopped from its row: clients restart it
+ * whenever the project has no agent, so Stop would only make it flicker.
+ */
+export function sessionRowActions(s: SessionLike): SessionActions {
+  const actions = sessionActions(s)
+  return isPlainPrimaryChat(s) ? { ...actions, stop: false } : actions
+}
+
+/**
+ * Which row is highlighted: the session the terminal is attached to, or —
+ * when the user picked waiting work — that work, and only that.
+ */
+export function isSelectedSessionRow(s: SessionLike, attachedId: string, finishTarget: number): boolean {
+  if (!s.isRunning) return s.taskNumber > 0 && s.taskNumber === finishTarget
+  if (s.sessionId !== attachedId) return false
+  return attachedId !== '' || finishTarget === 0
 }
 
 /** Display name for an agent backend id ("claude-code" → "Claude Code"). */
@@ -173,16 +277,16 @@ export function resolveFinishTarget(taskNumber: number, sessions: SessionLike[] 
   return waiting ? taskNumber : 0
 }
 
-/** Hand-started session tasks live in the Sessions group, not the task groups. */
+/** Hand-started session tasks live in the Sessions tab, not the task groups. */
 export function isSessionTask(task: { kind?: string }): boolean {
   return (task.kind ?? '') === SESSION_KIND_HAND_STARTED
 }
 
 /**
  * Whether a task is kept out of the Todo / In Development / Done groups.
- * Hand-started session tasks are — they live in the Sessions group — with
+ * Hand-started session tasks are — they live in the Sessions tab — with
  * one exception: a FINISHED session that left a pull request behind is no
- * longer in the Sessions group, and its PR status / Follow up need a home,
+ * longer in the Sessions tab, and its PR status / Follow up need a home,
  * so it shows under Done like any other finished work.
  */
 export function hiddenFromTaskGroups(task: {
@@ -227,8 +331,8 @@ export function sessionTitle(s: SessionLike): string {
 
 /** Content equality for poll results, so an unchanged list keeps its identity. */
 export function sessionListsEqual(
-  a: (SessionLike & { branch?: string; finishError?: string; wildfirePhase?: string; issue?: { issueType?: string; message?: string } })[] | undefined,
-  b: (SessionLike & { branch?: string; finishError?: string; wildfirePhase?: string; issue?: { issueType?: string; message?: string } })[]
+  a: (SessionLike & { finishError?: string; wildfirePhase?: string; issue?: { issueType?: string; message?: string } })[] | undefined,
+  b: (SessionLike & { finishError?: string; wildfirePhase?: string; issue?: { issueType?: string; message?: string } })[]
 ): boolean {
   if (!a || a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
@@ -247,6 +351,8 @@ export function sessionListsEqual(
       x.finishAction !== y.finishAction ||
       x.isRunning !== y.isRunning ||
       (x.branch ?? '') !== (y.branch ?? '') ||
+      (x.workspace ?? '') !== (y.workspace ?? '') ||
+      !!x.interactive !== !!y.interactive ||
       (x.finishError ?? '') !== (y.finishError ?? '') ||
       (x.wildfirePhase ?? '') !== (y.wildfirePhase ?? '') ||
       (x.issue?.issueType ?? '') !== (y.issue?.issueType ?? '') ||

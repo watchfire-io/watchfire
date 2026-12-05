@@ -15,9 +15,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/prompts"
+	"github.com/watchfire-io/watchfire/internal/daemon/insights"
+	"github.com/watchfire-io/watchfire/internal/daemon/metrics"
 	"github.com/watchfire-io/watchfire/internal/daemon/notify"
 	"github.com/watchfire-io/watchfire/internal/daemon/task"
 	"github.com/watchfire-io/watchfire/internal/models"
@@ -42,9 +46,10 @@ const (
 	ModeGenerateDefinition Mode = "generate-definition"
 	ModeGenerateTasks      Mode = "generate-tasks"
 	ModeRetrofitDefinition Mode = "retrofit-definition"
-	// ModeSession (v11) is a session a person started by hand: an agent in
-	// its own worktree with no queue task behind it. It never chains and is
-	// finished when the person says so.
+	// ModeSession (v11) is a session a person started by hand. With a task
+	// behind it (kind "session") it works in its own worktree and waits for
+	// a finish action; without one it works in the project's own checkout,
+	// like chat, alongside the primary agent. It never chains.
 	ModeSession Mode = "session"
 )
 
@@ -77,9 +82,15 @@ type RunningAgent struct {
 	TaskNumber    int
 	TaskTitle     string
 	SessionName   string // --name value passed to agent (used for transcript lookup)
-	WorktreePath  string
-	BackendName   string    // resolved agent backend name (e.g. "claude-code", "codex")
-	StartedAt     time.Time // when the current session started (UTC)
+	// ConversationID ties this run to the others of the same conversation
+	// (the session it resumed, the ones that resume it). Always set.
+	ConversationID string
+	// ResumeSessionID is the agent-side session this run continues ("" for
+	// a fresh conversation). Its transcript is found by ID, not by name.
+	ResumeSessionID string
+	WorktreePath    string
+	BackendName     string    // resolved agent backend name (e.g. "claude-code", "codex")
+	StartedAt       time.Time // when the current session started (UTC)
 	// RunStartedAt is the wall-clock time the autonomous run started (the
 	// rising edge of agentStatus.isRunning for this project). For chained
 	// runs (start-all / wildfire), this is the start time of the FIRST agent
@@ -142,21 +153,33 @@ var ErrSessionRunning = errors.New("session is already running")
 type StartOptions struct {
 	// SessionID (v11) starts the agent as an additional session alongside
 	// the project's primary agent. Empty = the primary agent (v10 behaviour).
-	SessionID        string
-	ProjectID        string
-	ProjectName      string
-	ProjectPath      string
-	ProjectColor     string
-	Mode             Mode
-	WildfirePhase    WildfirePhase
-	TaskNumber       int
-	TaskTitle        string
-	TaskPrompt       string // Simple positional argument: "Implement Task #0001: ..."
+	SessionID     string
+	ProjectID     string
+	ProjectName   string
+	ProjectPath   string
+	ProjectColor  string
+	Mode          Mode
+	WildfirePhase WildfirePhase
+	TaskNumber    int
+	TaskTitle     string
+	TaskPrompt    string // Simple positional argument: "Implement Task #0001: ..."
+	// Agent (v11) is a backend override for a start that has no task to
+	// carry one — a hand-started session in the project's own checkout.
+	// A task's own agent, when set, still wins.
+	Agent            string
 	TaskSystemPrompt string // Full system prompt with task details
 	Rows             int
 	Cols             int
-	Sandbox          string    // "auto" | "seatbelt" | "landlock" | "bwrap" | "none"
-	RunStartedAt     time.Time // Set by the chain-restart path so the next agent inherits the run-window anchor; zero on a fresh run.
+	Sandbox          string // "auto" | "seatbelt" | "landlock" | "bwrap" | "none"
+	// ResumeSessionID (v11) continues an earlier conversation: the agent's
+	// own session ID, as read from a stored transcript. Ignored by backends
+	// that cannot resume.
+	ResumeSessionID string
+	// ConversationID (v11) is the conversation this run belongs to. A
+	// resumed session passes the ID of the conversation it continues; empty
+	// starts a new conversation with a fresh ID.
+	ConversationID string
+	RunStartedAt   time.Time // Set by the chain-restart path so the next agent inherits the run-window anchor; zero on a fresh run.
 }
 
 // ErrAgentBusy is returned when a chat-mode start is refused because it would
@@ -522,8 +545,8 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 			taskModel = t
 		}
 	}
-	var taskAgent string
-	if taskModel != nil {
+	taskAgent := strings.TrimSpace(opts.Agent)
+	if taskModel != nil && strings.TrimSpace(taskModel.Agent) != "" {
 		taskAgent = taskModel.Agent
 	}
 
@@ -614,6 +637,13 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		}
 	}
 
+	// v11 — a hand-started session in the project's own checkout: the chat
+	// context, no worktree, no task; the user's prompt (if any) is the
+	// first message.
+	if opts.Mode == ModeSession && !isTaskScoped && opts.TaskPrompt != "" {
+		taskArgs = append(taskArgs, opts.TaskPrompt)
+	}
+
 	// Wildfire refine/generate phases: run at project root (no worktree)
 	if opts.Mode == ModeWildfire &&
 		(opts.WildfirePhase == WildfirePhaseRefine || opts.WildfirePhase == WildfirePhaseGenerate) {
@@ -637,6 +667,13 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 
 	// Build command via the resolved backend.
 	sessionName := buildSessionName(opts.ProjectName, opts.Mode, opts.WildfirePhase, opts.TaskNumber, opts.TaskTitle)
+	// Sessions in the main checkout have no task to tell them apart, and
+	// they share a folder: without the session ID in the name, two of them
+	// would be indistinguishable to the transcript lookup, and one could be
+	// saved with the other's conversation.
+	if opts.Mode == ModeSession && opts.TaskNumber == 0 && opts.SessionID != "" {
+		sessionName += "-" + opts.SessionID
+	}
 
 	// Deliver the composed system prompt via the backend. For Claude this
 	// is a no-op (the prompt rides the CLI flag); for Codex this materialises
@@ -650,11 +687,20 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	if len(taskArgs) > 0 {
 		initialPrompt = taskArgs[0]
 	}
+	conversationID := opts.ConversationID
+	if conversationID == "" {
+		conversationID = uuid.NewString()
+	}
+	resumeID := opts.ResumeSessionID
+	if _, canResume := be.(backend.Resumer); !canResume {
+		resumeID = ""
+	}
 	built, err := be.BuildCommand(backend.CommandOpts{
-		WorkDir:       workDir,
-		SessionName:   sessionName,
-		SystemPrompt:  composedPrompt,
-		InitialPrompt: initialPrompt,
+		WorkDir:         workDir,
+		SessionName:     sessionName,
+		SystemPrompt:    composedPrompt,
+		InitialPrompt:   initialPrompt,
+		ResumeSessionID: resumeID,
 	})
 	if err != nil {
 		m.mu.Unlock()
@@ -747,23 +793,25 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	}
 
 	ra := &RunningAgent{
-		SessionID:     opts.SessionID,
-		Slot:          slot,
-		ProjectID:     opts.ProjectID,
-		ProjectName:   opts.ProjectName,
-		ProjectPath:   opts.ProjectPath,
-		ProjectColor:  opts.ProjectColor,
-		Mode:          opts.Mode,
-		WildfirePhase: opts.WildfirePhase,
-		TaskNumber:    opts.TaskNumber,
-		TaskTitle:     opts.TaskTitle,
-		SessionName:   sessionName,
-		WorktreePath:  worktreePath,
-		BackendName:   be.Name(),
-		StartedAt:     startedAt,
-		RunStartedAt:  runStartedAt,
-		Process:       proc,
-		Sandbox:       sandbox,
+		SessionID:       opts.SessionID,
+		Slot:            slot,
+		ProjectID:       opts.ProjectID,
+		ProjectName:     opts.ProjectName,
+		ProjectPath:     opts.ProjectPath,
+		ProjectColor:    opts.ProjectColor,
+		Mode:            opts.Mode,
+		WildfirePhase:   opts.WildfirePhase,
+		TaskNumber:      opts.TaskNumber,
+		TaskTitle:       opts.TaskTitle,
+		SessionName:     sessionName,
+		ResumeSessionID: resumeID,
+		ConversationID:  conversationID,
+		WorktreePath:    worktreePath,
+		BackendName:     be.Name(),
+		StartedAt:       startedAt,
+		RunStartedAt:    runStartedAt,
+		Process:         proc,
+		Sandbox:         sandbox,
 	}
 	if isTaskScoped && taskModel != nil {
 		guard := *taskModel
@@ -1290,8 +1338,9 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 	if backendName == "" {
 		backendName = backend.ClaudeBackendName
 	}
-	entry, err := config.WriteLog(
+	entry, err := config.WriteConversationLog(
 		ag.ProjectID,
+		ag.ConversationID,
 		ag.TaskNumber,
 		0, // session number — could track this per-task but 0 is fine for now
 		backendName,
@@ -1305,6 +1354,9 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 		return
 	}
 	config.ProjectLogf(ag.ProjectID, "[session-log] written: %s", entry.LogID)
+	// A finished session changes the sessions-run and tokens-spent rollups.
+	// Deferred so the transcript copy below lands before the next recompute.
+	defer insights.InvalidateProjectCache(ag.ProjectID)
 
 	// Try to find and copy the agent's JSONL transcript
 	workDir := ag.WorktreePath
@@ -1318,6 +1370,19 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 			return
 		}
 		transcriptPath, findErr := be.LocateTranscript(workDir, proc.StartedAt(), ag.SessionName)
+		// A resumed session appends to the transcript of the session it
+		// continues, which is titled after that one — look it up by ID.
+		if r, canResume := be.(backend.Resumer); canResume && ag.ResumeSessionID != "" {
+			if p, pathErr := r.SessionTranscriptPath(workDir, ag.ResumeSessionID); pathErr == nil {
+				// Only when this run wrote to it. The file always exists
+				// (it is restored before a resume); an agent that writes
+				// a resumed run to a new file leaves it untouched, and the
+				// name lookup above has then found the right one.
+				if info, statErr := os.Stat(p); statErr == nil && !info.ModTime().Before(proc.StartedAt()) {
+					transcriptPath, findErr = p, nil
+				}
+			}
+		}
 		if findErr != nil {
 			config.ProjectLogf(ag.ProjectID, "[session-log] No transcript found for session %q: %v", ag.SessionName, findErr)
 		} else {
@@ -1325,6 +1390,13 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 				config.ProjectLogf(ag.ProjectID, "[session-log] Failed to copy transcript for session %q: %v", ag.SessionName, copyErr)
 			} else {
 				config.ProjectLogf(ag.ProjectID, "[session-log] Transcript copied: %s.jsonl", entry.LogID)
+				// Record the session's token usage next to its log, so the
+				// session history and the insights rollup read one small file.
+				// Only this run's responses: a resumed session's transcript
+				// also holds the runs before it.
+				if usage, usageErr := metrics.TranscriptUsageSince(transcriptPath, proc.StartedAt()); usageErr == nil {
+					_ = config.WriteLogUsage(ag.ProjectID, entry.LogID, usage)
+				}
 			}
 		}
 	}

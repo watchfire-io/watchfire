@@ -49,6 +49,9 @@ type GlobalInsights struct {
 	TasksMerged        int `json:"tasks_merged"`
 	TasksViaPR         int `json:"tasks_via_pr"`
 	MetricsMissingCode int `json:"metrics_missing_code"`
+
+	// v11 — sessions run and tokens spent across the fleet (sessions.go).
+	SessionTotals
 }
 
 // GlobalDayBucket — one calendar-day worth of completed-task counts.
@@ -61,6 +64,10 @@ type GlobalDayBucket struct {
 	// v8.0 Inferno — code churn for the day (task 0115).
 	LinesAdded   int `json:"lines_added"`
 	LinesRemoved int `json:"lines_removed"`
+
+	// v11 — sessions that ended on the day and the tokens they used.
+	Sessions int   `json:"sessions"`
+	Tokens   int64 `json:"tokens"`
 }
 
 // GlobalTopProject is one row of the top-projects pill list. Sorted by
@@ -81,6 +88,11 @@ type GlobalTopProject struct {
 	// Merges — completed tasks merged in the window (silent merge or auto-PR),
 	// so the mission-control per-card "shipped" line can show a merge count.
 	Merges int `json:"merges"`
+
+	// v11 — sessions the project ran in the window and the tokens they
+	// used. Rows are ranked by Sessions.
+	Sessions int   `json:"sessions"`
+	Tokens   int64 `json:"tokens"`
 }
 
 // GlobalAgentRow rolls one backend agent across every project in the window.
@@ -97,6 +109,12 @@ type GlobalAgentRow struct {
 	Commits      int `json:"commits"`
 	LinesAdded   int `json:"lines_added"`
 	LinesRemoved int `json:"lines_removed"`
+
+	// v11 — sessions the agent ran. TotalTokensIn / TotalTokensOut above
+	// are summed from those sessions' transcripts.
+	Sessions         int   `json:"sessions"`
+	TokensCacheRead  int64 `json:"tokens_cache_read"`
+	TokensCacheWrite int64 `json:"tokens_cache_write"`
 }
 
 // MaxTopProjects is the *recommended client-side* cap for a rollup pill
@@ -282,7 +300,11 @@ func computeGlobalInsights(windowStart, windowEnd time.Time) (*GlobalInsights, e
 		return m
 	}
 
-	return ComputeGlobalInsightsForTasks(windowStart, windowEnd, index.Projects, tasksFor, colorFor, metricsFor), nil
+	out := ComputeGlobalInsightsForTasks(windowStart, windowEnd, index.Projects, tasksFor, colorFor, metricsFor)
+	ApplyGlobalSessions(out, index.Projects, func(p models.ProjectEntry) []SessionRun {
+		return LoadSessionRuns(p.ProjectID)
+	}, colorFor)
+	return out, nil
 }
 
 func mergeDayBuckets(dayDone, dayFailed, dayLinesAdded, dayLinesRemoved map[string]int) []GlobalDayBucket {

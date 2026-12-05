@@ -36,10 +36,12 @@ const fakeAgentScript = `#!/bin/bash
 # Fake coding agent for Watchfire's end-to-end tests.
 name=""
 prompt=""
+resume=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) name="$2"; shift 2 ;;
     --append-system-prompt) shift 2 ;;
+    --resume) resume="$2"; shift 2 ;;
     --*) shift ;;
     *) prompt="$1"; shift ;;
   esac
@@ -49,7 +51,7 @@ n=$(printf %04d "${WATCHFIRE_TASK_NUMBER:-0}")
 echo "fake-agent up: $name slot=$WATCHFIRE_SESSION_SLOT"
 case "$name" in
   *:session*)
-    echo "session $n slot=$WATCHFIRE_SESSION_SLOT branch=$WATCHFIRE_BRANCH prompt=$prompt" >> "$log"
+    echo "session $n slot=$WATCHFIRE_SESSION_SLOT branch=$WATCHFIRE_BRANCH prompt=$prompt resume=$resume pwd=$PWD" >> "$log"
     echo "from session: $prompt" > "session-$n.txt"
     git add -A && git commit -q -m "session $n work"
     echo "SESSION-READY"
@@ -970,4 +972,105 @@ func TestE2EPullRequestTrackingAndFollowUp(t *testing.T) {
 		!strings.Contains(err.Error(), "no pull request") {
 		t.Errorf("follow-up without a PR: err=%v", err)
 	}
+}
+
+// A session started with workspace "main" works in the project's own
+// checkout: no task, no branch, no worktree. It runs next to the primary
+// agent, is reported as an interactive session in the main workspace, and
+// leaves nothing waiting for a finish action when stopped.
+func TestE2EMainCheckoutSession(t *testing.T) {
+	e := newE2E(t)
+	id, dir := e.project("main-session", nil, false)
+
+	if _, err := e.agents.StartAgent(e.ctx(), &pb.StartAgentRequest{ProjectId: id, Mode: "chat"}); err != nil {
+		t.Fatalf("StartAgent(chat): %v", err)
+	}
+
+	if _, err := e.sessions.StartSession(e.ctx(), &pb.StartSessionRequest{ProjectId: id, Workspace: "main", Finish: models.FinishPR}); err == nil {
+		t.Errorf("a main-checkout session accepted a finish action")
+	}
+	if _, err := e.sessions.StartSession(e.ctx(), &pb.StartSessionRequest{ProjectId: id, Workspace: "elsewhere"}); err == nil {
+		t.Errorf("an unknown workspace was accepted")
+	}
+
+	sess, err := e.sessions.StartSession(e.ctx(), &pb.StartSessionRequest{ProjectId: id, Workspace: "main", Prompt: "Tidy the readme"})
+	if err != nil {
+		t.Fatalf("StartSession(main): %v", err)
+	}
+	if sess.SessionId == "" || !sess.IsRunning || sess.Mode != "session" {
+		t.Fatalf("session = %+v", sess)
+	}
+	if sess.Workspace != SessionWorkspaceMain || !sess.Interactive {
+		t.Errorf("workspace = %q interactive = %v, want main / true", sess.Workspace, sess.Interactive)
+	}
+	if sess.TaskNumber != 0 || sess.Branch != "" || sess.WorktreePath != "" || sess.FinishAction != "" {
+		t.Errorf("a main-checkout session got a task or workspace: %+v", sess)
+	}
+	if sess.Title != "Tidy the readme" {
+		t.Errorf("title = %q, want the prompt's first line", sess.Title)
+	}
+
+	// It works in the project directory itself, with the prompt as its
+	// first message.
+	e.waitFor("the session to work in the checkout", 20*time.Second, func() bool {
+		return fileExists(filepath.Join(dir, "session-0000.txt"))
+	})
+	data, _ := os.ReadFile(filepath.Join(dir, "session-0000.txt"))
+	if !strings.Contains(string(data), "Tidy the readme") {
+		t.Errorf("session did not receive its prompt: %q", data)
+	}
+
+	// The primary chat was not displaced, and both are listed with their
+	// workspace and type.
+	primary, _ := e.agents.GetAgentStatus(e.ctx(), &pb.ProjectId{ProjectId: id})
+	if !primary.IsRunning || primary.Mode != "chat" {
+		t.Fatalf("primary agent = %+v, want chat still running", primary)
+	}
+	var sawChat, sawSession bool
+	for _, s := range e.sessionsOf(id) {
+		switch s.SessionId {
+		case "":
+			sawChat = s.Workspace == SessionWorkspaceMain && s.Interactive
+		case sess.SessionId:
+			sawSession = s.Workspace == SessionWorkspaceMain && s.Interactive
+		}
+	}
+	if !sawChat || !sawSession {
+		t.Errorf("listing: chat ok=%v session ok=%v, want both interactive in main", sawChat, sawSession)
+	}
+
+	// The Telegram seam sees the same list, and refuses to stop the
+	// project's main agent through /session stop.
+	tg := &telegramSessionController{svc: e.srv.sessions}
+	infos, err := tg.ListSessions(id)
+	if err != nil || len(infos) != 2 {
+		t.Fatalf("telegram ListSessions = %+v, %v; want 2 sessions", infos, err)
+	}
+	for _, info := range infos {
+		if !info.Interactive || info.Workspace != SessionWorkspaceMain || !info.Running {
+			t.Errorf("telegram session info = %+v, want a running interactive session in main", info)
+		}
+	}
+	if _, err := tg.StopSession(id, int(primary.Slot)); err == nil || !strings.Contains(err.Error(), "/stop") {
+		t.Errorf("stopping the main agent's slot through the session seam: err = %v", err)
+	}
+	if _, err := tg.StopSession(id, 15); err == nil {
+		t.Errorf("stopping an empty slot succeeded")
+	}
+
+	// No task was recorded, so nothing waits for a finish action afterwards.
+	if tasks, _ := config.LoadActiveTasks(dir); len(tasks) != 0 {
+		t.Errorf("a main-checkout session recorded %d task(s)", len(tasks))
+	}
+	if stopped, err := tg.StopSession(id, int(sess.Slot)); err != nil || stopped.SessionID != sess.SessionId {
+		t.Fatalf("telegram StopSession = %+v, %v", stopped, err)
+	}
+	e.waitFor("the session to be gone", 20*time.Second, func() bool {
+		for _, s := range e.sessionsOf(id) {
+			if s.SessionId == sess.SessionId || s.State == SessionStateReadyToFinish {
+				return false
+			}
+		}
+		return true
+	})
 }

@@ -5,11 +5,12 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
-func renderHeader(project *pb.Project, leftTab, rightTab int, agentStatus *pb.AgentStatus, gitInfo *pb.GitInfo, width int, textSelectMode bool, trashMode bool) string {
+func renderHeader(project *pb.Project, leftTab int, agentStatus *pb.AgentStatus, gitInfo *pb.GitInfo, width int, textSelectMode bool, trashMode bool) string {
 	// Project dot and name
 	projectName := "Watchfire"
 	projectColor := "#888888"
@@ -34,41 +35,54 @@ func renderHeader(project *pb.Project, leftTab, rightTab int, agentStatus *pb.Ag
 			Render(" text-select ")
 	}
 
-	// Git info
-	gitStr := ""
-	if gitInfo != nil && gitInfo.CurrentBranch != "" {
-		branch := lipgloss.NewStyle().Foreground(colorDim).Render(gitInfo.CurrentBranch)
-		if gitInfo.IsDirty {
-			branch += lipgloss.NewStyle().Foreground(colorYellow).Render(" ✱")
+	// Tabs, in display order. Trash mode appends a "· Trash" suffix to the
+	// Tasks tab so the active filter is visible in the tab bar even before
+	// the status-bar banner is read.
+	labels := make([]string, len(leftTabOrder))
+	active := 0
+	for i, tab := range leftTabOrder {
+		labels[i] = leftTabLabel(tab)
+		if tab == tabTasks && trashMode {
+			labels[i] += " · Trash"
 		}
-		gitStr = "  " + branch
+		if tab == leftTab {
+			active = i
+		}
 	}
-
-	// Left tabs — trash mode appends a "· Trash" suffix to the Tasks tab
-	// so the active filter is visible in the tab bar even before the
-	// status-bar banner is read.
-	tasksLabel := "Tasks"
-	if trashMode {
-		tasksLabel = "Tasks · Trash"
-	}
-	leftTabs := renderTabs([]string{tasksLabel, "Definition", "Settings"}, leftTab)
-
-	// Right tabs
-	rightTabs := renderTabs([]string{"Chat", "Logs"}, rightTab)
-
-	// Agent badge
+	tabs := renderTabs(labels, active)
 	badge := renderAgentBadge(agentStatus)
 
-	// Layout: dot name [chip] gitStr  leftTabs    rightTabs  badge
-	left := fmt.Sprintf(" %s %s%s%s  %s", dot, name, chip, gitStr, leftTabs)
-	right := fmt.Sprintf("%s  %s ", rightTabs, badge)
+	// Layout: dot name [chip]  tabs  branch        badge
+	//
+	// The header is exactly one line. A line that wraps makes the whole
+	// view one row too tall and scrolls the tab bar off the screen, so the
+	// branch name — the only part of unbounded length — takes what is left
+	// and is cut to fit.
+	left := fmt.Sprintf(" %s %s%s  %s", dot, name, chip, tabs)
+	right := badge + " "
+	room := width - lipgloss.Width(left) - lipgloss.Width(right) - 1
+	if gitInfo != nil && gitInfo.CurrentBranch != "" && room > 8 {
+		mark := ""
+		if gitInfo.IsDirty {
+			mark = " ✱"
+		}
+		branch := ansi.Truncate(gitInfo.CurrentBranch, room-4-len([]rune(mark)), "…")
+		git := lipgloss.NewStyle().Foreground(colorDim).Render(branch)
+		if mark != "" {
+			git += lipgloss.NewStyle().Foreground(colorYellow).Render(mark)
+		}
+		left += "  " + git
+	}
 
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
 		gap = 1
 	}
-
-	return headerStyle.Width(width).Render(left + strings.Repeat(" ", gap) + right)
+	line := left + strings.Repeat(" ", gap) + right
+	if width > 0 {
+		line = ansi.Truncate(line, width, "")
+	}
+	return headerStyle.Width(width).MaxHeight(1).Render(line)
 }
 
 func renderTabs(tabs []string, active int) string {

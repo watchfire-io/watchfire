@@ -35,7 +35,7 @@ interface AgentState {
   // "previous removed from m.agents" and "new agent inserted" where
   // GetAgentStatus legitimately returns {isRunning:false}. A fetchStatus
   // landing in that window would flip our cached status to false,
-  // ChatTab would auto-restart `chat`, and that racing startAgent would
+  // SessionTerminal would auto-restart `chat`, and that racing startAgent would
   // immediately kill the just-spawned generate-tasks / start-all /
   // wildfire / generate-definition agent — the user observes "only chat
   // ever starts". The flag short-circuits fetchStatus during this window.
@@ -100,7 +100,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     // Skip while a startAgent is in flight (#0104). The daemon's atomic
     // kill+restart has a small window where m.agents[projectId] is empty;
     // a fetchStatus landing there returns {isRunning:false}, which would
-    // make ChatTab auto-restart `chat` and race-kill the just-spawned
+    // make SessionTerminal auto-restart `chat` and race-kill the just-spawned
     // special-mode agent. The flag is cleared by startAgent's finally,
     // so an RPC failure (e.g. the daemon's 10 s polling timeout) still
     // unblocks subsequent polls — they then drive the normal "agent is
@@ -134,7 +134,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       // means a real transport error — a network blip or gRPC-Web framing
       // hiccup while the daemon is busy streaming raw output to the same
       // client. Preserve the last-known status: fabricating isRunning=false
-      // is what made ChatTab auto-restart healthy chat agents in v7.0.0,
+      // is what made SessionTerminal auto-restart healthy chat agents in v7.0.0,
       // cascading into [Agent stopped] floods and line-stepping in the
       // chat xterm (#0101).
     }
@@ -144,7 +144,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     // v11 — a newSession start runs ALONGSIDE the primary agent: nothing is
     // killed, so the kill+restart guard is not needed, and the returned
     // status describes the new session — it must never be cached as the
-    // primary agent's status (ChatTab's auto-start and the terminal read
+    // primary agent's status (SessionTerminal's auto-start and the terminal read
     // `statuses[projectId]` as "the primary agent").
     if (opts.newSession) {
       const client = getAgentClient()

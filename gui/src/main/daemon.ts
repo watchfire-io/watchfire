@@ -73,7 +73,24 @@ export async function ensureDaemon(): Promise<DaemonInfo> {
   throw new Error('Daemon failed to start within timeout')
 }
 
+const DAEMON_BINARY = process.platform === 'win32' ? 'watchfired.exe' : 'watchfired'
+
 function findDaemonBinary(): string | null {
+  // 0. Dev mode: prefer this checkout's own build. Otherwise a released
+  // daemon on PATH is started in its place, and the app under development
+  // talks to an older daemon ("daemon is older than this app").
+  if (!app.isPackaged) {
+    const candidates = [
+      resolve(process.cwd(), '..', 'build', DAEMON_BINARY),
+      resolve(process.cwd(), 'build', DAEMON_BINARY),
+      resolve(app.getAppPath(), '..', 'build', DAEMON_BINARY),
+      resolve(app.getAppPath(), '..', '..', 'build', DAEMON_BINARY)
+    ]
+    for (const c of candidates) {
+      if (existsSync(c)) return c
+    }
+  }
+
   // 1. Try PATH
   try {
     const p = execSync('which watchfired', { encoding: 'utf-8' }).trim()

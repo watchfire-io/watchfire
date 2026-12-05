@@ -212,3 +212,94 @@ describe('presentation', () => {
     assert.equal(sessionListsEqual([lane], [{ ...lane, issue: { issueType: 'input_required', message: '' } }]), false)
   })
 })
+
+// --- The project Sessions tab: two kinds of session, two workspaces --------
+
+import {
+  groupSessions,
+  isInteractiveSession,
+  isSelectedSessionRow,
+  sessionRowActions,
+  sessionWorkspace,
+  sessionsTabBadge,
+  workspaceLabel
+} from './sessions.ts'
+
+describe('Sessions tab', () => {
+  const wildfire = sess({ mode: 'wildfire', title: 'Wildfire', slot: 1 })
+  const mainHand = sess({ sessionId: 's-main', mode: 'session', title: 'Tidy readme', slot: 2, workspace: 'main', interactive: true })
+  const worktreeHand = { ...hand, workspace: 'worktree', interactive: true, branch: 'watchfire/9-explore' }
+
+  test('interactive = chat and hand-started; automated = everything else', () => {
+    assert.equal(isInteractiveSession(primaryChat), true)
+    assert.equal(isInteractiveSession(hand), true)
+    assert.equal(isInteractiveSession(mainHand), true)
+    assert.equal(isInteractiveSession(stoppedHand), true)
+    assert.equal(isInteractiveSession(wildfire), false)
+    assert.equal(isInteractiveSession(primaryTask), false)
+    assert.equal(isInteractiveSession(lane), false)
+    assert.equal(isInteractiveSession(waitingTask), false)
+    // The daemon's word wins over the fallback.
+    assert.equal(isInteractiveSession(sess({ mode: 'future-mode', interactive: true })), true)
+  })
+
+  test('workspace: the daemon field, else worktree when there is a branch or path', () => {
+    assert.equal(sessionWorkspace(mainHand), 'main')
+    assert.equal(sessionWorkspace(worktreeHand), 'worktree')
+    assert.equal(sessionWorkspace(primaryChat), 'main')
+    assert.equal(sessionWorkspace(sess({ mode: 'task', taskNumber: 3, worktreePath: '/p/.watchfire/worktrees/0003' })), 'worktree')
+    assert.equal(sessionWorkspace(waitingTask), 'worktree')
+    assert.equal(workspaceLabel(mainHand), 'main checkout')
+    // A main-checkout session is on the checkout's current branch.
+    assert.equal(workspaceLabel(mainHand, 'feature/x'), 'feature/x')
+    assert.equal(workspaceLabel(worktreeHand, 'feature/x'), 'watchfire/9-explore')
+    assert.equal(workspaceLabel(worktreeHand), 'watchfire/9-explore')
+    assert.equal(workspaceLabel(waitingTask), 'worktree')
+  })
+
+  test('nothing is hidden: the project chat leads the interactive group', () => {
+    const g = groupSessions([hand, waitingTask, lane, primaryChat, stoppedHand, mainHand])
+    assert.deepEqual(g.interactive.map((s) => s.title), ['Chat', 'Explore', 'Tidy readme', 'Stopped'])
+    assert.deepEqual(g.automated.map((s) => s.title), ['Lane', 'Done work'])
+    assert.deepEqual(groupSessions(undefined), { interactive: [], automated: [] })
+  })
+
+  test('wildfire in the primary slot is an automated session, first in its group', () => {
+    const g = groupSessions([needsYou, wildfire, hand])
+    assert.deepEqual(g.automated.map((s) => s.mode), ['wildfire', 'task'])
+    assert.deepEqual(g.interactive, [hand])
+  })
+
+  test('tab badge counts everything but the idle project chat', () => {
+    assert.deepEqual(sessionsTabBadge([primaryChat]), { count: 0, attention: false })
+    assert.deepEqual(sessionsTabBadge([primaryChat, hand, waitingTask]), { count: 2, attention: false })
+    assert.deepEqual(sessionsTabBadge([wildfire, needsYou]), { count: 2, attention: true })
+    assert.deepEqual(sessionsTabBadge(undefined), { count: 0, attention: false })
+  })
+
+  test('the project chat has no Stop on its row; other sessions keep theirs', () => {
+    assert.equal(sessionRowActions(primaryChat).stop, false)
+    assert.equal(sessionRowActions(wildfire).stop, true)
+    assert.equal(sessionRowActions(mainHand).stop, true)
+    // A main-checkout session has no task, so nothing to finish or resume.
+    assert.deepEqual(sessionRowActions(mainHand), { attach: true, stop: true, resume: false, finish: false })
+    assert.deepEqual(sessionRowActions(hand), sessionActions(hand))
+  })
+
+  test('one highlighted row: the attached session, or the selected waiting work', () => {
+    assert.equal(isSelectedSessionRow(primaryChat, '', 0), true)
+    assert.equal(isSelectedSessionRow(hand, '', 0), false)
+    assert.equal(isSelectedSessionRow(hand, 's-hand', 0), true)
+    assert.equal(isSelectedSessionRow(primaryChat, 's-hand', 0), false)
+    // Waiting work selected: it is highlighted, the primary row is not.
+    assert.equal(isSelectedSessionRow(waitingTask, '', 7), true)
+    assert.equal(isSelectedSessionRow(primaryChat, '', 7), false)
+    assert.equal(isSelectedSessionRow(stoppedHand, '', 7), false)
+  })
+
+  test('a workspace or type change is a content change for the poll', () => {
+    assert.equal(sessionListsEqual([mainHand], [{ ...mainHand }]), true)
+    assert.equal(sessionListsEqual([mainHand], [{ ...mainHand, workspace: 'worktree' }]), false)
+    assert.equal(sessionListsEqual([mainHand], [{ ...mainHand, interactive: false }]), false)
+  })
+})

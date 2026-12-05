@@ -90,6 +90,7 @@ func prModel(t *testing.T, apiLevel int32, tasks []*pb.Task) *Model {
 	m := v11TestModel(t, apiLevel)
 	m.tasks = tasks
 	m.taskList.SetTasks(tasks)
+	m.sessList().SetTasks(tasks)
 	return m
 }
 
@@ -154,7 +155,7 @@ func TestFollowUpKeyOnlyOnOpenOrDraftPR(t *testing.T) {
 }
 
 func TestPullRequestHintsOnlyWhenTheyApply(t *testing.T) {
-	bar := func(m *Model) string { return stripANSI(getKeyHints(m)) }
+	bar := func(m *Model) string { return stripANSI(getKeyHints(m, m.width-30)) }
 
 	m := prModel(t, 11, prTasks())
 	m.width = 400 // wide enough that no hint is dropped for space
@@ -241,7 +242,8 @@ func TestFollowUpSessionRowAndFinishMenu(t *testing.T) {
 
 	m := prModel(t, 11, tasks)
 	m.applySessions(SessionsLoadedMsg{Sessions: []*pb.Session{followUp, scratch}, Seq: 1})
-	out := renderRow(t, m.taskList, 110)
+	m.sessList().SetHeight(20)
+	out := stripANSI(m.sessList().View(110))
 	if !strings.Contains(out, "#0020 Follow-up: fix lint  ↳ follow-up to #0007 · codex · slot 2") {
 		t.Fatalf("follow-up row should name the original task:\n%s", out)
 	}

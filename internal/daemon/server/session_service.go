@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/watchfire-io/watchfire/internal/analytics"
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent"
+	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
 	"github.com/watchfire-io/watchfire/internal/daemon/notify"
 	"github.com/watchfire-io/watchfire/internal/daemon/task"
 	"github.com/watchfire-io/watchfire/internal/daemon/watcher"
@@ -28,6 +31,19 @@ const (
 	SessionStateNeedsInput    = "needs_input"
 	SessionStateReadyToFinish = "ready_to_finish"
 )
+
+// Where a session works.
+const (
+	SessionWorkspaceMain     = "main"     // the project's own checkout
+	SessionWorkspaceWorktree = "worktree" // its own branch and worktree
+)
+
+// sessionInteractive reports whether a person chats with an agent in this
+// mode (chat, a hand-started session) as opposed to an automated run (a
+// task, run-all, wildfire, the generate modes).
+func sessionInteractive(mode agent.Mode) bool {
+	return mode == agent.ModeChat || mode == agent.ModeSession
+}
 
 // MaxSessionsPerProject bounds how many agents one project may run at once
 // (primary agent, run-all lanes and hand-started sessions together). It is
@@ -107,6 +123,8 @@ func (s *sessionService) projectSessions(projectID, projectPath string) []*pb.Se
 			Title:        t.Title,
 			Kind:         t.Kind,
 			State:        SessionStateReadyToFinish,
+			Workspace:    SessionWorkspaceWorktree,
+			Interactive:  t.IsSession(),
 			Branch:       ws.Branch,
 			WorktreePath: ws.Path,
 			Agent:        t.Agent,
@@ -146,6 +164,13 @@ func runningSession(ra *agent.RunningAgent, proj *models.Project, projectPath st
 		Agent:         ra.BackendName,
 		WildfirePhase: string(ra.WildfirePhase),
 		IsRunning:     true,
+		Workspace:     SessionWorkspaceMain,
+		Interactive:   sessionInteractive(ra.Mode),
+
+		ConversationId: ra.ConversationID,
+	}
+	if ra.WorktreePath != "" {
+		sess.Workspace = SessionWorkspaceWorktree
 	}
 	if !ra.StartedAt.IsZero() {
 		sess.StartedAt = timestamppb.New(ra.StartedAt)
@@ -205,9 +230,16 @@ func sessionTitle(prompt string) string {
 	return line
 }
 
-// StartSession starts an agent in its own worktree, alongside whatever
-// else the project is running. With task_number it resumes the stopped
-// session behind that task; otherwise it records a new session task.
+// StartSession starts an agent alongside whatever else the project is
+// running. By default it works in its own worktree: with task_number it
+// resumes the stopped session behind that task, otherwise it records a new
+// session task. With workspace "main" it works in the project's own
+// checkout instead — no task, no branch, nothing to finish.
+//
+// base_ref picks the branch a new worktree session starts from.
+// resume_log_id continues the conversation of a past session: it runs where
+// that session ran — the main checkout, or the worktree of a session that
+// is still waiting — and the agent picks its own transcript back up.
 func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionRequest) (*pb.Session, error) {
 	index, err := config.LoadProjectsIndex()
 	if err != nil {
@@ -228,10 +260,75 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 		return nil, fmt.Errorf("project already has %d sessions running (limit %d)", n, MaxSessionsPerProject)
 	}
 
-	var t *models.Task
 	prompt := strings.TrimSpace(req.Prompt)
-	if req.TaskNumber > 0 {
-		t, err = s.tasks.GetTask(entry.Path, int(req.TaskNumber))
+	baseRef := strings.TrimSpace(req.BaseRef)
+
+	// Continue a past conversation: where it ran decides where this runs.
+	var resume *sessionResume
+	taskNumber := int(req.TaskNumber)
+	if req.ResumeLogId != "" {
+		if baseRef != "" {
+			return nil, fmt.Errorf("a resumed session continues where it ran — it cannot start from another branch")
+		}
+		resume, err = resolveResume(req.ProjectId, req.ResumeLogId)
+		if err != nil {
+			return nil, err
+		}
+		// One live session per conversation: two agents resuming the same
+		// one would write over each other's transcript.
+		for _, ra := range s.manager.ListProjectAgents(req.ProjectId) {
+			if resume.Conversation != "" && ra.ConversationID == resume.Conversation ||
+				ra.ResumeSessionID == resume.SessionID {
+				return nil, fmt.Errorf("that conversation is already live in a running session")
+			}
+		}
+		if samePath(resume.WorkDir, entry.Path) {
+			if req.Finish != "" {
+				return nil, fmt.Errorf("this session ran in the main checkout, which has no branch to finish — leave the finish action empty")
+			}
+			if err := resume.prepare(); err != nil {
+				return nil, err
+			}
+			return s.startMainSession(req, entry.Path, proj, prompt, resume)
+		}
+		owner := taskForWorktree(entry.Path, resume.WorkDir)
+		switch {
+		case owner == nil:
+			return nil, fmt.Errorf("the worktree this session ran in is gone (%s), so its conversation cannot be continued", resume.WorkDir)
+		case !owner.IsSession():
+			return nil, fmt.Errorf("this was an automated run of task #%04d — its conversation cannot be continued, only read", owner.TaskNumber)
+		case taskNumber > 0 && taskNumber != owner.TaskNumber:
+			return nil, fmt.Errorf("that conversation belongs to session #%04d, not #%04d", owner.TaskNumber, taskNumber)
+		}
+		taskNumber = owner.TaskNumber
+	}
+
+	switch req.Workspace {
+	case "", SessionWorkspaceWorktree:
+	case SessionWorkspaceMain:
+		if resume != nil {
+			return nil, fmt.Errorf("that session ran in a worktree, not in the main checkout")
+		}
+		if req.TaskNumber > 0 {
+			return nil, fmt.Errorf("a session in the main checkout has no task to resume")
+		}
+		if req.Finish != "" {
+			return nil, fmt.Errorf("a session in the main checkout has no branch to finish — leave the finish action empty")
+		}
+		if baseRef != "" {
+			return nil, fmt.Errorf("a session in the main checkout works on the branch that is checked out — it cannot start from another one")
+		}
+		return s.startMainSession(req, entry.Path, proj, prompt, nil)
+	default:
+		return nil, fmt.Errorf("unknown workspace %q (want %q or %q)", req.Workspace, SessionWorkspaceMain, SessionWorkspaceWorktree)
+	}
+
+	var t *models.Task
+	if taskNumber > 0 {
+		if baseRef != "" {
+			return nil, fmt.Errorf("session #%04d already has its branch — it cannot start from another one", taskNumber)
+		}
+		t, err = s.tasks.GetTask(entry.Path, taskNumber)
 		if err != nil {
 			return nil, err
 		}
@@ -244,18 +341,47 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 		if _, running := s.manager.FindAgentForTask(req.ProjectId, t.TaskNumber); running {
 			return nil, fmt.Errorf("session #%04d is already running", t.TaskNumber)
 		}
+		// Resuming a stopped session picks its last conversation back up
+		// when there is one to find; otherwise the agent starts fresh in
+		// the same worktree, as before.
+		if resume == nil {
+			resume = latestResumeForTask(req.ProjectId, t)
+		}
+		// A conversation can only be continued by the agent that had it.
+		if resume != nil {
+			if runs := sessionBackendName(proj, t); runs != resume.Agent {
+				if req.ResumeLogId != "" {
+					return nil, fmt.Errorf("that conversation was with %s, but session #%04d now runs %s — it cannot be continued", resume.Agent, t.TaskNumber, runs)
+				}
+				resume = nil
+			}
+		}
+		if resume != nil {
+			if prepErr := resume.prepare(); prepErr != nil {
+				if req.ResumeLogId != "" {
+					return nil, prepErr
+				}
+				resume = nil
+			}
+		}
 	} else {
+		if baseRef != "" {
+			if refErr := agent.CheckBaseRef(entry.Path, baseRef); refErr != nil {
+				return nil, refErr
+			}
+		}
 		title := strings.TrimSpace(req.Title)
 		if title == "" {
 			title = sessionTitle(prompt)
 		}
 		t, err = s.tasks.CreateTask(entry.Path, task.CreateOptions{
-			Title:  title,
-			Prompt: prompt,
-			Agent:  req.Agent,
-			Status: string(models.TaskStatusReady),
-			Kind:   models.TaskKindSession,
-			Finish: req.Finish,
+			Title:   title,
+			Prompt:  prompt,
+			Agent:   req.Agent,
+			Status:  string(models.TaskStatusReady),
+			Kind:    models.TaskKindSession,
+			Finish:  req.Finish,
+			BaseRef: baseRef,
 		})
 		if err != nil {
 			return nil, err
@@ -277,8 +403,18 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 		Rows:         int(req.Rows),
 		Cols:         int(req.Cols),
 		Sandbox:      resolveSandbox(req.Sandbox, proj),
+
+		ResumeSessionID: resume.sessionID(),
+		ConversationID:  resume.conversationID(),
 	})
 	if err != nil {
+		// A session that never started must not leave its task behind as
+		// a ready session with no agent — each retry would add another.
+		// Moved to the trash rather than removed: nothing is lost if a
+		// worktree did get made.
+		if taskNumber == 0 {
+			_, _ = s.tasks.DeleteTask(entry.Path, t.TaskNumber)
+		}
 		return nil, err
 	}
 	if s.watcher != nil {
@@ -289,6 +425,57 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 		t = fresh
 	}
 	return runningSession(running, proj, entry.Path, t), nil
+}
+
+// startMainSession starts a hand-started session in the project's own
+// checkout: an additional agent with the chat context, working on whatever
+// branch is checked out. Nothing is recorded — like chat, it is gone once
+// stopped, and its edits are simply in the checkout.
+func (s *sessionService) startMainSession(req *pb.StartSessionRequest, projectPath string, proj *models.Project, prompt string, resume *sessionResume) (*pb.Session, error) {
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = sessionTitle(prompt)
+	}
+	agentName := req.Agent
+	if resume != nil {
+		// A conversation can only be continued by the agent that had it.
+		agentName = resume.Agent
+		if strings.TrimSpace(req.Title) == "" && prompt == "" {
+			// Named after what it continues: "Chat (resumed)".
+			title = "Session (resumed)"
+			if resume.Mode == string(agent.ModeChat) {
+				title = "Chat (resumed)"
+			}
+		}
+	}
+	analytics.Track("session_started", posthog.NewProperties().
+		Set("origin", req.GetMeta().GetOrigin()).
+		Set("workspace", SessionWorkspaceMain))
+
+	running, err := s.manager.StartAgent(agent.StartOptions{
+		SessionID:    agent.NewSessionID(),
+		ProjectID:    req.ProjectId,
+		ProjectName:  proj.Name,
+		ProjectPath:  projectPath,
+		ProjectColor: proj.Color,
+		Mode:         agent.ModeSession,
+		TaskTitle:    title,
+		TaskPrompt:   prompt,
+		Agent:        agentName,
+		Rows:         int(req.Rows),
+		Cols:         int(req.Cols),
+		Sandbox:      resolveSandbox(req.Sandbox, proj),
+
+		ResumeSessionID: resume.sessionID(),
+		ConversationID:  resume.conversationID(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if s.watcher != nil {
+		_ = s.watcher.WatchProject(req.ProjectId, projectPath)
+	}
+	return runningSession(running, proj, projectPath, nil), nil
 }
 
 // StopSession stops one session's agent. Its worktree and branch are kept;
@@ -364,3 +551,159 @@ func (s *sessionService) FinishSession(_ context.Context, req *pb.FinishSessionR
 // prRefreshAfterPush gives GitHub a moment to register a push before the
 // pull request is re-read.
 var prRefreshAfterPush = 10 * time.Second
+
+// sessionResume is a past conversation an agent can pick back up: the
+// agent's own session ID, where it ran, and the transcript Watchfire kept.
+type sessionResume struct {
+	SessionID  string
+	WorkDir    string
+	Agent      string
+	Transcript string
+	// Conversation is the conversation the resumed log belongs to; the new
+	// run joins it. Mode is the mode of the session being continued.
+	Conversation string
+	Mode         string
+	resumer      backend.Resumer
+}
+
+// conversationID is nil-safe: no resume means a new conversation.
+func (r *sessionResume) conversationID() string {
+	if r == nil {
+		return ""
+	}
+	return r.Conversation
+}
+
+// sessionID is nil-safe: no resume means a fresh conversation.
+func (r *sessionResume) sessionID() string {
+	if r == nil {
+		return ""
+	}
+	return r.SessionID
+}
+
+// prepare makes sure the agent can still find the conversation, restoring
+// the stored transcript when the agent has pruned its own copy.
+func (r *sessionResume) prepare() error {
+	if err := r.resumer.EnsureResumable(r.WorkDir, r.SessionID, r.Transcript); err != nil {
+		return fmt.Errorf("could not restore the conversation for the agent: %w", err)
+	}
+	return nil
+}
+
+// resolveResume reads what is needed to continue the session behind a log.
+func resolveResume(projectID, logID string) (*sessionResume, error) {
+	if logID != filepath.Base(logID) || strings.HasPrefix(logID, ".") {
+		return nil, fmt.Errorf("invalid log id %q", logID)
+	}
+	entry, _, err := config.ReadLog(projectID, logID)
+	if err != nil {
+		return nil, err
+	}
+	agentName := entry.Agent
+	if agentName == "" {
+		agentName = backend.ClaudeBackendName
+	}
+	be, ok := backend.Get(agentName)
+	if !ok {
+		return nil, fmt.Errorf("agent %q is not available, so its session cannot be resumed", agentName)
+	}
+	resumer, ok := be.(backend.Resumer)
+	if !ok {
+		return nil, fmt.Errorf("%s sessions cannot be resumed yet — the transcript is read-only", be.DisplayName())
+	}
+	transcript, err := config.LogTranscriptPath(projectID, logID)
+	if err != nil {
+		return nil, err
+	}
+	if _, statErr := os.Stat(transcript); statErr != nil {
+		return nil, fmt.Errorf("this session left no transcript, so there is no conversation to continue")
+	}
+	sessionID, workDir, err := resumer.ResumeInfo(transcript)
+	if err != nil {
+		return nil, fmt.Errorf("this session cannot be resumed: %w", err)
+	}
+	if info, statErr := os.Stat(workDir); statErr != nil || !info.IsDir() {
+		return nil, fmt.Errorf("the folder this session ran in is gone (%s), so its conversation cannot be continued", workDir)
+	}
+	conversation, _ := config.LogConversationID(projectID, logID)
+	return &sessionResume{
+		Conversation: conversation,
+		Mode:         entry.Mode,
+		SessionID:    sessionID,
+		WorkDir:      workDir,
+		Agent:        agentName,
+		Transcript:   transcript,
+		resumer:      resumer,
+	}, nil
+}
+
+// latestResumeForTask finds the most recent conversation a stopped session
+// had in its worktree. Nil when there is none to continue — the caller then
+// starts the agent fresh.
+func latestResumeForTask(projectID string, t *models.Task) *sessionResume {
+	if t == nil || t.WorktreePath == "" {
+		return nil
+	}
+	logs, err := config.ListLogs(projectID)
+	if err != nil {
+		return nil
+	}
+	var newest *models.LogEntry
+	for _, l := range logs {
+		if l == nil || l.TaskNumber != t.TaskNumber || !l.HasTranscript {
+			continue
+		}
+		if newest == nil || l.StartedAt > newest.StartedAt {
+			newest = l
+		}
+	}
+	if newest == nil {
+		return nil
+	}
+	r, err := resolveResume(projectID, newest.LogID)
+	if err != nil || !samePath(r.WorkDir, t.WorktreePath) {
+		return nil
+	}
+	return r
+}
+
+// sessionBackendName is the backend a session task will run with: the
+// task's own agent, else the project's, else the built-in default.
+func sessionBackendName(proj *models.Project, t *models.Task) string {
+	if t != nil && strings.TrimSpace(t.Agent) != "" {
+		return strings.TrimSpace(t.Agent)
+	}
+	if proj != nil && strings.TrimSpace(proj.DefaultAgent) != "" {
+		return strings.TrimSpace(proj.DefaultAgent)
+	}
+	return backend.ClaudeBackendName
+}
+
+// taskForWorktree returns the task whose worktree is dir, or nil.
+func taskForWorktree(projectPath, dir string) *models.Task {
+	tasks, err := config.LoadAllTasks(projectPath)
+	if err != nil {
+		return nil
+	}
+	for _, t := range tasks {
+		if t != nil && t.WorktreePath != "" && samePath(t.WorktreePath, dir) {
+			return t
+		}
+	}
+	return nil
+}
+
+// samePath compares two directories, seeing through symlinks (macOS reports
+// /var/… and /private/var/… for the same folder).
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}

@@ -42,6 +42,7 @@ type CreateOptions struct {
 	Finish             string             // v11 — per-task finish action override
 	Source             *models.TaskSource // v11 — import origin
 	Branch             string             // v11 — existing branch to work on (PR follow-up)
+	BaseRef            string             // v11 — ref the task's new branch starts from
 	FollowUpOf         int                // v11 — task whose PR this session follows up on
 }
 
@@ -166,6 +167,7 @@ func (m *Manager) CreateTask(projectPath string, opts CreateOptions) (*models.Ta
 	task.Kind = opts.Kind
 	task.Source = opts.Source
 	task.Branch = opts.Branch
+	task.BaseRef = strings.TrimSpace(opts.BaseRef)
 	task.FollowUpOf = opts.FollowUpOf
 
 	// Set position. Default: append to the bottom of the work queue

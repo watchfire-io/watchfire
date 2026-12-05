@@ -11,7 +11,7 @@ import { MAX_LANES, clampLanes, defaultLanes, runAllParallel, showLanesControl }
 // Wildfire is intentionally absent here: it keeps its dedicated, confirm-gated
 // control (WildfireControl) because it is autonomous and spends tokens
 // unattended. Since v10 Torch (task 0148) that control is rendered directly
-// before this one in the chat toolbar, so Wildfire leads the mode cluster.
+// before this one in the Sessions tab toolbar, so Wildfire leads the mode cluster.
 type Mode = 'generate-definition' | 'generate-tasks' | 'start-all'
 
 const MODES: { mode: Mode; label: string; icon: typeof Sparkles; title: string }[] = [

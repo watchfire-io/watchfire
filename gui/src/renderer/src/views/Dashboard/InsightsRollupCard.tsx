@@ -15,10 +15,17 @@ import {
   churnBarHeights,
   classifyRollup,
   codeCoverageNote,
-  dayBarHeights,
+  agentsBySessions,
+  agentTokens,
+  formatSessionSplit,
+  formatTokenBreakdown,
+  formatTokens,
+  linesChanged,
+  sessionBarHeights,
+  tokenCoverageNote,
+  tokensTotal,
   dayChartSummary,
   formatBucketLabel,
-  formatCost,
   formatDuration,
   formatInt,
   formatLinesPair,
@@ -38,6 +45,7 @@ import {
   type InsightsWindow
 } from '../../lib/insights-rollup'
 import { cn } from '../../lib/utils'
+import { SessionsHeatmap } from '../../components/insights/SessionsHeatmap'
 import type { GlobalInsights } from '../../generated/watchfire_pb'
 
 const BAR_HEIGHT_PX = 64
@@ -195,7 +203,7 @@ function CompareToggle({ on, onChange }: { on: boolean; onChange: (next: boolean
     <button
       type="button"
       aria-pressed={on}
-      title="Pair the tasks chart with an aligned lines-of-code chart"
+      title="Pair the sessions chart with an aligned lines-of-code chart"
       onClick={() => onChange(!on)}
       className={cn(
         'px-2 py-0.5 text-[11px] rounded-[var(--wf-radius-md)] border transition-colors shrink-0',
@@ -247,7 +255,7 @@ function WindowSelector({ value, onChange }: WindowSelectorProps) {
 function EmptyState() {
   return (
     <div className="py-3 text-xs text-[var(--wf-text-muted)] text-center">
-      No completed tasks in this window — run a task to populate insights.
+      Nothing ran in this window — start a session to populate insights.
     </div>
   )
 }
@@ -274,36 +282,60 @@ interface RollupBodyProps {
 
 function RollupBody({ insights, granularity, compareLines }: RollupBodyProps) {
   const selectProject = useAppStore((s) => s.selectProject)
-  const partialCost = insights.tasksMissingCost > 0
 
-  const successPct = useMemo(() => formatPercent(successRate(insights)), [insights])
-  const durationLabel = useMemo(() => formatDuration(insights.totalDurationMs), [insights])
-  const costLabel = useMemo(
-    () => formatCost(insights.totalCostUsd, insights.tasksMissingCost),
+  const durationLabel = useMemo(() => formatDuration(insights.sessionsDurationMs), [insights])
+  const tokens = useMemo(() => tokensTotal(insights), [insights])
+  const tokenNote = useMemo(
+    () => tokenCoverageNote(insights.sessionsWithTokens, insights.sessionsTotal),
     [insights]
   )
+  const changed = useMemo(
+    () => linesChanged(insights.totalLinesAdded, insights.totalLinesRemoved),
+    [insights]
+  )
+  const hasTokens = insights.sessionsWithTokens > 0
 
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <KpiCell label="Tasks" value={String(insights.tasksTotal)} />
-        <KpiCell label="Success" value={successPct} />
-        <KpiCell label="Time" value={durationLabel} />
         <KpiCell
-          label="Cost"
-          value={costLabel}
-          warn={partialCost}
-          warnHint={`${insights.tasksMissingCost} task${insights.tasksMissingCost === 1 ? '' : 's'} missing cost`}
+          label="Sessions run"
+          value={formatInt(insights.sessionsTotal)}
+          sub={formatSessionSplit(insights.sessionsTotal, insights.sessionsInteractive)}
         />
+        <KpiCell
+          label="Lines changed"
+          value={formatInt(changed)}
+          sub={formatLinesPair(insights.totalLinesAdded, insights.totalLinesRemoved)}
+        />
+        <KpiCell
+          label="Tokens spent"
+          value={hasTokens ? formatTokens(tokens) : '—'}
+          sub={hasTokens ? formatTokenBreakdown(insights) : 'No token data yet'}
+          warn={hasTokens && tokenNote !== null}
+          warnHint={tokenNote ?? undefined}
+        />
+        <KpiCell label="Agent time" value={durationLabel} />
       </div>
 
       <ShippedKpis insights={insights} />
 
-      <DayStackedBar
-        buckets={insights.tasksByDay}
-        granularity={granularity}
-        compareLines={compareLines}
-      />
+      {/* Per-day view is a calendar grid. Weeks, months and the "vs lines"
+          compare keep the bars: those need a shared axis, not a calendar. */}
+      {granularity === 'day' && !compareLines ? (
+        <div className="rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] p-2">
+          <div className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)] mb-1.5">
+            Sessions per day
+          </div>
+          <SessionsHeatmap buckets={insights.tasksByDay} windowStart={insights.windowStart} />
+        </div>
+      ) : (
+        <DayStackedBar
+          buckets={insights.tasksByDay}
+          granularity={granularity}
+          compareLines={compareLines}
+        />
+      )}
 
       <TopProjectsPills
         projects={insights.topProjects}
@@ -320,10 +352,9 @@ function RollupBody({ insights, granularity, compareLines }: RollupBodyProps) {
   )
 }
 
-// ShippedKpis — v8.0 Inferno fleet code-output strip. Renders commit volume,
-// net-line delta and merge rate beneath the task KPIs, with an honest
-// coverage caption. Hidden entirely when no task in the window carried code
-// metrics (a fleet of pre-v8.0 tasks).
+// ShippedKpis — the second row: commit volume, net-line delta and tasks done,
+// with an honest coverage caption. Hidden entirely when no task in the window
+// carried code metrics (a fleet of pre-v8.0 tasks).
 function ShippedKpis({ insights }: { insights: GlobalInsights }) {
   const coverage = useMemo(
     () => codeCoverageNote(insights.metricsMissingCode, insights.tasksTotal),
@@ -345,7 +376,11 @@ function ShippedKpis({ insights }: { insights: GlobalInsights }) {
           value={formatSignedLines(insights.netLines)}
           sub={formatLinesPair(insights.totalLinesAdded, insights.totalLinesRemoved)}
         />
-        <KpiCell label="Merge rate" value={mergePct} />
+        <KpiCell
+          label="Tasks done"
+          value={formatInt(insights.tasksTotal)}
+          sub={`${formatPercent(successRate(insights))} succeeded · ${mergePct} merged`}
+        />
       </div>
       {coverage && (
         <p className="text-[10px] text-[var(--wf-text-muted)] flex items-center gap-1">
@@ -414,7 +449,7 @@ function DayStackedBar({ buckets, granularity, compareLines }: DayStackedBarProp
     granularity === 'day' && aggregated.length > MAX_DAY_CELLS
       ? aggregated.slice(-MAX_DAY_CELLS)
       : aggregated
-  const cells = useMemo(() => dayBarHeights(slice, BAR_HEIGHT_PX), [slice])
+  const cells = useMemo(() => sessionBarHeights(slice, BAR_HEIGHT_PX), [slice])
   const summary = useMemo(() => dayChartSummary(slice), [slice])
   const churnCells = useMemo(
     () => (compareLines ? churnBarHeights(slice, CHURN_BAR_HEIGHT_PX) : []),
@@ -428,7 +463,7 @@ function DayStackedBar({ buckets, granularity, compareLines }: DayStackedBarProp
     return (
       <div
         className="h-16 rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] flex items-center justify-center"
-        aria-label={`Tasks per ${noun}`}
+        aria-label={`Sessions per ${noun}`}
       >
         <span className="text-[10px] text-[var(--wf-text-muted)]">No activity</span>
       </div>
@@ -446,18 +481,20 @@ function DayStackedBar({ buckets, granularity, compareLines }: DayStackedBarProp
       className="rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] p-2"
       role="img"
       aria-label={
-        `Tasks per ${noun} over ${summary.days} ${noun}s: ${summary.total} tasks, ` +
-        `peak ${summary.peak} in a ${noun}, ${summary.succeeded} succeeded, ${summary.failed} failed`
+        `Sessions per ${noun} over ${summary.days} ${noun}s: ${summary.sessions} sessions, ` +
+        `peak ${summary.sessionsPeak} in a ${noun}, ${summary.total} tasks done`
       }
     >
       <ChartHeader
-        label={truncated ? `Tasks per ${noun} · last ${slice.length}d` : `Tasks per ${noun}`}
+        label={truncated ? `Sessions per ${noun} · last ${slice.length}d` : `Sessions per ${noun}`}
         stats={
           <>
-            <span title={`Busiest single ${noun} in the window`}>peak {formatInt(summary.peak)}</span>
+            <span title={`Busiest single ${noun} in the window`}>
+              peak {formatInt(summary.sessionsPeak)}
+            </span>
             <Dot />
             <span title={`${summary.activeDays} of ${summary.days} ${noun}s had activity`}>
-              {formatInt(summary.total)} total
+              {formatInt(summary.sessions)} total
             </span>
             {hasChurn && (
               <>
@@ -486,17 +523,14 @@ function DayStackedBar({ buckets, granularity, compareLines }: DayStackedBarProp
               )}
             >
               <div
-                style={{ height: `${c.succeededHeight}px`, backgroundColor: 'var(--wf-success, #22c55e)' }}
-              />
-              <div
-                style={{ height: `${c.failedHeight}px`, backgroundColor: 'var(--wf-warning, #ef4444)' }}
+                style={{ height: `${c.height}px`, backgroundColor: 'var(--wf-fire, #f97316)' }}
               />
             </div>
           ))}
         </div>
 
         {/* Aligned lines-of-code row ("vs lines"): same buckets, same column
-            order and shared hover, so tasks and churn compare per-column. */}
+            order and shared hover, so sessions and churn compare per-column. */}
         {showChurnRow && (
           <>
             <div className="mt-1.5 mb-0.5 text-[9px] uppercase tracking-wide text-[var(--wf-text-muted)]">
@@ -538,16 +572,18 @@ function DayStackedBar({ buckets, granularity, compareLines }: DayStackedBarProp
         {bucket && anchor && (
           <ChartTooltip anchor={anchor} title={formatBucketLabel(bucket.date, granularity)}>
             <TooltipRow
-              label={`${formatInt(bucket.count)} task${bucket.count === 1 ? '' : 's'}`}
-              detail={
-                bucket.failed > 0
-                  ? `${formatInt(bucket.succeeded)} ok · ${formatInt(bucket.failed)} failed`
-                  : undefined
-              }
+              label={`${formatInt(bucket.sessions)} session${bucket.sessions === 1 ? '' : 's'}`}
+              detail={bucket.tokens > 0 ? `${formatTokens(bucket.tokens)} tokens` : undefined}
             />
             {(bucket.linesAdded > 0 || bucket.linesRemoved > 0) && (
               <TooltipRow
                 label={`${formatLinesPair(bucket.linesAdded, bucket.linesRemoved)} lines`}
+              />
+            )}
+            {bucket.count > 0 && (
+              <TooltipRow
+                label={`${formatInt(bucket.count)} task${bucket.count === 1 ? '' : 's'} done`}
+                detail={bucket.failed > 0 ? `${formatInt(bucket.failed)} failed` : undefined}
               />
             )}
           </ChartTooltip>
@@ -654,7 +690,16 @@ function TopProjectsPills({ projects, onPick }: TopProjectsPillsProps) {
             style={{ backgroundColor: p.projectColor || 'var(--wf-fire)' }}
           />
           <span className="font-medium">{p.projectName}</span>
-          <span className="text-[var(--wf-text-muted)] tabular-nums">{p.count}</span>
+          <span
+            className="text-[var(--wf-text-muted)] tabular-nums"
+            title={
+              `${p.sessions} session${p.sessions === 1 ? '' : 's'}` +
+              (Number(p.tokens) > 0 ? ` · ${formatTokens(p.tokens)} tokens` : '') +
+              ` · ${p.count} task${p.count === 1 ? '' : 's'} done`
+            }
+          >
+            {p.sessions}
+          </span>
         </button>
       ))}
       {more > 0 && <MorePill count={more} />}
@@ -732,13 +777,13 @@ interface AgentStackedBarProps {
 }
 
 function AgentStackedBar({ agents }: AgentStackedBarProps) {
-  const segments = useMemo(() => agentSegmentWidths(agents), [agents])
+  const segments = useMemo(() => agentSegmentWidths(agentsBySessions(agents)), [agents])
   const rowByAgent = useMemo(
     () => new Map(agents.map((a) => [a.agent, a])),
     [agents]
   )
   // Per-agent net-line lookup so the legend can compare output, not just
-  // task share. Only surfaced when some agent shipped code.
+  // session share. Only surfaced when some agent shipped code.
   const netByAgent = useMemo(() => {
     const map = new Map<string, number>()
     let any = false
@@ -749,7 +794,7 @@ function AgentStackedBar({ agents }: AgentStackedBarProps) {
     }
     return any ? map : null
   }, [agents])
-  const totalTasks = useMemo(
+  const totalSessions = useMemo(
     () => segments.reduce((sum, s) => sum + s.count, 0),
     [segments]
   )
@@ -782,12 +827,12 @@ function AgentStackedBar({ agents }: AgentStackedBarProps) {
         }
 
   return (
-    <div aria-label={`Agent breakdown: ${formatInt(totalTasks)} tasks across ${segments.length} agents`}>
+    <div aria-label={`Agent breakdown: ${formatInt(totalSessions)} sessions across ${segments.length} agents`}>
       <ChartHeader
         label="By agent"
         stats={
           <>
-            <span>{formatInt(totalTasks)} tasks</span>
+            <span>{formatInt(totalSessions)} sessions</span>
             <Dot />
             <span>
               {segments.length} agent{segments.length === 1 ? '' : 's'}
@@ -809,17 +854,16 @@ function AgentStackedBar({ agents }: AgentStackedBarProps) {
         {seg && anchor && (
           <ChartTooltip anchor={anchor} title={seg.agent} swatch={agentColor(hovered as number)}>
             <TooltipRow
-              label={`${formatInt(seg.count)} task${seg.count === 1 ? '' : 's'}`}
+              label={`${formatInt(seg.count)} session${seg.count === 1 ? '' : 's'}`}
               detail={`${seg.widthPercent}% of fleet`}
             />
-            {row && (
+            {row && agentTokens(row) > 0 && (
+              <TooltipRow label={`${formatTokens(agentTokens(row))} tokens`} />
+            )}
+            {row && Number(row.count) > 0 && (
               <TooltipRow
-                label={`${formatPercent(row.successRate)} success`}
-                detail={
-                  Number(row.avgDurationMs) > 0
-                    ? `${formatDuration(row.avgDurationMs)} avg`
-                    : undefined
-                }
+                label={`${formatInt(row.count)} task${Number(row.count) === 1 ? '' : 's'} done`}
+                detail={`${formatPercent(row.successRate)} succeeded`}
               />
             )}
             {row && (Number(row.linesAdded) > 0 || Number(row.linesRemoved) > 0) && (

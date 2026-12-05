@@ -7,7 +7,11 @@ interface LogsState {
   selectedLogContent: string | null
   loading: boolean
   error: Record<string, string | null>
+  // v11 — the finished session picked in the Sessions tab's history, per
+  // project. '' / absent = none (the tab shows the live terminal).
+  selectedHistory: Record<string, string>
 
+  selectHistory: (projectId: string, logId: string) => void
   fetchLogs: (projectId: string) => Promise<void>
   getLogContent: (projectId: string, logId: string) => Promise<string>
   deleteLog: (projectId: string, logId: string) => Promise<void>
@@ -18,6 +22,15 @@ export const useLogsStore = create<LogsState>((set) => ({
   selectedLogContent: null,
   loading: false,
   error: {},
+  selectedHistory: {},
+
+  selectHistory: (projectId, logId) => {
+    set((s) =>
+      (s.selectedHistory[projectId] ?? '') === logId
+        ? {}
+        : { selectedHistory: { ...s.selectedHistory, [projectId]: logId } }
+    )
+  },
 
   fetchLogs: async (projectId) => {
     set({ loading: true })
@@ -60,6 +73,10 @@ export const useLogsStore = create<LogsState>((set) => ({
           ...s.logs,
           [projectId]: (s.logs[projectId] ?? []).filter((l) => l.logId !== logId)
         },
+        selectedHistory:
+          s.selectedHistory[projectId] === logId
+            ? { ...s.selectedHistory, [projectId]: '' }
+            : s.selectedHistory,
         error: { ...s.error, [projectId]: null }
       }))
     } catch (err) {

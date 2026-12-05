@@ -48,6 +48,7 @@ type Server struct {
 	projectManager *project.Manager
 	taskManager    *task.Manager
 	agentManager   *agent.Manager
+	sessions       *sessionService // v11 — shared with the Telegram bridge's session seam
 	watcher        *watcher.Watcher
 	notifyBus      *notify.Bus
 	digestRunner   *digestRunner
@@ -291,7 +292,8 @@ func New(port int) (*Server, error) {
 	pb.RegisterTaskServiceServer(grpcServer, &taskService{manager: taskMgr})
 	pb.RegisterDaemonServiceServer(grpcServer, &daemonService{server: srv})
 	pb.RegisterAgentServiceServer(grpcServer, &agentService{manager: agentMgr, watcher: w})
-	pb.RegisterSessionServiceServer(grpcServer, &sessionService{manager: agentMgr, tasks: taskMgr, watcher: w, bus: notifyBus})
+	srv.sessions = &sessionService{manager: agentMgr, tasks: taskMgr, watcher: w, bus: notifyBus}
+	pb.RegisterSessionServiceServer(grpcServer, srv.sessions)
 	pb.RegisterLogServiceServer(grpcServer, &logService{projectMgr: projectMgr})
 	pb.RegisterBranchServiceServer(grpcServer, &branchService{})
 	pb.RegisterSettingsServiceServer(grpcServer, &settingsService{})
@@ -408,11 +410,34 @@ func (s *Server) Stop() {
 	// Stop all running agents
 	s.agentManager.StopAll()
 	// Shut down HTTP server (which serves both native gRPC and gRPC-Web)
+	//
+	// Both graceful paths wait for open requests to finish, and a connected
+	// GUI or TUI holds streaming subscriptions (terminal output, agent
+	// issues, focus events) open for as long as it runs — so an unbounded
+	// wait left a daemon that had stopped serving but never exited whenever
+	// a client was attached. Give in-flight calls a moment, then close.
 	if s.httpServer != nil {
-		_ = s.httpServer.Shutdown(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		if err := s.httpServer.Shutdown(ctx); err != nil {
+			_ = s.httpServer.Close()
+		}
+		cancel()
 	}
-	s.grpcServer.GracefulStop()
+	stopped := make(chan struct{})
+	go func() {
+		s.grpcServer.GracefulStop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(shutdownGrace):
+		s.grpcServer.Stop()
+	}
 }
+
+// shutdownGrace is how long Stop waits for open requests before closing
+// connections under them.
+const shutdownGrace = 3 * time.Second
 
 // startEchoServer (v8.0 Echo) launches the inbound HTTP listener in a
 // background goroutine. Reads the persisted InboundConfig from
@@ -683,6 +708,9 @@ func (s *Server) startTelegramBridge() {
 		&telegramAgentSelector{srv: s}, log.Default())
 	if bridge == nil {
 		return
+	}
+	if s.sessions != nil {
+		bridge.SetSessionController(&telegramSessionController{svc: s.sessions})
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.telegramBridge = bridge

@@ -24,6 +24,7 @@ interface WatchfireAPI {
   checkProjectExists(folderPath: string): Promise<boolean>
   getVersion(): Promise<string>
   onDaemonShutdown(callback: () => void): void
+  onDaemonReady(callback: () => void): () => void
 
   // CLI installation
   installCLI(): Promise<boolean>

@@ -7,7 +7,7 @@
 //      reached unless the daemon reported apiLevel >= 11.
 //   2. The terminal passes the attached sessionId on every subscribe / input /
 //      resize call, and a session switch resets the emulator and the cursor.
-//   3. ChatTab's auto-start-chat reads ONLY the primary agent's status.
+//   3. SessionTerminal's auto-start-chat reads ONLY the primary agent's status.
 //   4. A newSession start never overwrites the primary agent's cached status.
 
 import { describe, test } from 'node:test'
@@ -47,8 +47,9 @@ describe('old-daemon gate', () => {
       ['stores', 'agent-store.ts'],
       ['stores', 'projects-store.ts'],
       ['hooks', 'useAgentTerminal.ts'],
-      ['views', 'ProjectView', 'RightPanel', 'ChatTab.tsx'],
-      ['views', 'ProjectView', 'TasksTab', 'SessionsGroup.tsx'],
+      ['views', 'ProjectView', 'SessionsTab', 'SessionTerminal.tsx'],
+      ['views', 'ProjectView', 'SessionsTab', 'SessionsList.tsx'],
+      ['views', 'ProjectView', 'SessionsTab', 'SessionsTab.tsx'],
       ['views', 'Dashboard', 'SessionsPanel.tsx'],
       ['views', 'MiniMonitor', 'MiniMonitor.tsx']
     ]) {
@@ -77,9 +78,10 @@ describe('old-daemon gate', () => {
   })
 
   test('new surfaces render only when supported', () => {
-    assert.match(read('views', 'ProjectView', 'TasksTab', 'TasksTab.tsx'), /sessionsSupported && <SessionsGroup/)
+    assert.match(read('views', 'ProjectView', 'SessionsTab', 'SessionsList.tsx'), /groupSessions\(supported \? sessions : EMPTY\)/)
+    assert.match(read('views', 'ProjectView', 'ProjectView.tsx'), /sessionsSupported \? sessionsTabBadge\(sessions\)/)
     assert.match(read('views', 'ProjectView', 'TasksTab', 'TasksTab.tsx'), /sessionsSupported && \(\s*<ImportIssuesModal/)
-    assert.match(read('views', 'ProjectView', 'TasksTab', 'NewSessionModal.tsx'), /if \(!supported\) return null/)
+    assert.match(read('views', 'ProjectView', 'SessionsTab', 'NewSessionModal.tsx'), /if \(!supported\) return null/)
     assert.match(read('views', 'ProjectView', 'SettingsTab.tsx'), /\{sessionsSupported && \(/)
     // Lanes: gated through showLanesControl (daemon level AND project opt-in).
     assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /showLanesControl\(lanesWorkflow, sessionsSupported\)/)
@@ -128,7 +130,7 @@ describe('terminal bound to the attached session', () => {
 })
 
 describe('auto-start chat looks at the primary agent only', () => {
-  const chat = stripComments(read('views', 'ProjectView', 'RightPanel', 'ChatTab.tsx'))
+  const chat = stripComments(read('views', 'ProjectView', 'SessionsTab', 'SessionTerminal.tsx'))
 
   test('agentStatus / isRunning come from the primary status map', () => {
     assert.match(chat, /const agentStatus = useAgentStore\(\(s\) => s\.statuses\[projectId\]\)/)
@@ -156,10 +158,12 @@ describe('auto-start chat looks at the primary agent only', () => {
     assert.ok(!branch.includes('statuses'), 'the new session status must not be cached as the primary')
   })
 
-  test('ChatTab shows the attached session with a way back', () => {
-    assert.match(chat, /Back to main agent/)
-    assert.match(chat, /attach\(projectId, ''\)/)
+  test('the terminal shows the attached session; the way back is the list', () => {
     assert.match(chat, /sessionId: attachedId/)
+    // The primary agent is a row of the session list (sessionId ''), so
+    // clicking it re-attaches the terminal to the main agent.
+    const list = stripComments(read('views', 'ProjectView', 'SessionsTab', 'SessionsList.tsx'))
+    assert.match(list, /if \(s\.isRunning\) attach\(projectId, s\.sessionId\)/)
     assert.match(chat, /const attachedId = sessionsSupported \? storedAttachedId : ''/)
   })
 })
