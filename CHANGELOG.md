@@ -44,6 +44,7 @@ The running daemon must be restarted to pick this up (`watchfire daemon stop && 
 
 ### Fixed
 
+- **The CLI no longer dies with "Killed" after the GUI updates it on macOS.** The GUI copied the new `watchfire` / `watchfired` over the installed files in place; if one of them was running at the time (the daemon, or `watchfire mcp serve`), macOS killed every later run of it. The GUI now writes the new binary next to the old one and renames it into place. A CLI already in this state is repaired the next time the GUI offers to update it.
 - **git works inside the Linux Landlock sandbox.** With `/` read-only git could not open `/dev/null` for writing, so every git command a sandboxed agent ran failed. The standard device nodes stay writable.
 - **An agent that rewrites its task file no longer loses the daemon's bookkeeping** (branch, worktree, kind, source): those fields are restored before the finish action runs.
 - **Chained and parallel tasks keep the sandbox the run was started with**; they previously fell back to `auto`.

@@ -1,4 +1,13 @@
-import { existsSync, copyFileSync, lstatSync, readlinkSync, mkdirSync } from 'fs'
+import {
+  existsSync,
+  copyFileSync,
+  chmodSync,
+  lstatSync,
+  readlinkSync,
+  mkdirSync,
+  renameSync,
+  rmSync
+} from 'fs'
 import { join } from 'path'
 import { execSync } from 'child_process'
 import { app, dialog } from 'electron'
@@ -125,6 +134,35 @@ function isHomebrewInstalled(binaryPath: string): boolean {
   }
 }
 
+// Never write over an installed binary in place. macOS caches a signed
+// executable's code signature against its vnode; overwriting the bytes of the
+// existing file (cp / copyFileSync onto it) leaves that cache stale and the
+// kernel SIGKILLs every later exec — the CLI just prints "Killed" (exit 137)
+// even though the file on disk is identical to the bundled, valid copy.
+// Staging next to the target and renaming over it gives the binary a fresh
+// vnode, and the rename is atomic for anyone exec'ing it concurrently.
+function stagingPath(dest: string): string {
+  return `${dest}.new-${process.pid}`
+}
+
+function replaceBinary(src: string, dest: string): void {
+  const staged = stagingPath(dest)
+  try {
+    copyFileSync(src, staged)
+    if (!IS_WIN) chmodSync(staged, 0o755)
+    renameSync(staged, dest)
+  } catch (err) {
+    rmSync(staged, { force: true })
+    throw err
+  }
+}
+
+/** Shell form of replaceBinary for the elevated fallbacks. */
+function shReplace(src: string, dest: string, q = "'"): string {
+  const s = stagingPath(dest)
+  return `cp ${q}${src}${q} ${q}${s}${q} && chmod 755 ${q}${s}${q} && mv -f ${q}${s}${q} ${q}${dest}${q}`
+}
+
 /** Copy bundled binaries to the platform-specific install directory. */
 export async function installCLI(): Promise<boolean> {
   // On macOS, bundled binaries are without extension (universal).
@@ -160,11 +198,8 @@ export async function installCLI(): Promise<boolean> {
 
   // Try direct copy first
   try {
-    copyFileSync(bundledCLI, cliDest)
-    copyFileSync(bundledDaemon, daemonDest)
-    if (!IS_WIN) {
-      execSync(`chmod +x "${cliDest}" "${daemonDest}"`)
-    }
+    replaceBinary(bundledCLI, cliDest)
+    replaceBinary(bundledDaemon, daemonDest)
     return true
   } catch {
     // Direct copy failed (likely permissions)
@@ -174,7 +209,7 @@ export async function installCLI(): Promise<boolean> {
     // Fall back to osascript with admin privileges
     try {
       const script = `
-        do shell script "cp '${bundledCLI}' '${cliDest}' && cp '${bundledDaemon}' '${daemonDest}' && chmod +x '${cliDest}' '${daemonDest}'" with administrator privileges
+        do shell script "${shReplace(bundledCLI, cliDest)} && ${shReplace(bundledDaemon, daemonDest)}" with administrator privileges
       `
       execSync(`osascript -e '${script.replace(/'/g, "'\\''")}'`, { timeout: 30000 })
       return true
@@ -187,7 +222,7 @@ export async function installCLI(): Promise<boolean> {
     // Fall back to pkexec for admin privileges
     try {
       execSync(
-        `pkexec sh -c 'cp "${bundledCLI}" "${cliDest}" && cp "${bundledDaemon}" "${daemonDest}" && chmod +x "${cliDest}" "${daemonDest}"'`,
+        `pkexec sh -c '${shReplace(bundledCLI, cliDest, '"')} && ${shReplace(bundledDaemon, daemonDest, '"')}'`,
         { timeout: 30000 }
       )
       return true
