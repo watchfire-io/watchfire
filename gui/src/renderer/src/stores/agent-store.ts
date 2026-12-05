@@ -13,6 +13,16 @@ function isCanceled(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError'
 }
 
+/**
+ * v11 — key for per-agent bookkeeping (abort handles, issues). The project's
+ * primary agent keeps the bare projectId, exactly as before, so every
+ * pre-v11 reader of `issues[projectId]` still sees the primary agent only;
+ * an additional session gets its own `projectId::sessionId` slot.
+ */
+export function agentSlotKey(projectId: string, sessionId?: string): string {
+  return sessionId ? `${projectId}::${sessionId}` : projectId
+}
+
 interface AgentState {
   statuses: Record<string, AgentStatus>
   issues: Record<string, AgentIssue | null>
@@ -25,7 +35,7 @@ interface AgentState {
   // "previous removed from m.agents" and "new agent inserted" where
   // GetAgentStatus legitimately returns {isRunning:false}. A fetchStatus
   // landing in that window would flip our cached status to false,
-  // ChatTab would auto-restart `chat`, and that racing startAgent would
+  // SessionTerminal would auto-restart `chat`, and that racing startAgent would
   // immediately kill the just-spawned generate-tasks / start-all /
   // wildfire / generate-definition agent — the user observes "only chat
   // ever starts". The flag short-circuits fetchStatus during this window.
@@ -36,11 +46,17 @@ interface AgentState {
     taskNumber?: number
     rows?: number
     cols?: number
+    // v11 — mode "task": run alongside whatever is running, in a new session.
+    newSession?: boolean
+    // v11 — mode "start-all": lanes (0 = project max_parallel, 1 = sequential).
+    parallel?: number
   }) => Promise<AgentStatus>
   stopAgent: (projectId: string) => Promise<void>
-  resumeAgent: (projectId: string) => Promise<void>
-  sendInput: (projectId: string, data: Uint8Array) => Promise<void>
-  resize: (projectId: string, rows: number, cols: number) => Promise<void>
+  // v11 — every per-agent call below takes an optional sessionId; omitted or
+  // '' addresses the project's primary agent (the v10 request).
+  resumeAgent: (projectId: string, sessionId?: string) => Promise<void>
+  sendInput: (projectId: string, data: Uint8Array, sessionId?: string) => Promise<void>
+  resize: (projectId: string, rows: number, cols: number, sessionId?: string) => Promise<void>
 
   subscribeScreen: (
     projectId: string,
@@ -53,9 +69,20 @@ interface AgentState {
     onEnd?: () => void,
     bytesReceived?: number
   ) => AbortController
+  // v11 — the same stream for one specific session ('' = the primary agent,
+  // which is exactly subscribeRawOutput). The resume cursor stays the last
+  // argument, as in subscribeRawOutput.
+  subscribeSessionRawOutput: (
+    projectId: string,
+    sessionId: string,
+    onData: (data: Uint8Array) => void,
+    onEnd?: () => void,
+    bytesReceived?: number
+  ) => AbortController
   subscribeIssues: (
     projectId: string,
-    onIssue: (issue: AgentIssue | null) => void
+    onIssue: (issue: AgentIssue | null) => void,
+    sessionId?: string
   ) => AbortController
 
   cleanupSubscriptions: (projectId: string) => void
@@ -73,7 +100,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     // Skip while a startAgent is in flight (#0104). The daemon's atomic
     // kill+restart has a small window where m.agents[projectId] is empty;
     // a fetchStatus landing there returns {isRunning:false}, which would
-    // make ChatTab auto-restart `chat` and race-kill the just-spawned
+    // make SessionTerminal auto-restart `chat` and race-kill the just-spawned
     // special-mode agent. The flag is cleared by startAgent's finally,
     // so an RPC failure (e.g. the daemon's 10 s polling timeout) still
     // unblocks subsequent polls — they then drive the normal "agent is
@@ -107,13 +134,29 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       // means a real transport error — a network blip or gRPC-Web framing
       // hiccup while the daemon is busy streaming raw output to the same
       // client. Preserve the last-known status: fabricating isRunning=false
-      // is what made ChatTab auto-restart healthy chat agents in v7.0.0,
+      // is what made SessionTerminal auto-restart healthy chat agents in v7.0.0,
       // cascading into [Agent stopped] floods and line-stepping in the
       // chat xterm (#0101).
     }
   },
 
   startAgent: async (projectId, mode, opts = {}) => {
+    // v11 — a newSession start runs ALONGSIDE the primary agent: nothing is
+    // killed, so the kill+restart guard is not needed, and the returned
+    // status describes the new session — it must never be cached as the
+    // primary agent's status (SessionTerminal's auto-start and the terminal read
+    // `statuses[projectId]` as "the primary agent").
+    if (opts.newSession) {
+      const client = getAgentClient()
+      return await client.startAgent({
+        projectId,
+        mode,
+        taskNumber: opts.taskNumber || 0,
+        rows: opts.rows || 24,
+        cols: opts.cols || 80,
+        newSession: true
+      })
+    }
     set((s) => ({ startAgentInFlight: { ...s.startAgentInFlight, [projectId]: true } }))
     try {
       const client = getAgentClient()
@@ -122,9 +165,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         mode,
         taskNumber: opts.taskNumber || 0,
         rows: opts.rows || 24,
-        cols: opts.cols || 80
+        cols: opts.cols || 80,
+        // 0 is the proto default — omitted on the wire, i.e. the v10 request.
+        parallel: opts.parallel || 0
       })
-      set((s) => ({ statuses: { ...s.statuses, [projectId]: status } }))
+      // Defensive: only the primary agent's status lives in `statuses`.
+      if (!status.sessionId) {
+        set((s) => ({ statuses: { ...s.statuses, [projectId]: status } }))
+      }
       return status
     } finally {
       set((s) => {
@@ -148,23 +196,29 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     })
   },
 
-  resumeAgent: async (projectId) => {
+  resumeAgent: async (projectId, sessionId = '') => {
     const client = getAgentClient()
-    const status = await client.resumeAgent({ projectId })
+    const status = await client.resumeAgent({ projectId, sessionId })
+    if (sessionId) {
+      // An additional session: clear its own issue slot, leave the primary
+      // agent's cached status alone.
+      set((s) => ({ issues: { ...s.issues, [agentSlotKey(projectId, sessionId)]: null } }))
+      return
+    }
     set((s) => ({
       statuses: { ...s.statuses, [projectId]: status },
       issues: { ...s.issues, [projectId]: null }
     }))
   },
 
-  sendInput: async (projectId, data) => {
+  sendInput: async (projectId, data, sessionId = '') => {
     const client = getAgentClient()
-    await client.sendInput({ projectId, data })
+    await client.sendInput({ projectId, data, sessionId })
   },
 
-  resize: async (projectId, rows, cols) => {
+  resize: async (projectId, rows, cols, sessionId = '') => {
     const client = getAgentClient()
-    await client.resize({ projectId, rows, cols })
+    await client.resize({ projectId, rows, cols, sessionId })
   },
 
   subscribeScreen: (projectId, onUpdate, onEnd) => {
@@ -195,12 +249,17 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     return abort
   },
 
-  subscribeRawOutput: (projectId, onData, onEnd, bytesReceived) => {
-    // Cancel existing subscription (use rawAborts, not screenAborts)
-    get().rawAborts[projectId]?.abort()
+  subscribeRawOutput: (projectId, onData, onEnd, bytesReceived) =>
+    get().subscribeSessionRawOutput(projectId, '', onData, onEnd, bytesReceived),
+
+  subscribeSessionRawOutput: (projectId, sessionId, onData, onEnd, bytesReceived) => {
+    // Cancel existing subscription (use rawAborts, not screenAborts). Keyed
+    // per agent slot so a session stream never cancels the primary's.
+    const slot = agentSlotKey(projectId, sessionId)
+    get().rawAborts[slot]?.abort()
 
     const abort = new AbortController()
-    set((s) => ({ rawAborts: { ...s.rawAborts, [projectId]: abort } }))
+    set((s) => ({ rawAborts: { ...s.rawAborts, [slot]: abort } }))
 
     const client = getAgentClient()
     // bytes_received (#0100) is the resume cursor — the daemon slices its
@@ -211,7 +270,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     ;(async () => {
       try {
         for await (const chunk of client.subscribeRawOutput(
-          { projectId, bytesReceived: cursor },
+          { projectId, bytesReceived: cursor, sessionId },
           { signal: abort.signal }
         )) {
           onData(chunk.data)
@@ -228,22 +287,23 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     return abort
   },
 
-  subscribeIssues: (projectId, onIssue) => {
-    get().issueAborts[projectId]?.abort()
+  subscribeIssues: (projectId, onIssue, sessionId = '') => {
+    const slot = agentSlotKey(projectId, sessionId)
+    get().issueAborts[slot]?.abort()
 
     const abort = new AbortController()
-    set((s) => ({ issueAborts: { ...s.issueAborts, [projectId]: abort } }))
+    set((s) => ({ issueAborts: { ...s.issueAborts, [slot]: abort } }))
 
     const client = getAgentClient()
     ;(async () => {
       try {
         for await (const issue of client.subscribeAgentIssues(
-          { projectId },
+          { projectId, sessionId },
           { signal: abort.signal }
         )) {
           const resolved = issue.issueType === '' ? null : issue
           onIssue(resolved)
-          set((s) => ({ issues: { ...s.issues, [projectId]: resolved } }))
+          set((s) => ({ issues: { ...s.issues, [slot]: resolved } }))
         }
       } catch (err: unknown) {
         // "no agent running" is a benign race, not a fault: callers gate
@@ -265,5 +325,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     get().screenAborts[projectId]?.abort()
     get().rawAborts[projectId]?.abort()
     get().issueAborts[projectId]?.abort()
+    // v11 — also tear down any additional-session streams of this project.
+    const prefix = `${projectId}::`
+    for (const map of [get().rawAborts, get().issueAborts]) {
+      for (const [slot, abort] of Object.entries(map)) {
+        if (slot.startsWith(prefix)) abort.abort()
+      }
+    }
   }
 }))

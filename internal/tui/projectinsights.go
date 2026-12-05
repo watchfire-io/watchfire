@@ -93,8 +93,8 @@ func renderProjectInsightsOverlay(insights ProjectInsights, projectName string, 
 		body = append(body, lipgloss.NewStyle().Foreground(colorYellow).Render("Failed to load: "+insights.Err.Error()))
 	case insights.Data == nil:
 		body = append(body, lipgloss.NewStyle().Foreground(colorDim).Render("Loading…"))
-	case insights.Data.GetTasksTotal() == 0:
-		body = append(body, lipgloss.NewStyle().Foreground(colorDim).Render("No completed tasks in this window."))
+	case insights.Data.GetTasksTotal() == 0 && insights.Data.GetSessionsTotal() == 0:
+		body = append(body, lipgloss.NewStyle().Foreground(colorDim).Render("Nothing ran in this window."))
 	default:
 		body = append(body, projectInsightsKpiLine(insights.Data))
 		body = append(body, "")
@@ -131,28 +131,18 @@ func projectInsightsHeaderLine(projectName, window string) string {
 }
 
 func projectInsightsKpiLine(data *pb.ProjectInsights) string {
-	total := data.GetTasksTotal()
-	successPct := 0
-	if total > 0 {
-		successPct = int(float64(data.GetTasksSucceeded()) / float64(total) * 100)
-	}
-	dur := formatDurationMs(data.GetTotalDurationMs())
-	cost := fmt.Sprintf("$%.2f", data.GetTotalCostUsd())
-	if data.GetTasksMissingCost() > 0 {
-		cost += fmt.Sprintf(" (%d partial)", data.GetTasksMissingCost())
-	}
-	return fmt.Sprintf("Total: %d  Success: %d%%  Time: %s  Cost: %s", total, successPct, dur, cost)
+	return insightsKpiLine(data)
 }
 
 func projectSparklineLine(data *pb.ProjectInsights) string {
 	buckets := data.GetTasksByDay()
 	if len(buckets) == 0 {
-		return prefixedRow("Tasks/day", lipgloss.NewStyle().Foreground(colorDim).Render("(no daily activity)"))
+		return prefixedRow("Sess/day", lipgloss.NewStyle().Foreground(colorDim).Render("(no daily activity)"))
 	}
 	var peak int32
 	for _, b := range buckets {
-		if b.GetCount() > peak {
-			peak = b.GetCount()
+		if b.GetSessions() > peak {
+			peak = b.GetSessions()
 		}
 	}
 	if peak == 0 {
@@ -164,7 +154,7 @@ func projectSparklineLine(data *pb.ProjectInsights) string {
 	for _, b := range buckets {
 		idx := int32(0)
 		if peak > 0 {
-			idx = b.GetCount() * scale / peak
+			idx = b.GetSessions() * scale / peak
 		}
 		if idx < 0 {
 			idx = 0
@@ -174,7 +164,7 @@ func projectSparklineLine(data *pb.ProjectInsights) string {
 		}
 		sb.WriteRune(rampRunes[idx])
 	}
-	return prefixedRow("Tasks/day", sb.String())
+	return prefixedRow("Sess/day", sb.String())
 }
 
 func projectAgentsLine(data *pb.ProjectInsights) string {
@@ -184,7 +174,7 @@ func projectAgentsLine(data *pb.ProjectInsights) string {
 	}
 	parts := make([]string, 0, len(rows))
 	for _, a := range rows {
-		parts = append(parts, fmt.Sprintf("%s %d", a.GetAgent(), a.GetCount()))
+		parts = append(parts, fmt.Sprintf("%s %d", a.GetAgent(), a.GetSessions()))
 	}
 	return prefixedRow("Agents", strings.Join(parts, "  "))
 }

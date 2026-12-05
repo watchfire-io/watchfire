@@ -92,8 +92,8 @@ func renderFleetInsightsOverlay(insights FleetInsights, width int) string {
 		body = append(body, lipgloss.NewStyle().Foreground(colorYellow).Render("Failed to load: "+insights.Err.Error()))
 	case insights.Data == nil:
 		body = append(body, lipgloss.NewStyle().Foreground(colorDim).Render("Loading…"))
-	case insights.Data.GetTasksTotal() == 0:
-		body = append(body, lipgloss.NewStyle().Foreground(colorDim).Render("No completed tasks in this window."))
+	case insights.Data.GetTasksTotal() == 0 && insights.Data.GetSessionsTotal() == 0:
+		body = append(body, lipgloss.NewStyle().Foreground(colorDim).Render("Nothing ran in this window."))
 	default:
 		body = append(body, fleetKpiLine(insights.Data))
 		body = append(body, "")
@@ -138,17 +138,53 @@ func windowLongLabel(window string) string {
 }
 
 func fleetKpiLine(data *pb.GlobalInsights) string {
-	total := data.GetTasksTotal()
-	successPct := 0
-	if total > 0 {
-		successPct = int(float64(data.GetTasksSucceeded()) / float64(total) * 100)
+	return insightsKpiLine(data)
+}
+
+// insightsHeadline is the part of a rollup both overlays put on their first
+// line: sessions run, lines changed, tokens spent, then tasks done.
+type insightsHeadline interface {
+	GetSessionsTotal() int32
+	GetSessionsDurationMs() int64
+	GetSessionsWithTokens() int32
+	GetTokensInput() int64
+	GetTokensOutput() int64
+	GetTokensCacheRead() int64
+	GetTokensCacheWrite() int64
+	GetTotalLinesAdded() int32
+	GetTotalLinesRemoved() int32
+	GetTasksTotal() int32
+}
+
+func insightsKpiLine(data insightsHeadline) string {
+	tokens := "—"
+	if data.GetSessionsWithTokens() > 0 {
+		tokens = formatTokenCount(data.GetTokensInput() + data.GetTokensOutput() +
+			data.GetTokensCacheRead() + data.GetTokensCacheWrite())
+		if data.GetSessionsWithTokens() < data.GetSessionsTotal() {
+			tokens += fmt.Sprintf(" (%d of %d sessions)", data.GetSessionsWithTokens(), data.GetSessionsTotal())
+		}
 	}
-	dur := formatDurationMs(data.GetTotalDurationMs())
-	cost := fmt.Sprintf("$%.2f", data.GetTotalCostUsd())
-	if data.GetTasksMissingCost() > 0 {
-		cost += fmt.Sprintf(" (%d part)", data.GetTasksMissingCost())
+	return fmt.Sprintf("Sessions: %d  Lines: +%d / −%d  Tokens: %s  Time: %s  Tasks done: %d",
+		data.GetSessionsTotal(),
+		data.GetTotalLinesAdded(), data.GetTotalLinesRemoved(),
+		tokens,
+		formatDurationMs(data.GetSessionsDurationMs()),
+		data.GetTasksTotal())
+}
+
+// formatTokenCount renders a token count compactly: 950, 12.3K, 4.6M, 1.2B.
+func formatTokenCount(n int64) string {
+	switch {
+	case n >= 1_000_000_000:
+		return fmt.Sprintf("%.1fB", float64(n)/1e9)
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fK", float64(n)/1e3)
+	default:
+		return fmt.Sprintf("%d", n)
 	}
-	return fmt.Sprintf("Total: %d  Success: %d%%  Time: %s  Cost: %s", total, successPct, dur, cost)
 }
 
 const sparklineRamp = " ▁▂▃▄▅▆▇█"
@@ -156,12 +192,12 @@ const sparklineRamp = " ▁▂▃▄▅▆▇█"
 func fleetSparklineLine(data *pb.GlobalInsights) string {
 	buckets := data.GetTasksByDay()
 	if len(buckets) == 0 {
-		return prefixedRow("Tasks/day", lipgloss.NewStyle().Foreground(colorDim).Render("(no daily activity)"))
+		return prefixedRow("Sess/day", lipgloss.NewStyle().Foreground(colorDim).Render("(no daily activity)"))
 	}
 	var peak int32
 	for _, b := range buckets {
-		if b.GetCount() > peak {
-			peak = b.GetCount()
+		if b.GetSessions() > peak {
+			peak = b.GetSessions()
 		}
 	}
 	if peak == 0 {
@@ -173,7 +209,7 @@ func fleetSparklineLine(data *pb.GlobalInsights) string {
 	for _, b := range buckets {
 		idx := int32(0)
 		if peak > 0 {
-			idx = b.GetCount() * scale / peak
+			idx = b.GetSessions() * scale / peak
 		}
 		if idx < 0 {
 			idx = 0
@@ -183,7 +219,7 @@ func fleetSparklineLine(data *pb.GlobalInsights) string {
 		}
 		sb.WriteRune(rampRunes[idx])
 	}
-	return prefixedRow("Tasks/day", sb.String())
+	return prefixedRow("Sess/day", sb.String())
 }
 
 // maxFleetTopProjects caps the single-line "Top proj" leaderboard. As of
@@ -203,7 +239,7 @@ func fleetTopProjectsLine(data *pb.GlobalInsights) string {
 	}
 	parts := make([]string, 0, len(rows)+1)
 	for _, p := range rows {
-		parts = append(parts, fmt.Sprintf("%s %d", p.GetProjectName(), p.GetCount()))
+		parts = append(parts, fmt.Sprintf("%s %d", p.GetProjectName(), p.GetSessions()))
 	}
 	if more > 0 {
 		parts = append(parts, lipgloss.NewStyle().Foreground(colorDim).Render(fmt.Sprintf("+%d more", more)))
@@ -218,7 +254,7 @@ func fleetAgentsLine(data *pb.GlobalInsights) string {
 	}
 	parts := make([]string, 0, len(rows))
 	for _, a := range rows {
-		parts = append(parts, fmt.Sprintf("%s %d", a.GetAgent(), a.GetCount()))
+		parts = append(parts, fmt.Sprintf("%s %d", a.GetAgent(), a.GetSessions()))
 	}
 	return prefixedRow("Agents", strings.Join(parts, "  "))
 }

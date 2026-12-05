@@ -3,6 +3,8 @@ package server
 import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	gitpkg "github.com/watchfire-io/watchfire/internal/daemon/git"
+
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/project"
 	"github.com/watchfire-io/watchfire/internal/models"
@@ -31,6 +33,43 @@ func modelToProtoProject(pwe project.ProjectWithEntry) *pb.Project {
 		Position:               int32(pwe.Position),
 		Notifications:          projectNotificationsToProto(p.Notifications),
 		Integrations:           projectIntegrationsToProto(p),
+		Workflow:               projectWorkflowToProto(p),
+	}
+}
+
+// projectWorkflowToProto fans the v11 workflow settings into the wire block.
+func projectWorkflowToProto(p *models.Project) *pb.ProjectWorkflow {
+	return &pb.ProjectWorkflow{
+		FinishAction:   p.FinishAction,
+		PrDraft:        p.PRDraft,
+		BaseRef:        p.BaseRef,
+		BranchTemplate: p.BranchTemplate,
+		PushRemote:     p.PushRemote,
+		PrBaseRepo:     p.PRBaseRepo,
+		PrBaseBranch:   p.PRBaseBranch,
+		WorktreeRoot:   p.WorktreeRoot,
+		SetupCommand:   p.SetupCommand,
+		MaxParallel:    int32(p.MaxParallel),
+	}
+}
+
+// projectWorkflowFromProto converts the wire block; nil stays nil ("leave
+// the workflow settings alone").
+func projectWorkflowFromProto(w *pb.ProjectWorkflow) *project.Workflow {
+	if w == nil {
+		return nil
+	}
+	return &project.Workflow{
+		FinishAction:   w.FinishAction,
+		PRDraft:        w.PrDraft,
+		BaseRef:        w.BaseRef,
+		BranchTemplate: w.BranchTemplate,
+		PushRemote:     w.PushRemote,
+		PRBaseRepo:     w.PrBaseRepo,
+		PRBaseBranch:   w.PrBaseBranch,
+		WorktreeRoot:   w.WorktreeRoot,
+		SetupCommand:   w.SetupCommand,
+		MaxParallel:    int(w.MaxParallel),
 	}
 }
 
@@ -146,6 +185,35 @@ func modelToProtoTask(t *models.Task, projectID string) *pb.Task {
 	}
 	if t.DeletedAt != nil {
 		protoTask.DeletedAt = timestamppb.New(*t.DeletedAt)
+	}
+
+	// v11 — all empty for a v10 task.
+	protoTask.Kind = t.Kind
+	protoTask.Finish = t.Finish
+	protoTask.Branch = t.Branch
+	protoTask.WorktreePath = t.WorktreePath
+	protoTask.FinishState = t.FinishState
+	protoTask.FinishedWith = t.FinishedWith
+	protoTask.PrUrl = t.PRURL
+	protoTask.FinishError = t.FinishError
+	protoTask.PrState = t.PRState
+	protoTask.PrChecks = t.PRChecks
+	protoTask.PrReview = t.PRReview
+	protoTask.FollowUpOf = int32(t.FollowUpOf)
+	protoTask.PrNeedsAttention = t.PRNeedsAttention()
+	if t.PRCheckedAt != nil {
+		protoTask.PrCheckedAt = timestamppb.New(*t.PRCheckedAt)
+	}
+	if ref, ok := gitpkg.ParsePRURL(t.PRURL); ok {
+		protoTask.PrNumber = int32(ref.Number)
+	}
+	if t.Source != nil {
+		protoTask.Source = &pb.TaskSource{
+			Kind:   t.Source.Kind,
+			Repo:   t.Source.Repo,
+			Number: int32(t.Source.Number),
+			Url:    t.Source.URL,
+		}
 	}
 
 	return protoTask

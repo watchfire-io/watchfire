@@ -14,3 +14,8 @@ func watchWindowResize(ctx context.Context, client pb.AgentServiceClient, projec
 	// Block until context is done so the goroutine doesn't exit immediately
 	<-ctx.Done()
 }
+
+// watchSessionResize is a no-op on Windows, like watchWindowResize.
+func watchSessionResize(ctx context.Context, client pb.AgentServiceClient, projectID, sessionID string) {
+	<-ctx.Done()
+}

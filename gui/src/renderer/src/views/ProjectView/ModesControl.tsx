@@ -5,11 +5,13 @@ import { useAgentStore } from '../../stores/agent-store'
 import { Button } from '../../components/ui/Button'
 import { useToast } from '../../components/ui/Toast'
 import { cn } from '../../lib/utils'
+import { useSessionsSupported } from '../../stores/daemon-store'
+import { MAX_LANES, clampLanes, defaultLanes, runAllParallel, showLanesControl } from '../../lib/workflow'
 
 // Wildfire is intentionally absent here: it keeps its dedicated, confirm-gated
 // control (WildfireControl) because it is autonomous and spends tokens
 // unattended. Since v10 Torch (task 0148) that control is rendered directly
-// before this one in the chat toolbar, so Wildfire leads the mode cluster.
+// before this one in the Sessions tab toolbar, so Wildfire leads the mode cluster.
 type Mode = 'generate-definition' | 'generate-tasks' | 'start-all'
 
 const MODES: { mode: Mode; label: string; icon: typeof Sparkles; title: string }[] = [
@@ -30,6 +32,24 @@ export function ModesControl({ projectId, layout }: Props) {
   const stopAgent = useAgentStore((s) => s.stopAgent)
   const { toast } = useToast()
 
+  // v11 — Run-all lanes: how many ready tasks run at once. Defaults to the
+  // project's maxParallel. The control only exists for a project that opted
+  // into workflow (a finish action, or maxParallel > 1) on a v11 daemon; for
+  // every other project the toolbar — and the Run All request — is v10's.
+  const sessionsSupported = useSessionsSupported()
+  const projectMaxParallel = useProjectsStore(
+    (s) => s.projects.find((p) => p.projectId === projectId)?.workflow?.maxParallel ?? 0
+  )
+  const projectFinishAction = useProjectsStore(
+    (s) => s.projects.find((p) => p.projectId === projectId)?.workflow?.finishAction ?? ''
+  )
+  const lanesWorkflow = { finishAction: projectFinishAction, maxParallel: projectMaxParallel }
+  const lanesShown = showLanesControl(lanesWorkflow, sessionsSupported)
+  const [lanes, setLanes] = useState(() => defaultLanes({ maxParallel: projectMaxParallel }))
+  useEffect(() => {
+    setLanes(defaultLanes({ maxParallel: projectMaxParallel }))
+  }, [projectId, projectMaxParallel])
+
   const isRunning = !!agentStatus?.isRunning
   const activeMode = agentStatus?.mode
   const stopDisabled = !isRunning || activeMode === 'chat'
@@ -47,7 +67,9 @@ export function ModesControl({ projectId, layout }: Props) {
   // false-positive timeouts.
   const handleStart = async (mode: Mode) => {
     try {
-      await startAgent(projectId, mode)
+      // parallel is 0 (unset on the wire) whenever the lanes control is hidden.
+      const parallel = mode === 'start-all' ? runAllParallel(lanesWorkflow, sessionsSupported, lanes) : 0
+      await startAgent(projectId, mode, parallel > 0 ? { parallel } : undefined)
       await fetchAgentStatus(projectId)
     } catch (err) {
       toast(String(err), 'error')
@@ -66,18 +88,44 @@ export function ModesControl({ projectId, layout }: Props) {
   if (layout === 'row') {
     return (
       <div className="flex items-center gap-1 flex-wrap">
-        {MODES.map(({ mode, label, icon: Icon, title }) => (
-          <Button
-            key={mode}
-            size="sm"
-            variant={isRunning && activeMode === mode ? 'primary' : 'ghost'}
-            onClick={() => handleStart(mode)}
-            title={title}
-          >
-            <Icon size={12} />
-            {label}
-          </Button>
-        ))}
+        {MODES.map(({ mode, label, icon: Icon, title }) => {
+          const button = (
+            <Button
+              key={mode}
+              size="sm"
+              variant={isRunning && activeMode === mode ? 'primary' : 'ghost'}
+              onClick={() => handleStart(mode)}
+              title={title}
+            >
+              <Icon size={12} />
+              {label}
+            </Button>
+          )
+          if (mode !== 'start-all' || !lanesShown) return button
+          // v11 — the lanes count rides directly on Run All, as one group
+          // that never wraps apart ("Run All ×2").
+          return (
+            <span key={mode} className="inline-flex items-center shrink-0 whitespace-nowrap">
+              {button}
+              <label
+                className="inline-flex items-center text-[11px] text-[var(--wf-text-muted)] -ml-1"
+                title="Lanes — how many ready tasks Run All runs at once (1 = one at a time)"
+              >
+                <span aria-hidden="true">×</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={MAX_LANES}
+                  step={1}
+                  value={lanes}
+                  onChange={(e) => setLanes(clampLanes(e.target.value))}
+                  aria-label="Run All lanes"
+                  className="w-8 px-0.5 py-0.5 text-xs text-center rounded-[var(--wf-radius-sm)] bg-transparent border border-transparent hover:border-[var(--wf-border)] text-[var(--wf-text-primary)] focus:outline-none focus:border-fire-500 transition-colors"
+                />
+              </label>
+            </span>
+          )
+        })}
         <Button size="sm" variant="danger" onClick={handleStop} disabled={stopDisabled} title="Stop the running agent">
           <Square size={12} />
           Stop

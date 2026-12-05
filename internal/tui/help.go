@@ -29,7 +29,7 @@ var helpSections = []helpSection{
 			{"Ctrl+b", "Branches"},
 			{"Ctrl+t", "Toggle text-select mode (drops mouse capture for drag-select)"},
 			{"Tab", "Switch panel focus"},
-			{"1/2/3", "Switch left panel tab"},
+			{"1/2/3/4", "Sessions / Tasks / Definition / Settings"},
 		},
 	},
 	{
@@ -53,6 +53,26 @@ var helpSections = []helpSection{
 			{"x", "Delete task (soft)"},
 			{"D", "toggle trash view"},
 			{"u", "Restore (trash mode)"},
+		},
+	},
+	{
+		// v11 — needs a daemon with api_level >= 11; hidden otherwise.
+		title: helpSessionsTitle,
+		keys: []helpKey{
+			{"n", "New session (own worktree, optional prompt)"},
+			{"Enter", "Attach terminal to session · finish menu if waiting"},
+			{"Esc", "Back to the primary agent"},
+			{"] / [", "Next / previous running session"},
+			{"Ctrl+n/p", "Next / previous session (works in the terminal too)"},
+			{"S", "Stop the selected session"},
+			{"s", "Resume a stopped session · run task alongside (workflow projects)"},
+			{"f", "Finish menu (PR, push, merge, keep, discard)"},
+			{"Enter", "On a History row: read the past session (Esc returns)"},
+			{"r", "On a History row: resume that conversation in a live session"},
+			{"g", "Import GitHub issues as tasks"},
+			{"F", "Follow up on the selected task's open pull request"},
+			{"P", "Refresh pull request status now"},
+			{"PR#n", "PR badge: ✓ ✗ ● checks · + approved · ± changes requested"},
 		},
 	},
 	{
@@ -108,8 +128,13 @@ var helpSections = []helpSection{
 	},
 }
 
-// renderHelp renders the help overlay content.
-func renderHelp(width int) string {
+// helpSessionsTitle is the help section that documents the v11 keys; it is
+// left out when the daemon is too old to serve them.
+const helpSessionsTitle = "Sessions tab"
+
+// renderHelp renders the help overlay content. showV11 includes the
+// Sessions section (daemon api_level >= 11).
+func renderHelp(width int, showV11 bool) string {
 	maxWidth := 60
 	if width-4 < maxWidth {
 		maxWidth = width - 4
@@ -134,6 +159,9 @@ func renderHelp(width int) string {
 	sections = append(sections, title)
 
 	for _, sec := range helpSections {
+		if sec.title == helpSessionsTitle && !showV11 {
+			continue
+		}
 		header := lipgloss.NewStyle().Bold(true).Foreground(colorCyan).Render(sec.title)
 		sections = append(sections, "", header)
 

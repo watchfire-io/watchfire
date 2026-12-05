@@ -9,7 +9,7 @@ export const INSIGHTS_WINDOWS = ['7d', '30d', '90d', 'all'] as const
 export type InsightsWindow = (typeof INSIGHTS_WINDOWS)[number]
 
 export const INSIGHTS_WINDOW_KEY = 'wf-insights-window'
-export const DEFAULT_INSIGHTS_WINDOW: InsightsWindow = '30d'
+export const DEFAULT_INSIGHTS_WINDOW: InsightsWindow = 'all'
 
 /** windowToRange returns ISO Date bounds for the given preset. `all` returns
  *  `{ start: undefined, end: undefined }` so the daemon treats it as
@@ -103,6 +103,9 @@ export interface DayBucketLike {
   failed: number
   linesAdded: number
   linesRemoved: number
+  /** v11 — agent sessions that ended in the bucket, and the tokens they used. */
+  sessions: number
+  tokens: number
 }
 
 function toNum(v: number | bigint | undefined): number {
@@ -143,6 +146,8 @@ export function aggregateDayBuckets(
     failed: number | bigint
     linesAdded?: number | bigint
     linesRemoved?: number | bigint
+    sessions?: number | bigint
+    tokens?: number | bigint
   }>,
   granularity: InsightsGranularity
 ): DayBucketLike[] {
@@ -152,7 +157,16 @@ export function aggregateDayBuckets(
     const key = bucketKeyFor(b.date, granularity)
     let row = byKey.get(key)
     if (!row) {
-      row = { date: key, count: 0, succeeded: 0, failed: 0, linesAdded: 0, linesRemoved: 0 }
+      row = {
+        date: key,
+        count: 0,
+        succeeded: 0,
+        failed: 0,
+        linesAdded: 0,
+        linesRemoved: 0,
+        sessions: 0,
+        tokens: 0
+      }
       byKey.set(key, row)
       out.push(row)
     }
@@ -161,6 +175,8 @@ export function aggregateDayBuckets(
     row.failed += toNum(b.failed)
     row.linesAdded += toNum(b.linesAdded)
     row.linesRemoved += toNum(b.linesRemoved)
+    row.sessions += toNum(b.sessions)
+    row.tokens += toNum(b.tokens)
   }
   return out
 }
@@ -416,6 +432,11 @@ export interface ChartSummary {
   /** Days with at least one completed task — the denominator for "N of M
    *  days active", which is more honest than dividing by the raw window. */
   activeDays: number
+  /** v11 — sessions in the window, the busiest bucket's session count, and
+   *  the tokens those sessions used. The sessions chart reads these. */
+  sessions: number
+  sessionsPeak: number
+  tokens: number
 }
 
 export function dayChartSummary(
@@ -426,6 +447,8 @@ export function dayChartSummary(
     failed: number | bigint
     linesAdded?: number | bigint
     linesRemoved?: number | bigint
+    sessions?: number | bigint
+    tokens?: number | bigint
   }>
 ): ChartSummary {
   const n = (v: number | bigint | undefined) =>
@@ -438,7 +461,10 @@ export function dayChartSummary(
     linesAdded: 0,
     linesRemoved: 0,
     days: buckets.length,
-    activeDays: 0
+    activeDays: 0,
+    sessions: 0,
+    sessionsPeak: 0,
+    tokens: 0
   }
   for (const b of buckets) {
     const count = n(b.count)
@@ -447,8 +473,12 @@ export function dayChartSummary(
     summary.failed += n(b.failed)
     summary.linesAdded += n(b.linesAdded)
     summary.linesRemoved += n(b.linesRemoved)
+    const sessions = n(b.sessions)
+    summary.sessions += sessions
+    summary.tokens += n(b.tokens)
+    if (sessions > summary.sessionsPeak) summary.sessionsPeak = sessions
     if (count > summary.peak) summary.peak = count
-    if (count > 0) summary.activeDays++
+    if (count > 0 || sessions > 0) summary.activeDays++
   }
   return summary
 }
@@ -524,7 +554,123 @@ export function classifyRollup(
   loading: boolean
 ): RollupRenderState {
   if (loading && !insights) return 'loading'
-  if (!insights || insights.tasksTotal === 0) return 'empty'
+  // v11: a window is empty only when nothing ran at all. Chats and sessions
+  // that completed no task still count as activity.
+  if (!insights || (insights.tasksTotal === 0 && Number(insights.sessionsTotal ?? 0) === 0)) {
+    return 'empty'
+  }
   if (insights.tasksMissingCost > 0 || insights.topProjects.length === 0) return 'partial'
   return 'full'
+}
+
+// --- Sessions and tokens (v11) -------------------------------------------
+// The headline of every insights surface is how much the agents ran
+// (sessions), what that produced (lines changed) and what it used (tokens).
+// Tasks done is a planning figure and moved to the second row.
+
+/** formatTokens renders a token count compactly: 950, 12.3K, 4.6M, 1.2B. */
+export function formatTokens(value: number | bigint): string {
+  const n = typeof value === 'bigint' ? Number(value) : value
+  if (!Number.isFinite(n) || n <= 0) return '0'
+  const units: Array<[number, string]> = [
+    [1e9, 'B'],
+    [1e6, 'M'],
+    [1e3, 'K']
+  ]
+  for (const [size, suffix] of units) {
+    if (n >= size) {
+      const scaled = n / size
+      return `${scaled >= 100 ? Math.round(scaled) : scaled.toFixed(1)}${suffix}`
+    }
+  }
+  return String(Math.round(n))
+}
+
+export interface TokenFields {
+  tokensInput: number | bigint
+  tokensOutput: number | bigint
+  tokensCacheRead: number | bigint
+  tokensCacheWrite: number | bigint
+}
+
+/** tokensTotal is every token processed: input, output and both cache sides. */
+export function tokensTotal(t: TokenFields): number {
+  return (
+    toNum(t.tokensInput) + toNum(t.tokensOutput) + toNum(t.tokensCacheRead) + toNum(t.tokensCacheWrite)
+  )
+}
+
+/** formatTokenBreakdown is the line under the tokens figure. Cache reads are
+ *  shown apart because they dominate the total and are billed far cheaper. */
+export function formatTokenBreakdown(t: TokenFields): string {
+  const fresh = toNum(t.tokensInput) + toNum(t.tokensCacheWrite)
+  return `${formatTokens(fresh)} in · ${formatTokens(t.tokensOutput)} out · ${formatTokens(t.tokensCacheRead)} cached`
+}
+
+/** tokenCoverageNote says how many sessions the token total is built from,
+ *  or null when every session had token data (or none ran). Only sessions
+ *  with a transcript that records usage are counted. */
+export function tokenCoverageNote(
+  withTokens: number | bigint,
+  sessionsTotal: number | bigint
+): string | null {
+  const have = toNum(withTokens)
+  const total = toNum(sessionsTotal)
+  if (total <= 0 || have >= total) return null
+  return `Tokens from ${have} of ${total} sessions`
+}
+
+/** linesChanged is total churn: lines added plus lines removed. */
+export function linesChanged(added: number | bigint, removed: number | bigint): number {
+  return toNum(added) + toNum(removed)
+}
+
+/** formatSessionSplit renders "12 interactive · 30 automated". */
+export function formatSessionSplit(total: number | bigint, interactive: number | bigint): string {
+  const i = toNum(interactive)
+  const automated = Math.max(0, toNum(total) - i)
+  return `${formatInt(i)} interactive · ${formatInt(automated)} automated`
+}
+
+export interface SessionCell {
+  date: string
+  height: number
+  sessions: number
+}
+
+/** sessionBarHeights sizes the sessions-per-bucket bars against the busiest
+ *  bucket. A bucket with at least one session is never rounded down to an
+ *  invisible bar. */
+export function sessionBarHeights(
+  buckets: ReadonlyArray<{ date: string; sessions?: number | bigint }>,
+  maxHeightPx: number
+): SessionCell[] {
+  const rows = buckets.map((b) => ({ date: b.date, sessions: toNum(b.sessions) }))
+  const peak = rows.reduce((m, r) => Math.max(m, r.sessions), 0)
+  return rows.map((r) => ({
+    date: r.date,
+    sessions: r.sessions,
+    height:
+      peak <= 0 || r.sessions <= 0 ? 0 : Math.max(2, Math.round((r.sessions / peak) * maxHeightPx))
+  }))
+}
+
+/** agentsBySessions maps agent rows to the shape agentSegmentWidths takes,
+ *  sized by sessions run instead of tasks completed. */
+export function agentsBySessions(
+  agents: ReadonlyArray<{ agent: string; sessions?: number | bigint }>
+): Array<{ agent: string; count: number }> {
+  return agents.map((a) => ({ agent: a.agent, count: toNum(a.sessions) }))
+}
+
+/** agentTokens is every token an agent's sessions processed. */
+export function agentTokens(a: {
+  totalTokensIn?: number | bigint
+  totalTokensOut?: number | bigint
+  tokensCacheRead?: number | bigint
+  tokensCacheWrite?: number | bigint
+}): number {
+  return (
+    toNum(a.totalTokensIn) + toNum(a.totalTokensOut) + toNum(a.tokensCacheRead) + toNum(a.tokensCacheWrite)
+  )
 }

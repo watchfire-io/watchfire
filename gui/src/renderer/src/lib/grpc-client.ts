@@ -5,6 +5,7 @@ import {
   TaskService,
   DaemonService,
   AgentService,
+  SessionService,
   LogService,
   BranchService,
   SettingsService,
@@ -39,6 +40,13 @@ export function getDaemonClient(): Client<typeof DaemonService> {
 
 export function getAgentClient(): Client<typeof AgentService> {
   return createClient(AgentService, getTransport())
+}
+
+// v11 — sessions (list / start / stop / finish). Only ever called once the
+// daemon reported apiLevel >= 11 (see lib/api-level.ts); a pre-v11 daemon has
+// no such service.
+export function getSessionClient(): Client<typeof SessionService> {
+  return createClient(SessionService, getTransport())
 }
 
 export function getLogClient(): Client<typeof LogService> {

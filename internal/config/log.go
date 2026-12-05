@@ -2,20 +2,32 @@ package config
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
 	"github.com/watchfire-io/watchfire/internal/models"
+
+	"github.com/google/uuid"
 )
 
 // WriteLog writes a session log to disk with YAML header + scrollback content.
 func WriteLog(projectID string, taskNumber, sessionNumber int, agent, mode, status string, startedAt time.Time, scrollback []string) (*models.LogEntry, error) {
+	return WriteConversationLog(projectID, "", taskNumber, sessionNumber, agent, mode, status, startedAt, scrollback)
+}
+
+// WriteConversationLog is WriteLog for a session that knows which
+// conversation it belongs to. An empty conversationID leaves the log to be
+// given one the first time it is listed.
+func WriteConversationLog(projectID, conversationID string, taskNumber, sessionNumber int, agent, mode, status string, startedAt time.Time, scrollback []string) (*models.LogEntry, error) {
 	if err := EnsureGlobalLogsDir(); err != nil {
 		return nil, fmt.Errorf("failed to ensure logs dir: %w", err)
 	}
@@ -50,6 +62,8 @@ func WriteLog(projectID string, taskNumber, sessionNumber int, agent, mode, stat
 		StartedAt:     startedAt.UTC().Format(time.RFC3339),
 		EndedAt:       endedAt.Format(time.RFC3339),
 		Status:        status,
+
+		ConversationID: conversationID,
 	}
 
 	filePath := filepath.Join(projectLogsDir, logID+".log")
@@ -69,6 +83,9 @@ func WriteLog(projectID string, taskNumber, sessionNumber int, agent, mode, stat
 	_, _ = fmt.Fprintf(w, "started_at: %s\n", entry.StartedAt)
 	_, _ = fmt.Fprintf(w, "ended_at: %s\n", entry.EndedAt)
 	_, _ = fmt.Fprintf(w, "status: %s\n", status)
+	if conversationID != "" {
+		_, _ = fmt.Fprintf(w, "%s: %s\n", conversationIDKey, conversationID)
+	}
 	_, _ = fmt.Fprintln(w, "---")
 
 	for _, line := range scrollback {
@@ -109,6 +126,12 @@ func ListLogs(projectID string) ([]*models.LogEntry, error) {
 		jsonlName := strings.TrimSuffix(e.Name(), ".log") + ".jsonl"
 		if _, statErr := os.Stat(filepath.Join(projectLogsDir, jsonlName)); statErr == nil {
 			entry.HasTranscript = true
+			if u, ok := ReadLogUsage(projectID, entry.LogID); ok {
+				entry.Tokens = u.Total()
+			}
+		}
+		if entry.ConversationID == "" {
+			entry.ConversationID = assignConversationID(projectLogsDir, entry)
 		}
 
 		logs = append(logs, entry)
@@ -245,7 +268,91 @@ func parseLogHeaderLine(entry *models.LogEntry, line string) {
 		entry.EndedAt = val
 	case "status":
 		entry.Status = val
+	case conversationIDKey:
+		entry.ConversationID = val
 	}
+}
+
+// conversationIDKey is the log-header key of LogEntry.ConversationID.
+const conversationIDKey = "conversation_id"
+
+var conversationIDMu sync.Mutex
+
+// assignConversationID gives a log written without a conversation ID one,
+// and records it in the log's header so it is stable from then on.
+//
+// When the agent kept a transcript, the ID is the agent's own session ID:
+// two logs of the same conversation — a session and a later one that resumed
+// it — then land on the same ID without ever having been told about each
+// other. Otherwise it is a fresh UUID.
+func assignConversationID(projectLogsDir string, entry *models.LogEntry) string {
+	// Listings run concurrently (the GUI, the insights rollup); only one of
+	// them may assign, and the others must see what it wrote.
+	conversationIDMu.Lock()
+	defer conversationIDMu.Unlock()
+	if fresh, err := parseLogHeader(filepath.Join(projectLogsDir, entry.LogID+".log")); err == nil && fresh.ConversationID != "" {
+		return fresh.ConversationID
+	}
+
+	id := ""
+	if entry.HasTranscript {
+		if be, ok := backend.Get(entry.Agent); ok {
+			if r, canResume := be.(backend.Resumer); canResume {
+				id = r.TranscriptSessionID(filepath.Join(projectLogsDir, entry.LogID+".jsonl"))
+			}
+		}
+	}
+	if id == "" {
+		id = uuid.NewString()
+	}
+	if err := addLogHeaderLine(filepath.Join(projectLogsDir, entry.LogID+".log"), conversationIDKey, id); err != nil {
+		// Unwritable log dir: the ID still groups this listing; a transcript
+		// yields the same one next time, a generated one does not.
+		return id
+	}
+	return id
+}
+
+// addLogHeaderLine inserts "key: value" before the header's closing "---".
+// The file is rewritten through a temp file so a crash leaves it whole.
+func addLogHeaderLine(path, key, value string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // daemon-controlled session log dir
+	if err != nil {
+		return err
+	}
+	const open = "---\n"
+	if !bytes.HasPrefix(data, []byte(open)) {
+		return fmt.Errorf("log has no header")
+	}
+	end := bytes.Index(data[len(open):], []byte("\n---\n"))
+	if end < 0 {
+		return fmt.Errorf("log header is not closed")
+	}
+	at := len(open) + end + 1 // just past the newline that ends the last header line
+	out := make([]byte, 0, len(data)+len(key)+len(value)+3)
+	out = append(out, data[:at]...)
+	out = append(out, key+": "+value+"\n"...)
+	out = append(out, data[at:]...)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, out, 0o644); err != nil { //nolint:gosec // same mode as the log itself
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// LogConversationID returns the conversation a log belongs to, assigning
+// one first if the log predates conversation IDs.
+func LogConversationID(projectID, logID string) (string, error) {
+	logs, err := ListLogs(projectID)
+	if err != nil {
+		return "", err
+	}
+	for _, l := range logs {
+		if l.LogID == logID {
+			return l.ConversationID, nil
+		}
+	}
+	return "", fmt.Errorf("log not found: %s", logID)
 }
 
 // DeleteLog removes a session log's .log file and its optional .jsonl
@@ -268,6 +375,7 @@ func DeleteLog(projectID, logID string) error {
 	if err := os.Remove(jsonlPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to delete transcript file: %w", err)
 	}
+	_ = os.Remove(filepath.Join(projectLogsDir, logID+logUsageSuffix))
 
 	return nil
 }
@@ -295,4 +403,47 @@ func CopyTranscript(projectID, logID, srcPath string) error {
 
 	_, err = io.Copy(dst, src)
 	return err
+}
+
+// logUsageSuffix names the token-usage sidecar written next to a session log.
+const logUsageSuffix = ".usage.json"
+
+// LogTranscriptPath returns where a session log's JSONL transcript lives.
+// The file exists only for sessions whose backend exposed a transcript.
+func LogTranscriptPath(projectID, logID string) (string, error) {
+	logsDir, err := GlobalLogsDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(logsDir, projectID, logID+".jsonl"), nil
+}
+
+// ReadLogUsage reads a session log's token-usage sidecar. ok is false when
+// the sidecar does not exist or cannot be parsed.
+func ReadLogUsage(projectID, logID string) (usage models.LogUsage, ok bool) {
+	logsDir, err := GlobalLogsDir()
+	if err != nil {
+		return usage, false
+	}
+	data, err := os.ReadFile(filepath.Join(logsDir, projectID, logID+logUsageSuffix)) //nolint:gosec // daemon-controlled path
+	if err != nil {
+		return usage, false
+	}
+	if json.Unmarshal(data, &usage) != nil {
+		return models.LogUsage{}, false
+	}
+	return usage, true
+}
+
+// WriteLogUsage persists a session log's token-usage sidecar.
+func WriteLogUsage(projectID, logID string, usage models.LogUsage) error {
+	logsDir, err := GlobalLogsDir()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(usage)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(logsDir, projectID, logID+logUsageSuffix), data, 0o644) //nolint:gosec // process-private data
 }

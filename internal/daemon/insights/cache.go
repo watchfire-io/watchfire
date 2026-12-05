@@ -44,7 +44,11 @@ var cacheMu sync.Mutex
 // 2 (v9.2): `TopProjects` is no longer truncated to MaxTopProjects. A v1
 // entry holds at most 5 projects, so the dashboard would find no churn for
 // anything outside the old top 5 until the next task landed.
-const globalCacheSchema = 2
+//
+// 3 (v11): rollups carry sessions and tokens, and `TopProjects` also lists
+// projects that ran sessions without completing a task. Per-project cache
+// files are stamped with the same number.
+const globalCacheSchema = 3
 
 // globalCacheFileShape is the on-disk JSON shape. A `map[key]entry`
 // schema lets us cache multiple windows side-by-side (the GUI sometimes
@@ -174,6 +178,8 @@ func InvalidateProjectCache(projectID string) {
 // file. Same `map[key]entry` structure as the global cache so the GUI can
 // flip windows without paying for repeated fan-outs.
 type projectCacheFileShape struct {
+	// Schema follows globalCacheSchema; a file from another version is a miss.
+	Schema  int                         `json:"schema"`
 	Entries map[string]*ProjectInsights `json:"entries"`
 }
 
@@ -200,6 +206,9 @@ func readProjectCache(projectID string, start, end time.Time) (*ProjectInsights,
 	if err := json.Unmarshal(bytes, &shape); err != nil {
 		return nil, false
 	}
+	if shape.Schema != globalCacheSchema {
+		return nil, false
+	}
 	entry, ok := shape.Entries[cacheKey(start, end)]
 	if !ok || entry == nil {
 		return nil, false
@@ -220,13 +229,14 @@ func writeProjectCache(out *ProjectInsights) {
 	if err != nil {
 		return
 	}
-	shape := projectCacheFileShape{Entries: map[string]*ProjectInsights{}}
+	shape := projectCacheFileShape{}
 	if bytes, err := os.ReadFile(path); err == nil { //nolint:gosec // path is daemon-controlled
 		_ = json.Unmarshal(bytes, &shape)
 	}
-	if shape.Entries == nil {
+	if shape.Entries == nil || shape.Schema != globalCacheSchema {
 		shape.Entries = map[string]*ProjectInsights{}
 	}
+	shape.Schema = globalCacheSchema
 	shape.Entries[cacheKey(out.WindowStart, out.WindowEnd)] = out
 	encoded, err := json.MarshalIndent(shape, "", "  ")
 	if err != nil {

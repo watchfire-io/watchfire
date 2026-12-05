@@ -5,10 +5,13 @@ import {
   MessageCircleQuestion,
   CheckCircle2,
   ChevronRight,
-  ExternalLink
+  ExternalLink,
+  GitPullRequest,
+  CornerDownRight
 } from 'lucide-react'
 import { useNeedsAttention } from '../../hooks/useNeedsAttention'
 import type { AttentionEntry, AttentionKind } from '../../lib/needs-attention'
+import { formatTaskNumber } from '../../lib/utils'
 
 // Per-kind icon for the entry's leading glyph.
 function kindIcon(kind: AttentionKind) {
@@ -19,6 +22,12 @@ function kindIcon(kind: AttentionKind) {
       return Timer
     case 'input_required':
       return MessageCircleQuestion
+    case 'finish_pending':
+      // v11 — work is done and waits for a finish choice.
+      return GitPullRequest
+    case 'pr_attention':
+      // v11 — an open pull request with failing checks / requested changes.
+      return GitPullRequest
     default:
       return AlertTriangle
   }
@@ -28,7 +37,22 @@ function handleOpen(entry: AttentionEntry): void {
   // Open (or focus) the offending project's own window and route it to the
   // relevant surface — Tasks for failed tasks, just-focus for agent issues
   // (the IssueBanner + Resume live in the always-visible chat pane).
+  if (entry.kind === 'finish_pending' && entry.taskNumber !== undefined) {
+    // v11 — also select the waiting work so its finish bar is up on arrival.
+    void window.watchfire.focusProjectWindow(entry.projectId, entry.target, entry.taskNumber, {
+      finishTask: entry.taskNumber
+    })
+    return
+  }
   void window.watchfire.focusProjectWindow(entry.projectId, entry.target, entry.taskNumber)
+}
+
+// v11 — open the project and its Follow up dialog for the task's pull request.
+function handleFollowUp(entry: AttentionEntry): void {
+  if (entry.taskNumber === undefined) return
+  void window.watchfire.focusProjectWindow(entry.projectId, 'tasks', entry.taskNumber, {
+    followUpTask: entry.taskNumber
+  })
 }
 
 /**
@@ -61,12 +85,12 @@ export function NeedsAttentionPanel() {
         {entries.map((entry) => {
           const Icon = kindIcon(entry.kind)
           return (
-            <li key={entry.id}>
+            <li key={entry.id} className="flex items-stretch">
               <button
                 type="button"
                 onClick={() => handleOpen(entry)}
                 title={`Open ${entry.projectName} →`}
-                className="group w-full flex items-center gap-3 px-4 py-2 text-left hover:bg-[var(--wf-bg-elevated)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fire-500/50"
+                className="group flex-1 min-w-0 flex items-center gap-3 px-4 py-2 text-left hover:bg-[var(--wf-bg-elevated)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fire-500/50"
               >
                 <Icon size={14} className="shrink-0 text-[var(--wf-error)]" />
                 <span className="shrink-0 text-sm font-medium text-[var(--wf-text-primary)] truncate max-w-[40%]">
@@ -77,7 +101,7 @@ export function NeedsAttentionPanel() {
                 </span>
                 {entry.taskNumber !== undefined && (
                   <span className="shrink-0 text-[11px] text-[var(--wf-text-muted)] tabular-nums">
-                    #{entry.taskNumber}
+                    {formatTaskNumber(entry.taskNumber)}
                   </span>
                 )}
                 <span className="flex-1 min-w-0 text-xs text-[var(--wf-text-muted)] truncate">
@@ -89,6 +113,17 @@ export function NeedsAttentionPanel() {
                 />
                 <ChevronRight size={14} className="shrink-0 text-[var(--wf-text-muted)] group-hover:text-[var(--wf-text-secondary)]" />
               </button>
+              {entry.canFollowUp && entry.taskNumber !== undefined && (
+                <button
+                  type="button"
+                  onClick={() => handleFollowUp(entry)}
+                  title="Start a follow-up session on this pull request"
+                  className="shrink-0 inline-flex items-center gap-1 px-3 text-xs font-medium text-fire-400 border-l border-[var(--wf-border)]/60 hover:bg-[var(--wf-bg-elevated)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fire-500/50"
+                >
+                  <CornerDownRight size={12} />
+                  Follow up
+                </button>
+              )}
             </li>
           )
         })}

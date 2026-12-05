@@ -55,6 +55,24 @@ type taskData struct {
 	Title              string
 	Prompt             string
 	AcceptanceCriteria string
+	// v11 — where the work happens. Filled with the v10 wording by default
+	// so the rendered prompt is unchanged for legacy projects.
+	WorktreeDir  string
+	Branch       string
+	TaskFileHint string
+	FinishNote   string
+}
+
+// Workspace tells the task prompt where the agent is working. The zero
+// value means the v10 layout (.watchfire/worktrees/<n> on watchfire/<n>,
+// task file three levels up).
+type Workspace struct {
+	WorktreeDir string // Absolute worktree path
+	Branch      string
+	TaskFile    string // Absolute path of the task YAML in the main checkout
+	// FinishNote is an extra rule about what happens to the branch when the
+	// task is done (e.g. "Watchfire opens the pull request").
+	FinishNote string
 }
 
 // executeTemplate runs a template with the given data.
@@ -128,13 +146,34 @@ func ComposePrompt(project *models.Project) string {
 // ComposeTaskSystemPrompt builds the full system prompt for task mode.
 // It layers: base Watchfire context + project definition + task details.
 func ComposeTaskSystemPrompt(project *models.Project, taskNumber int, title, prompt, acceptanceCriteria string) string {
+	return ComposeTaskSystemPromptIn(project, taskNumber, title, prompt, acceptanceCriteria, Workspace{})
+}
+
+// ComposeTaskSystemPromptIn is ComposeTaskSystemPrompt for a task whose
+// branch and worktree are not at the v10 default location.
+func ComposeTaskSystemPromptIn(project *models.Project, taskNumber int, title, prompt, acceptanceCriteria string, ws Workspace) string {
 	base := ComposePrompt(project)
 
+	padded := padTaskNumber(taskNumber)
 	data := taskData{
-		TaskNumberPadded:   padTaskNumber(taskNumber),
+		TaskNumberPadded:   padded,
 		Title:              title,
 		Prompt:             prompt,
 		AcceptanceCriteria: acceptanceCriteria,
+		WorktreeDir:        ".watchfire/worktrees/" + padded + "/",
+		Branch:             "watchfire/" + padded,
+		TaskFileHint: ".watchfire/tasks/" + padded + ".yaml (relative to project root, i.e. ../../../.watchfire/tasks/" +
+			padded + ".yaml from your worktree)",
+		FinishNote: ws.FinishNote,
+	}
+	if ws.WorktreeDir != "" {
+		data.WorktreeDir = ws.WorktreeDir
+	}
+	if ws.Branch != "" {
+		data.Branch = ws.Branch
+	}
+	if ws.TaskFile != "" {
+		data.TaskFileHint = ws.TaskFile + " (an absolute path — the file lives in the main checkout, NOT inside your worktree)"
 	}
 
 	var b strings.Builder
@@ -142,6 +181,29 @@ func ComposeTaskSystemPrompt(project *models.Project, taskNumber int, title, pro
 	b.WriteString("\n\n")
 	b.WriteString(executeTemplate(taskSystemTemplate, data))
 
+	return b.String()
+}
+
+// ComposeSessionSystemPrompt builds the system prompt for a session a
+// person started by hand: the base Watchfire context and project
+// instructions, plus where the session is working. Unlike task mode there
+// is no completion step — the person decides when the session is finished.
+func ComposeSessionSystemPrompt(project *models.Project, ws Workspace) string {
+	var b strings.Builder
+	b.WriteString(ComposePrompt(project))
+	b.WriteString("\n\n## Current Session\n\n")
+	b.WriteString("You are working with the user interactively, in your own git worktree")
+	if ws.WorktreeDir != "" {
+		b.WriteString(": " + ws.WorktreeDir)
+	}
+	b.WriteString(".\n")
+	if ws.Branch != "" {
+		b.WriteString("It is a full copy of the codebase on branch " + ws.Branch + ". ")
+	}
+	b.WriteString("All your code changes should happen here, not in the main checkout.\n\n")
+	b.WriteString("- Commit your work on this branch as you go.\n")
+	b.WriteString("- Do not push, merge, or open pull requests yourself. The user chooses what happens to this branch when the session is finished, and Watchfire carries it out.\n")
+	b.WriteString("- There is no task file to update for this session.\n")
 	return b.String()
 }
 

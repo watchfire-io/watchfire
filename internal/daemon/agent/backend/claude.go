@@ -73,6 +73,9 @@ func (c *Claude) BuildCommand(opts CommandOpts) (Command, error) {
 		"--append-system-prompt", opts.SystemPrompt,
 		"--dangerously-skip-permissions",
 	}
+	if opts.ResumeSessionID != "" {
+		args = append(args, "--resume", opts.ResumeSessionID)
+	}
 	if opts.InitialPrompt != "" {
 		args = append(args, opts.InitialPrompt)
 	}
@@ -161,6 +164,102 @@ func (c *Claude) LocateTranscript(workDir string, started time.Time, sessionHint
 	}
 
 	return "", fmt.Errorf("no transcript found for session %q in %s", sessionHint, transcriptDir)
+}
+
+// ResumeInfo reads the session ID and working directory out of a stored
+// Claude Code transcript. Every line carries the session ID; the working
+// directory first appears on a conversation line, so a transcript with no
+// exchange at all has nothing to resume.
+func (c *Claude) ResumeInfo(storedTranscript string) (sessionID, workDir string, err error) {
+	f, err := os.Open(storedTranscript) //nolint:gosec // daemon-controlled session log dir
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = f.Close() }()
+
+	// Lines can be several megabytes (tool results are inlined).
+	r := bufio.NewReaderSize(f, 256*1024)
+	for sessionID == "" || workDir == "" {
+		line, readErr := r.ReadBytes('\n')
+		if len(line) > 0 {
+			var entry struct {
+				SessionID string `json:"sessionId"`
+				Cwd       string `json:"cwd"`
+			}
+			if json.Unmarshal(line, &entry) == nil {
+				if sessionID == "" {
+					sessionID = entry.SessionID
+				}
+				if workDir == "" {
+					workDir = entry.Cwd
+				}
+			}
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	if sessionID == "" || workDir == "" {
+		return "", "", fmt.Errorf("the transcript holds no conversation to resume")
+	}
+	return sessionID, workDir, nil
+}
+
+// TranscriptSessionID reads the session ID off the head of a transcript;
+// every line carries it, starting with the first.
+func (c *Claude) TranscriptSessionID(storedTranscript string) string {
+	f, err := os.Open(storedTranscript) //nolint:gosec // daemon-controlled session log dir
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	r := bufio.NewReaderSize(f, 64*1024)
+	for i := 0; i < 20; i++ {
+		line, readErr := r.ReadBytes('\n')
+		var entry struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(line, &entry) == nil && entry.SessionID != "" {
+			return entry.SessionID
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	return ""
+}
+
+// SessionTranscriptPath is ~/.claude/projects/<dir>/<session-id>.jsonl.
+func (c *Claude) SessionTranscriptPath(workDir, sessionID string) (string, error) {
+	if workDir == "" || sessionID == "" || strings.ContainsAny(sessionID, "/\\") {
+		return "", fmt.Errorf("workDir and a valid session ID are required")
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(homeDir, ".claude", "projects", claudeProjectDirName(workDir), sessionID+".jsonl"), nil
+}
+
+// EnsureResumable puts the stored transcript back where Claude Code looks
+// for it when Claude's own copy has been pruned. An existing copy is never
+// touched: it is the newer of the two.
+func (c *Claude) EnsureResumable(workDir, sessionID, storedTranscript string) error {
+	dst, err := c.SessionTranscriptPath(workDir, sessionID)
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Stat(dst); statErr == nil {
+		return nil
+	}
+	data, err := os.ReadFile(storedTranscript) //nolint:gosec // daemon-controlled session log dir
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o600)
 }
 
 // claudeProjectDirName reproduces Claude Code's per-project transcript

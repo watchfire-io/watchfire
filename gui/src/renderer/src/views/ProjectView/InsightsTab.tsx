@@ -2,36 +2,46 @@
 //
 // The companion to the v6.0 dashboard rollup card. Rendered as a fifth
 // (sixth, with this tab) center tab on the per-project view. Layout:
-// KPI strip → tasks-per-day stacked bar → agent donut + table → duration
-// histogram. Window selector chip group at the top (7d / 30d / 90d / All).
+// KPI strip → sessions-per-day bars → code churn → agent donut + table →
+// task duration. Window selector chip group at the top (7d / 30d / 90d / All).
+//
+// v11: the headline is sessions run, lines changed and tokens spent. A task
+// is a unit of planning, so "tasks done" moved to the second row; a session
+// is a unit of work the agents actually did.
 //
 // Charts are drawn with raw SVG / flex divs to keep the dep tree light —
-// matching the approach the dashboard rollup card already uses. The cost
-// KPI surfaces a partial-data caveat icon when some completed tasks
-// don't carry cost numbers (task 0056 still gates that data).
+// matching the approach the dashboard rollup card already uses.
 
 import { useMemo, useState } from 'react'
 import { AlertTriangle, GitCommitHorizontal, Sparkles } from 'lucide-react'
 import { useProjectInsights } from '../../hooks/useProjectInsights'
 import {
+  agentsBySessions,
   agentSegmentWidths,
+  agentTokens,
   churnBarHeights,
   codeCoverageNote,
-  dayBarHeights,
-  formatCost,
   formatDuration,
   formatInt,
   formatLinesPair,
   formatPercent,
+  formatSessionSplit,
   formatSignedLines,
+  formatTokenBreakdown,
+  formatTokens,
   hasCodeData,
   INSIGHTS_WINDOWS,
+  linesChanged,
   mergeRate,
+  sessionBarHeights,
+  tokenCoverageNote,
+  tokensTotal,
   readSavedWindow,
   saveWindow,
   type InsightsWindow
 } from '../../lib/insights-rollup'
 import { cn } from '../../lib/utils'
+import { SessionsHeatmap } from '../../components/insights/SessionsHeatmap'
 import type { ProjectInsights } from '../../generated/watchfire_pb'
 
 interface Props {
@@ -90,7 +100,7 @@ export function InsightsTab({ projectId }: Props) {
           </p>
         ) : loading && !insights ? (
           <InsightsSkeleton />
-        ) : !insights || insights.tasksTotal === 0 ? (
+        ) : !insights || (insights.tasksTotal === 0 && insights.sessionsTotal === 0) ? (
           <EmptyState />
         ) : (
           <InsightsBody insights={insights} />
@@ -139,7 +149,7 @@ function EmptyState() {
   return (
     <div className="rounded-[var(--wf-radius-md)] border border-dashed border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-8 text-center">
       <p className="text-sm text-[var(--wf-text-muted)]">
-        No completed tasks yet — run a task to populate insights.
+        Nothing ran in this window — start a session to populate insights.
       </p>
     </div>
   )
@@ -167,19 +177,14 @@ interface BodyProps {
 }
 
 function InsightsBody({ insights }: BodyProps) {
-  const partialCost = insights.tasksMissingCost > 0
-
-  const successPct = useMemo(() => {
-    const total = Number(insights.tasksTotal)
-    if (total <= 0) return formatPercent(0)
-    return formatPercent(Number(insights.tasksSucceeded) / total)
-  }, [insights])
-  const totalDuration = useMemo(
-    () => formatDuration(insights.totalDurationMs),
+  const sessionTime = useMemo(() => formatDuration(insights.sessionsDurationMs), [insights])
+  const tokens = useMemo(() => tokensTotal(insights), [insights])
+  const tokenNote = useMemo(
+    () => tokenCoverageNote(insights.sessionsWithTokens, insights.sessionsTotal),
     [insights]
   )
-  const costLabel = useMemo(
-    () => formatCost(insights.totalCostUsd, insights.tasksMissingCost),
+  const changed = useMemo(
+    () => linesChanged(insights.totalLinesAdded, insights.totalLinesRemoved),
     [insights]
   )
 
@@ -188,42 +193,50 @@ function InsightsBody({ insights }: BodyProps) {
   return (
     <div className="space-y-4">
       <section className="grid grid-cols-2 sm:grid-cols-4 gap-3" aria-label="Headline metrics">
-        <KpiCell label="Tasks" value={String(insights.tasksTotal)} />
-        <KpiCell label="Success" value={successPct} />
-        <KpiCell label="Time" value={totalDuration} />
         <KpiCell
-          label="Cost"
-          value={costLabel}
-          warn={partialCost}
-          warnHint={`${insights.tasksMissingCost} task${insights.tasksMissingCost === 1 ? '' : 's'} missing cost`}
+          label="Sessions run"
+          value={formatInt(insights.sessionsTotal)}
+          sub={formatSessionSplit(insights.sessionsTotal, insights.sessionsInteractive)}
         />
+        <KpiCell
+          label="Lines changed"
+          value={formatInt(changed)}
+          sub={formatLinesPair(insights.totalLinesAdded, insights.totalLinesRemoved)}
+        />
+        <KpiCell
+          label="Tokens spent"
+          value={insights.sessionsWithTokens > 0 ? formatTokens(tokens) : '—'}
+          sub={
+            insights.sessionsWithTokens > 0 ? formatTokenBreakdown(insights) : 'No token data yet'
+          }
+          warn={tokenNote !== null && insights.sessionsWithTokens > 0}
+          warnHint={tokenNote ?? undefined}
+        />
+        <KpiCell label="Agent time" value={sessionTime} />
       </section>
 
-      <CodeOutputSection insights={insights} show={showCode} />
-
       <section
-        aria-label="Tasks per day"
+        aria-label="Sessions per day"
         className="rounded-[var(--wf-radius-md)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-4"
       >
         <header className="flex items-center justify-between mb-2">
           <h4 className="text-xs font-semibold text-[var(--wf-text-secondary)]">
-            Tasks per day
+            Sessions per day
           </h4>
-          <LegendDot label="Succeeded" color="var(--wf-success, #22c55e)">
-            <LegendDot label="Failed" color="var(--wf-warning, #ef4444)" />
-          </LegendDot>
         </header>
-        <DayStackedBar buckets={insights.tasksByDay} />
+        <SessionsHeatmap buckets={insights.tasksByDay} windowStart={insights.windowStart} />
       </section>
+
+      <CodeOutputSection insights={insights} show={showCode} />
 
       {showCode && (
         <section
-          aria-label="Code churn per day"
+          aria-label="Lines changed per day"
           className="rounded-[var(--wf-radius-md)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-4"
         >
           <header className="flex items-center justify-between mb-2">
             <h4 className="text-xs font-semibold text-[var(--wf-text-secondary)]">
-              Code churn per day
+              Lines changed per day
             </h4>
             <LegendDot label="Added" color="var(--wf-success, #22c55e)">
               <LegendDot label="Removed" color="var(--wf-warning, #ef4444)" />
@@ -246,11 +259,11 @@ function InsightsBody({ insights }: BodyProps) {
         </section>
 
         <section
-          aria-label="Duration"
+          aria-label="Task duration"
           className="rounded-[var(--wf-radius-md)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-4"
         >
           <h4 className="text-xs font-semibold text-[var(--wf-text-secondary)] mb-3">
-            Duration
+            Task duration
           </h4>
           <DurationHistogram insights={insights} />
         </section>
@@ -306,54 +319,13 @@ function LegendDot({ label, color, children }: LegendDotProps) {
   )
 }
 
-interface DayStackedBarProps {
-  buckets: ProjectInsights['tasksByDay']
-}
-
-function DayStackedBar({ buckets }: DayStackedBarProps) {
-  const slice = buckets.length > MAX_DAY_CELLS ? buckets.slice(-MAX_DAY_CELLS) : buckets
-  const cells = useMemo(() => dayBarHeights(slice, BAR_HEIGHT_PX), [slice])
-
-  if (cells.length === 0) {
-    return (
-      <div
-        className="h-24 rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] flex items-center justify-center"
-      >
-        <span className="text-[10px] text-[var(--wf-text-muted)]">No daily activity</span>
-      </div>
-    )
-  }
-
-  return (
-    <div className="rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] p-3">
-      <div className="flex items-end gap-0.5" style={{ height: `${BAR_HEIGHT_PX}px` }}>
-        {cells.map((c) => (
-          <div
-            key={c.date}
-            title={`${c.date}: ${c.total} tasks`}
-            className="flex-1 flex flex-col-reverse min-w-[3px]"
-          >
-            <div
-              style={{ height: `${c.succeededHeight}px`, backgroundColor: 'var(--wf-success, #22c55e)' }}
-            />
-            <div
-              style={{ height: `${c.failedHeight}px`, backgroundColor: 'var(--wf-warning, #ef4444)' }}
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 interface CodeOutputSectionProps {
   insights: ProjectInsights
   show: boolean
 }
 
-// CodeOutputSection — v8.0 Inferno shipped-code KPI strip. Surfaces commit
-// volume, net-line delta, files touched and merge rate so the tab answers
-// "how much did the agents ship?", with an honest coverage caption when some
+// CodeOutputSection — the second KPI row: commit volume, net-line delta,
+// files touched and tasks done, with an honest coverage caption when some
 // tasks predate code-metrics capture.
 function CodeOutputSection({ insights, show }: CodeOutputSectionProps) {
   const coverage = useMemo(
@@ -374,18 +346,22 @@ function CodeOutputSection({ insights, show }: CodeOutputSectionProps) {
         <div className="flex items-center gap-2 text-[11px] text-[var(--wf-text-muted)]">
           <GitCommitHorizontal size={13} />
           <span>
-            No code-output data yet — metrics are captured at merge time for new
-            tasks.
+            No lines changed yet — code stats are captured when a task&apos;s work is
+            merged.
           </span>
         </div>
       </section>
     )
   }
 
-  const mergeHint =
+  const succeededPct =
+    insights.tasksTotal > 0
+      ? formatPercent(Number(insights.tasksSucceeded) / Number(insights.tasksTotal))
+      : formatPercent(0)
+  const tasksHint =
     insights.tasksViaPr > 0
-      ? `${insights.tasksMerged} merged · ${insights.tasksViaPr} via PR`
-      : `${insights.tasksMerged} of ${insights.tasksTotal} tasks merged`
+      ? `${succeededPct} succeeded · ${insights.tasksMerged} merged · ${insights.tasksViaPr} via PR`
+      : `${succeededPct} succeeded · ${mergePct} merged`
 
   return (
     <section aria-label="Code output" className="space-y-1.5">
@@ -397,7 +373,7 @@ function CodeOutputSection({ insights, show }: CodeOutputSectionProps) {
           sub={formatLinesPair(insights.totalLinesAdded, insights.totalLinesRemoved)}
         />
         <KpiCell label="Files touched" value={formatInt(insights.totalFilesChanged)} />
-        <KpiCell label="Merge rate" value={mergePct} sub={mergeHint} />
+        <KpiCell label="Tasks done" value={formatInt(insights.tasksTotal)} sub={tasksHint} />
       </div>
       {coverage && (
         <p className="text-[10px] text-[var(--wf-text-muted)] flex items-center gap-1">
@@ -455,9 +431,9 @@ const DONUT_RADIUS = 56
 const DONUT_STROKE = 22
 
 function AgentDonut({ agents }: AgentDonutProps) {
-  const segments = useMemo(() => agentSegmentWidths(agents), [agents])
+  const segments = useMemo(() => agentSegmentWidths(agentsBySessions(agents)), [agents])
   const totalCount = useMemo(
-    () => agents.reduce((sum, a) => sum + Number(a.count), 0),
+    () => agents.reduce((sum, a) => sum + Number(a.sessions), 0),
     [agents]
   )
 
@@ -523,7 +499,7 @@ function AgentDonut({ agents }: AgentDonutProps) {
           className="fill-[var(--wf-text-muted)]"
           style={{ fontSize: 10 }}
         >
-          tasks
+          sessions
         </text>
       </svg>
     </div>
@@ -546,9 +522,9 @@ function AgentTable({ agents }: AgentTableProps) {
       <thead className="text-[var(--wf-text-muted)]">
         <tr>
           <th className="text-left font-medium pb-1">Agent</th>
+          <th className="text-right font-medium pb-1">Sessions</th>
+          <th className="text-right font-medium pb-1">Tokens</th>
           <th className="text-right font-medium pb-1">Tasks</th>
-          <th className="text-right font-medium pb-1">Success</th>
-          <th className="text-right font-medium pb-1">Avg</th>
           {showOutput && <th className="text-right font-medium pb-1">Commits</th>}
           {showOutput && <th className="text-right font-medium pb-1">Net</th>}
         </tr>
@@ -566,10 +542,15 @@ function AgentTable({ agents }: AgentTableProps) {
                 <span className="font-medium">{a.agent}</span>
               </span>
             </td>
-            <td className="text-right tabular-nums py-1.5">{Number(a.count)}</td>
-            <td className="text-right tabular-nums py-1.5">{formatPercent(a.successRate)}</td>
-            <td className="text-right tabular-nums py-1.5 text-[var(--wf-text-muted)]">
-              {formatDuration(a.avgDurationMs)}
+            <td className="text-right tabular-nums py-1.5">{formatInt(a.sessions)}</td>
+            <td className="text-right tabular-nums py-1.5">
+              {agentTokens(a) > 0 ? formatTokens(agentTokens(a)) : '—'}
+            </td>
+            <td
+              className="text-right tabular-nums py-1.5 text-[var(--wf-text-muted)]"
+              title={`${formatPercent(a.successRate)} succeeded · ${formatDuration(a.avgDurationMs)} avg`}
+            >
+              {Number(a.count)}
             </td>
             {showOutput && (
               <td className="text-right tabular-nums py-1.5">{formatInt(a.commits)}</td>

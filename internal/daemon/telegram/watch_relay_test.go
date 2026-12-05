@@ -258,7 +258,11 @@ func TestWatchRelayStopsWhenWatchTurnsOff(t *testing.T) {
 		t.Fatalf("seed integrations: %v", err)
 	}
 
-	fake := newFakeBotAPI(t, updateJSON(1, 42, 42, "nuno", "/watch off"))
+	// The /watch off update is queued only once the relay has started (below).
+	// Scripting it up front raced the relay's start: when the bridge handled
+	// the toggle before its first reconcile, no relay ever ran and the start
+	// marker this test waits for was never sent.
+	fake := newFakeBotAPI(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	done := make(chan struct{})
 	defer close(done)
@@ -279,6 +283,9 @@ func TestWatchRelayStopsWhenWatchTurnsOff(t *testing.T) {
 	startBridge(t, b)
 
 	waitFor(t, "start marker", func() bool { return sentContaining(fake, "▶ task 0003") })
+	fake.mu.Lock()
+	fake.script = append(fake.script, updateJSON(1, 42, 42, "nuno", "/watch off"))
+	fake.mu.Unlock()
 	waitFor(t, "watch-off ack", func() bool { return sentContaining(fake, "Watch is <b>off</b>") })
 	waitFor(t, "relay wound down", func() bool {
 		b.watchMu.Lock()

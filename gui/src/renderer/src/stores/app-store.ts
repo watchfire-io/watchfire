@@ -29,6 +29,13 @@ export interface FocusRequest {
   projectId: string
   target: FocusRequestTarget
   taskNumber?: number
+  // v11 — session routing (dashboard Sessions list click-through): attach
+  // the terminal to this running session…
+  sessionId?: string
+  // …or select this task's waiting work so its finish bar shows.
+  finishTask?: number
+  // …or open the Follow up dialog for this task's pull request.
+  followUpTask?: number
 }
 
 interface AppState {

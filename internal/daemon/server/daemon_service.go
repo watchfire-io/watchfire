@@ -8,11 +8,17 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/watchfire-io/watchfire/internal/buildinfo"
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/focus"
 	"github.com/watchfire-io/watchfire/internal/daemon/tray"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
+
+// APILevel is the daemon's feature level, reported in DaemonStatus so a
+// client can tell an older daemon apart (pre-v11 daemons report 0) and hide
+// what it cannot serve. 11 = sessions, finish actions, issue import.
+const APILevel int32 = 11
 
 type daemonService struct {
 	pb.UnimplementedDaemonServiceServer
@@ -27,8 +33,13 @@ func (s *daemonService) GetStatus(_ context.Context, _ *emptypb.Empty) (*pb.Daem
 
 	agents := s.server.agentManager.ListAgents()
 	activeProjects := make([]string, 0, len(agents))
+	seen := make(map[string]bool, len(agents))
 	for _, a := range agents {
-		activeProjects = append(activeProjects, a.ProjectID)
+		// v11 — a project can run several agents; list it once.
+		if !seen[a.ProjectID] {
+			seen[a.ProjectID] = true
+			activeProjects = append(activeProjects, a.ProjectID)
+		}
 	}
 
 	updateAvailable, updateVersion, updateURL := s.server.GetUpdateState()
@@ -43,6 +54,8 @@ func (s *daemonService) GetStatus(_ context.Context, _ *emptypb.Empty) (*pb.Daem
 		UpdateAvailable: updateAvailable,
 		UpdateVersion:   updateVersion,
 		UpdateUrl:       updateURL,
+		Version:         buildinfo.Version,
+		ApiLevel:        APILevel,
 	}, nil
 }
 

@@ -7,7 +7,12 @@ import { isAgentWorking } from '../../lib/agent-utils'
 import { sortProjectsByActivity, hasFailedTask } from '../../lib/dashboard-filters'
 import { useNeedsAttention } from '../../hooks/useNeedsAttention'
 import { formatTaskNumber } from '../../lib/utils'
-import type { AgentStatus, Project, Task } from '../../generated/watchfire_pb'
+import { useSessionsStore } from '../../stores/sessions-store'
+import { useSessionsSupported } from '../../stores/daemon-store'
+import { useAgentsStore } from '../../stores/agents-store'
+import { monitorSessionLines, runningDetail, sessionStateLabel, sessionTitle } from '../../lib/sessions'
+import { workingProjectIds } from '../../lib/dashboard-summary'
+import type { AgentStatus, Project, Session, Task } from '../../generated/watchfire_pb'
 
 /**
  * The always-on-top mini-monitor (v8 Inferno — stretch). A small, floating,
@@ -30,6 +35,11 @@ export function MiniMonitor() {
   // Drives the per-row attention flag and the header count. Also keeps the
   // tasks store populated, which the activity sort below consumes.
   const attention = useNeedsAttention()
+  // v11 — a project running more than one session gets one line per session
+  // instead of its single row. Empty (and never fetched) on an older daemon.
+  const sessionsSupported = useSessionsSupported()
+  const allSessions = useSessionsStore((s) => s.all)
+  const fetchAllSessions = useSessionsStore((s) => s.fetchAll)
 
   // Keep project + agent status live. The home window only refetches on
   // (re)connect, so the monitor owns its own light poll while it's open.
@@ -40,6 +50,14 @@ export function MiniMonitor() {
     }, 4000)
     return () => clearInterval(interval)
   }, [fetchProjects, fetchAllAgentStatuses])
+
+  // Sessions ride the same 4 s cadence as the agent-status poll above.
+  useEffect(() => {
+    if (!sessionsSupported) return
+    void fetchAllSessions()
+    const interval = setInterval(() => void fetchAllSessions(), 4000)
+    return () => clearInterval(interval)
+  }, [sessionsSupported, fetchAllSessions])
 
   const attentionByProject = useMemo(() => {
     const map = new Map<string, number>()
@@ -54,9 +72,10 @@ export function MiniMonitor() {
     [projects, tasksByProjectId, agentStatuses]
   )
 
+  // A project whose only running agent is an additional session is working too.
   const workingCount = useMemo(
-    () => projects.filter((p) => isAgentWorking(agentStatuses[p.projectId])).length,
-    [projects, agentStatuses]
+    () => workingProjectIds(projects, agentStatuses, sessionsSupported ? allSessions : []).size,
+    [projects, agentStatuses, sessionsSupported, allSessions]
   )
   const attentionCount = attentionByProject.size
 
@@ -93,15 +112,29 @@ export function MiniMonitor() {
             <p className="text-[11px] text-[var(--wf-text-muted)]">No projects yet.</p>
           </div>
         ) : (
-          sorted.map((project) => (
-            <MonitorRow
-              key={project.projectId}
-              project={project}
-              status={agentStatuses[project.projectId]}
-              attentionCount={attentionByProject.get(project.projectId) ?? 0}
-              tasksByProjectId={tasksByProjectId}
-            />
-          ))
+          sorted.map((project) => {
+            const lines = sessionsSupported
+              ? monitorSessionLines(allSessions, project.projectId)
+              : []
+            if (lines.length > 0) {
+              return lines.map((session) => (
+                <SessionRow
+                  key={`${project.projectId}:${session.sessionId || 'primary'}`}
+                  project={project}
+                  session={session}
+                />
+              ))
+            }
+            return (
+              <MonitorRow
+                key={project.projectId}
+                project={project}
+                status={agentStatuses[project.projectId]}
+                attentionCount={attentionByProject.get(project.projectId) ?? 0}
+                tasksByProjectId={tasksByProjectId}
+              />
+            )
+          })
         )}
       </div>
     </div>
@@ -142,6 +175,55 @@ function MonitorRow({
           </span>
         ) : (
           <span className="text-[var(--wf-text-muted)]">{idleLabel(tasks)}</span>
+        )}
+      </span>
+    </button>
+  )
+}
+
+// v11 — one line for one running session of a project that runs several.
+// Clicking opens the project window attached to that session.
+function SessionRow({ project, session }: { project: Project; session: Session }) {
+  const needsYou = session.state === 'needs_input'
+  // Display name ("Claude Code"), as on the dashboard and in the project view.
+  const agents = useAgentsStore((s) => s.agents)
+  const ensureAgentsLoaded = useAgentsStore((s) => s.ensureLoaded)
+  useEffect(() => {
+    void ensureAgentsLoaded()
+  }, [ensureAgentsLoaded])
+  const detail = runningDetail(session, agents)
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        window.watchfire.focusProjectWindow(project.projectId, 'main', undefined, {
+          sessionId: session.sessionId
+        })
+      }
+      title={`Open ${project.name} · ${sessionTitle(session)}${detail ? ` · ${detail}` : ''}`}
+      className="group w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--wf-bg-elevated)] transition-colors"
+    >
+      <StatusDot color={project.color || '#e07040'} pulsing size="sm" />
+      <span className="font-medium text-xs truncate min-w-0 flex-1">
+        {project.name}
+        {session.slot > 0 && (
+          <span className="ml-1 font-normal text-[10px] text-[var(--wf-text-muted)] tabular-nums">
+            ·{session.slot}
+          </span>
+        )}
+      </span>
+      <span className="shrink-0 text-[10px] max-w-[55%] truncate text-right">
+        {needsYou ? (
+          <span className="inline-flex items-center gap-1 text-[var(--wf-error)]">
+            <AlertTriangle size={10} className="shrink-0" />
+            {sessionStateLabel(session.state)}
+          </span>
+        ) : (
+          <span className="text-fire-400">
+            {session.taskNumber > 0 && !session.title
+              ? `Task ${formatTaskNumber(session.taskNumber)}`
+              : sessionTitle(session)}
+          </span>
         )}
       </span>
     </button>

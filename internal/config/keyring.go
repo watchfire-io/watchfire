@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"testing"
 
 	"github.com/zalando/go-keyring"
 )
@@ -77,6 +78,13 @@ var (
 // `resolveSecretStore` (`internal/config/integrations.go`) on first
 // access; the result is cached for the rest of the process lifetime.
 func chooseSecretStore() (secretStore, error) {
+	// Under `go test` HOME usually points at a temp dir, and probing the OS
+	// keyring from there makes macOS raise a "Keychain Not Found" dialog on
+	// the developer's screen (whose "Reset To Defaults" button resets the
+	// login keychain). Tests always use the file store.
+	if testing.Testing() {
+		return newFileSecretStore()
+	}
 	if k, err := newKeyringStore(); err == nil {
 		return k, nil
 	} else {

@@ -24,6 +24,7 @@ interface WatchfireAPI {
   checkProjectExists(folderPath: string): Promise<boolean>
   getVersion(): Promise<string>
   onDaemonShutdown(callback: () => void): void
+  onDaemonReady(callback: () => void): () => void
 
   // CLI installation
   installCLI(): Promise<boolean>
@@ -68,9 +69,23 @@ interface WatchfireAPI {
 
   // v8 Inferno — mission control: open/focus a project window and route it to a
   // surface (needs-attention click-through), plus the renderer-side receiver.
-  focusProjectWindow(projectId: string, target?: string, taskNumber?: number): Promise<void>
+  focusProjectWindow(
+    projectId: string,
+    target?: string,
+    taskNumber?: number,
+    // v11 — attach to a running session / select waiting work to finish
+    // …or open the Follow up dialog for a task's pull request
+    session?: { sessionId?: string; finishTask?: number; followUpTask?: number }
+  ): Promise<void>
   onProjectFocus(
-    callback: (payload: { projectId: string; target?: string; taskNumber?: number }) => void
+    callback: (payload: {
+      projectId: string
+      target?: string
+      taskNumber?: number
+      sessionId?: string
+      finishTask?: number
+      followUpTask?: number
+    }) => void
   ): void
 
   // v8 Inferno — mission control: which projects already have their own window,

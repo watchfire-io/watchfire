@@ -58,6 +58,15 @@ create_task  →  run_task  →  wait_for_task  →  get_task  →  get_task_dif
 *refuse* while an agent is running — they never queue and never replace. Wait
 with `wait_for_task`, or abort with `stop_agent`.
 
+**Sessions run alongside.** `start_session` is the exception: it starts an
+agent on a prompt *next to* whatever is running — in its own worktree
+(default) or in the project's main checkout (`workspace: "main"`). It does
+not merge when it ends; a worktree session waits for a person to pick a
+finish action. `list_sessions` shows everything at work in a project, each
+with a type (`interactive` / `automated`) and a workspace (`main` /
+`worktree`); `stop_session` stops one. For work that should be merged and
+verified, stay with the factory loop.
+
 ### Modes
 
 | Mode | Started by | What it does |
@@ -146,6 +155,7 @@ project's chat agent**, auto-starting one if nothing is running. Watch mode
 | `/status`, `/tasks` | Daemon and task overview. |
 | `/run <n>`, `/run all` | Start a task / run-all. **Replaces** a running agent. |
 | `/wildfire`, `/stop` | Start the autonomous loop; stop whatever is running. |
+| `/sessions`, `/session [main\|worktree] <prompt>`, `/session stop <slot>` | List the project's sessions; start an interactive one next to the main agent; stop one. Watch and `/say` stay on the main agent. |
 | `/generate`, `/plan` | Definition / task generation. |
 | `/new` | Fresh chat session, clearing context. |
 | `/agent` | Switch the project's coding-agent backend. |

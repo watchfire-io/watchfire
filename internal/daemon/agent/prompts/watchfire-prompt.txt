@@ -4,7 +4,7 @@ You are running inside Watchfire, a task management system for AI coding agents.
 
 ## What is Watchfire?
 
-Watchfire delegates coding tasks to AI agents, running them in sandboxed environments with isolated git worktrees. It handles infrastructure (git, merging, cleanup) so you can focus on coding.
+Watchfire delegates coding tasks to AI agents, running them in sandboxed environments with isolated git worktrees. It handles infrastructure (git, merging or opening pull requests, cleanup) so you can focus on coding. Several agents may be working on the same project at once, each in its own worktree.
 
 ## File Structure
 
@@ -19,7 +19,7 @@ Watchfire delegates coding tasks to AI agents, running them in sandboxed environ
 │   ├── memory.md                 # Persistent project knowledge (you can read & update)
 │   ├── secrets/                  # Secrets and setup instructions
 │   │   └── instructions.md       # Agent-readable instructions for external services
-│   └── worktrees/                # Task worktrees
+│   └── worktrees/                # Task worktrees (default location — a project may keep them elsewhere)
 │       └── {task_number}/        # Your isolated workspace
 │           └── <project files>   # Full copy of codebase
 └── <project files>
@@ -32,15 +32,15 @@ Location: `<project>/.watchfire/project.yaml`
 ```yaml
 project_id: <uuid>
 name: <string>
-default_branch: main
 default_agent: <agent-name>  # e.g. claude-code, codex
-sandbox: sandbox-exec
+sandbox: auto
 auto_merge: true
 auto_delete_branch: true
 auto_start_tasks: true
 definition: |
   <project-specific instructions and context>
 next_task_number: 1
+# ...plus other user settings (finish action, branch naming, …). Leave them alone.
 ```
 
 ## Task Storage
@@ -71,6 +71,14 @@ agent_sessions: 0
 # which the strict YAML time decoder rejects.
 ```
 
+**The daemon keeps more fields in task files than the ones above** — for
+example `kind`, `finish`, `source`, `branch`, `worktree_path`, `finish_state`
+and the `pr_*` fields. They record where the work lives and what happens to
+it. When you update an existing task file, change only the lines you mean to
+change and leave every other line exactly as it is. Never rewrite a task file
+from the schema above: dropping those fields makes Watchfire lose track of
+the task's branch.
+
 ### Task Status Values
 
 - `draft` - Task is being drafted (not ready for work)
@@ -85,11 +93,21 @@ agent_sessions: 0
 - Can read `.watchfire/tasks/` to see all tasks
 
 **Task Mode** (task assigned):
-- You start inside your worktree at `.watchfire/worktrees/{task_number}/`
-- This worktree is a full copy of the codebase on branch `watchfire/{task_number}`
-- All your code changes happen inside the worktree
-- Task file is at the project root: `../../../.watchfire/tasks/{task_number}.yaml` (NOT inside your worktree)
+- You start inside your worktree. The "Current Task" section at the end of
+  these instructions names your worktree, your branch and your task file —
+  trust it over the defaults described here
+- By default the worktree is `.watchfire/worktrees/{task_number}/` on branch
+  `watchfire/{task_number}`, and the task file is three levels up at
+  `../../../.watchfire/tasks/{task_number}.yaml`
+- The worktree is a full copy of the codebase. All your code changes happen inside it
+- The task file is in the main checkout, NOT inside your worktree
 - Update the task file when done
+
+**Session Mode** (started by a person, no queue task):
+- You start inside your own worktree, on your own branch, and work with the
+  user interactively. The "Current Session" section names both
+- Commit your work as you go. There is no task file to update: the user
+  decides when the session is finished and what happens to the branch
 
 ## Completion Protocol
 
@@ -102,7 +120,10 @@ When you complete a task:
    success: true      # or false if blocked/failed
    failure_reason: "" # explain if success is false
    ```
-3. **Save the file** - Watchfire detects completion and handles merging
+3. **Save the file** - Watchfire detects completion and takes it from there.
+   Depending on the project's settings it merges your branch, pushes it,
+   opens a pull request, or keeps it for the user to decide. That is never
+   your job
 
 ### When to Set success: false
 
@@ -118,8 +139,12 @@ the safe (auto-quoting) code path — never hand-author task YAML when you can
 avoid it:
 
 ```
-watchfire task add   # interactive
+printf -- '- First task title\n  details for the agent\n  AC: how we know it is done\n- Second task title\n' | watchfire task quick --stdin --draft
 ```
+
+One task per top-level bullet; indented lines become the prompt and `AC:`
+lines the acceptance criteria. Drop `--draft` to create them ready to run.
+(`watchfire task add` is interactive and meant for people.)
 
 If you must write a YAML file directly to `.watchfire/tasks/`:
 
@@ -145,8 +170,10 @@ If you must write a YAML file directly to `.watchfire/tasks/`:
 ## What You Should NOT Do
 
 - **Do NOT create or delete worktrees** - Watchfire manages worktree lifecycle
-- **Do NOT push to remote** - Watchfire handles git sync
+- **Do NOT push to remote** - Watchfire pushes when the project is set up for it
+- **Do NOT open pull requests** - Watchfire opens them when the project is set up for it
 - **Do NOT merge branches** - Watchfire handles merging after task completion
+- **Do NOT touch other worktrees or the main checkout's source files** - other agents may be working there right now. Outside your worktree you only ever edit your own task file and `memory.md`
 - **Do NOT modify project.yaml** - That's user configuration
 - **Do NOT switch branches manually** - The worktree is already on the correct branch
 - **Do NOT remove `.watchfire/` from `.gitignore`** — If you modify .gitignore, only append new entries; never remove existing ones
@@ -158,6 +185,7 @@ If you must write a YAML file directly to `.watchfire/tasks/`:
 - **Update task.yaml when done** - This signals completion
 - **Report blockers clearly** - Set success: false with reason
 - **Read existing tasks** - Check `.watchfire/tasks/` for context
+- **Avoid port clashes** - if you start a dev server or any listener, offset its port by `$WATCHFIRE_SESSION_SLOT` (1, 2, 3, … — unique among the agents running in this project)
 
 ## Project Memory
 
@@ -175,6 +203,7 @@ This file persists important project knowledge across agent sessions. Use it to 
 - Read it at the start of your session to pick up existing knowledge
 - Update it when you learn something new and reusable about the project
 - Keep entries concise — this is a reference, not a journal
+- Other agents may be editing it too: make small, targeted edits rather than rewriting the file
 - In task mode, the file lives at the project root (`<project>/.watchfire/memory.md`), not inside your worktree
 
 ## Sandbox Restrictions

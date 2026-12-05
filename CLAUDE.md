@@ -2,18 +2,18 @@
 
 ## What is Watchfire?
 
-Watchfire orchestrates coding agents sessions based on specs (project definitions and tasks). Read `ARCHITECTURE.md` for the full design.
+Watchfire orchestrates coding agents sessions based on specs (project definitions and tasks). Read `architecture.md` for the full design.
 
 ## Source of Truth
 
-`ARCHITECTURE.md` is the single source of truth for:
+`architecture.md` is the single source of truth for:
 - Component responsibilities
 - Data structures
 - Directory layout
 - Build phases
 - Tech stack
 
-If this file and `ARCHITECTURE.md` conflict, `ARCHITECTURE.md` wins.
+If this file and `architecture.md` conflict, `architecture.md` wins.
 
 For all decisions, use architecture document as reference. If you need to do something different, please update atchitecture after checking with user. 
 
@@ -41,12 +41,35 @@ Push failures and `gh api` errors fall back the same way but log per failure.
 To enable, set `github.enabled: true` in `~/.watchfire/integrations.yaml` and
 optionally restrict to specific projects via `github.project_scopes: [<id>...]`.
 
+## Sessions and finish actions (v11)
+
+v11 lets a project run several agents side by side and makes "what happens
+at the end" a choice. See `architecture.md` → "Sessions, Workspaces & Finish
+Actions (v11)". Invariants for anyone touching this code:
+
+- **Legacy projects are untouched.** A project that sets no workflow field
+  (`finish_action`, `branch_template`, `worktree_root`, `base_ref`) and has
+  no session tasks must take the v10 code paths exactly: worktree
+  `.watchfire/worktrees/<n>`, branch `watchfire/<n>`, the two merge paths
+  above. `internal/models/v11_compat_test.go` and
+  `TestE2ELegacyProjectBehavesLikeV10` hold this.
+- **The primary agent keeps the project ID as its key.** An agent RPC with no
+  `session_id` must keep meaning "the project's one agent". Additional
+  sessions are keyed by session ID and are never replaced.
+- **A configured finish action never falls back to a local merge.** A failed
+  PR or push keeps the branch and marks the task `finish_state: pending`.
+- **Branch and worktree are looked up, never derived.** Use
+  `config.TaskWorkspace` / `config.TaskBranch`; do not format
+  `watchfire/%04d` in new code.
+- New task and project YAML fields must be `omitempty` so v10 files
+  round-trip byte-for-byte.
+
 ## Telegram Bridge (v10.0 Torch)
 
 The daemon can be supervised from Telegram: a long-polling bridge
 (`internal/daemon/telegram/` + `internal/daemon/telegrambot/`) with pairing as
 the allowlist, live watch-mode relay, and an outbound relay adapter. See
-`ARCHITECTURE.md` → "Telegram Bridge (`internal/daemon/telegram/`) — v10.0
+`architecture.md` → "Telegram Bridge (`internal/daemon/telegram/`) — v10.0
 Torch" for the design. Two invariants for anyone touching bridge code: it
 **never calls `Resize`**, and `injectSay` (the `/say` verb, plain-text
 chat forwarding, `/login`, and approval-prompt answers) is the **only** PTY
@@ -70,7 +93,7 @@ Flat Go monorepo — one `go.mod` at the root:
 
 ```
 watchfire/
-├── ARCHITECTURE.md         # Single source of truth
+├── architecture.md         # Single source of truth
 ├── CLAUDE.md               # This file - development guide
 ├── assets/                 # Images, logos, brand references (shared across components)
 ├── proto/                  # gRPC protobuf definitions
@@ -89,4 +112,4 @@ watchfire/
 └── go.mod
 ```
 
-See `ARCHITECTURE.md` → "Repository Structure" for the full tree.
+See `architecture.md` → "Repository Structure" for the full tree.

@@ -52,6 +52,8 @@ func (s *projectService) CreateProject(_ context.Context, req *pb.CreateProjectR
 		AutoMerge:        req.AutoMerge,
 		AutoDeleteBranch: req.AutoDeleteBranch,
 		AutoStartTasks:   req.AutoStartTasks,
+		GitExclude:       req.GitExclude,
+		Workflow:         projectWorkflowFromProto(req.Workflow),
 	})
 	if err != nil {
 		return nil, err
@@ -101,6 +103,8 @@ func (s *projectService) UpdateProject(_ context.Context, req *pb.UpdateProjectR
 		opts.Notifications = &converted
 	}
 
+	opts.Workflow = projectWorkflowFromProto(req.Workflow)
+
 	pwe, err := s.manager.UpdateProject(opts)
 	if err != nil {
 		return nil, err
@@ -118,8 +122,9 @@ func (s *projectService) DeleteProject(_ context.Context, req *pb.ProjectId) (*e
 		}
 	}
 
-	// Stop any running agent before unregistering
-	_ = s.agentMgr.StopAgent(req.ProjectId)
+	// Stop every running agent of the project (v11: primary agent, run-all
+	// lanes and hand-started sessions) before unregistering
+	_ = s.agentMgr.StopProjectByUser(req.ProjectId)
 
 	err := s.manager.DeleteProject(req.ProjectId)
 	if err != nil {
@@ -199,7 +204,37 @@ func (s *projectService) GetGitInfo(_ context.Context, req *pb.ProjectId) (*pb.G
 		}
 	}
 
+	// Branches a new session can start from, most recently committed first.
+	info.LocalBranches = listRefs(entry.Path, "refs/heads")
+	for _, r := range listRefs(entry.Path, "refs/remotes") {
+		// "origin/HEAD" is a pointer to the remote's default branch, and
+		// shows up as bare "origin" in short form.
+		if strings.HasSuffix(r, "/HEAD") || !strings.Contains(r, "/") {
+			continue
+		}
+		info.RemoteBranches = append(info.RemoteBranches, r)
+	}
+
 	return info, nil
+}
+
+// maxListedRefs caps one ref namespace in GitInfo: it is polled, and a
+// repository can carry thousands of remote branches.
+const maxListedRefs = 200
+
+func listRefs(dir, namespace string) []string {
+	out, err := runGit(dir, "for-each-ref", "--sort=-committerdate",
+		fmt.Sprintf("--count=%d", maxListedRefs), "--format=%(refname:short)", namespace)
+	if err != nil || out == "" {
+		return nil
+	}
+	var refs []string
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			refs = append(refs, line)
+		}
+	}
+	return refs
 }
 
 // RegenerateProjectId regenerates the project's UUID + updates the global
@@ -226,8 +261,8 @@ func (s *projectService) ResetTaskNumbering(_ context.Context, req *pb.ProjectId
 // UnregisterProject drops the project from ~/.watchfire/projects.yaml.
 // The local .watchfire/ folder is left untouched.
 func (s *projectService) UnregisterProject(_ context.Context, req *pb.ProjectId) (*emptypb.Empty, error) {
-	// Stop any running agent before unregistering.
-	_ = s.agentMgr.StopAgent(req.ProjectId)
+	// Stop every running agent of the project before unregistering.
+	_ = s.agentMgr.StopProjectByUser(req.ProjectId)
 	if err := s.manager.UnregisterProject(req.ProjectId); err != nil {
 		return nil, err
 	}

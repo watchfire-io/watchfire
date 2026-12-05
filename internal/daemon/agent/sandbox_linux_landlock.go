@@ -118,6 +118,25 @@ func RunLandlockHelper(args []string) {
 		}
 	}
 
+	// Standard device nodes must stay writable. "/" is read-only above, and
+	// that covers /dev — but git opens /dev/null read-write at startup
+	// (sanitize_stdfds) and exits with "could not open '/dev/null' for
+	// reading and writing" when it cannot, so without this no agent could
+	// run a single git command under Landlock. Shells and most tools write
+	// to /dev/null and /dev/tty as a matter of course.
+	var devFiles []string
+	for _, p := range []string{"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx"} {
+		if _, err := os.Stat(p); err == nil {
+			devFiles = append(devFiles, p)
+		}
+	}
+	if len(devFiles) > 0 {
+		rules = append(rules, landlock.RWFiles(devFiles...))
+	}
+	if _, err := os.Stat("/dev/pts"); err == nil {
+		rules = append(rules, landlock.RWDirs("/dev/pts"))
+	}
+
 	// Apply Landlock restrictions
 	// Use BestEffort to degrade gracefully on older ABI versions
 	if err := landlock.V5.BestEffort().RestrictPaths(rules...); err != nil {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { useAgentStore } from '../stores/agent-store'
+import { useSessionsStore } from '../stores/sessions-store'
 import { terminalTheme, terminalFontFamily } from '../lib/terminal-theme'
 
 interface UseAgentTerminalOptions {
@@ -9,6 +10,12 @@ interface UseAgentTerminalOptions {
   containerRef: React.RefObject<HTMLDivElement | null>
   /** Whether to subscribe to screen updates (agent is running) */
   active?: boolean
+  /**
+   * v11 — the session this terminal is attached to. Empty (the default) is
+   * the project's primary agent, i.e. exactly the pre-v11 behaviour. It is
+   * passed on every subscribe / input / resize call.
+   */
+  sessionId?: string
 }
 
 // activeFlickerDebounceMs is a safety net covering one full 2 s status
@@ -20,7 +27,7 @@ interface UseAgentTerminalOptions {
 // generation-change reset in the effect below can take over.
 const activeFlickerDebounceMs = 3000
 
-export function useAgentTerminal({ projectId, containerRef, active = false }: UseAgentTerminalOptions) {
+export function useAgentTerminal({ projectId, containerRef, active = false, sessionId = '' }: UseAgentTerminalOptions) {
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -29,13 +36,19 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
   const unsubDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const bytesReceivedRef = useRef<number>(0)
   const prevProjectIdRef = useRef<string>(projectId)
+  const prevSessionIdRef = useRef<string>(sessionId)
+  // The terminal instance (and its onData / ResizeObserver handlers) lives
+  // across session switches, so those handlers read the attached session
+  // through a ref rather than closing over a stale value.
+  const sessionIdRef = useRef<string>(sessionId)
+  sessionIdRef.current = sessionId
   const prevReconnectKeyRef = useRef<number>(0)
   const prevStartedAtKeyRef = useRef<string>('')
 
   const [reconnectKey, setReconnectKey] = useState(0)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const subscribeRawOutput = useAgentStore((s) => s.subscribeRawOutput)
+  const subscribeRawOutput = useAgentStore((s) => s.subscribeSessionRawOutput)
   const sendInput = useAgentStore((s) => s.sendInput)
   const resize = useAgentStore((s) => s.resize)
 
@@ -85,7 +98,7 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
     // Handle user input → send to agent
     term.onData((data) => {
       const encoder = new TextEncoder()
-      sendInput(projectId, encoder.encode(data))
+      sendInput(projectId, encoder.encode(data), sessionIdRef.current)
     })
 
     // Handle resize. Bail out when the fitted rows/cols haven't actually
@@ -102,7 +115,7 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
         const prev = lastResizeDimsRef.current
         if (prev && prev.rows === dims.rows && prev.cols === dims.cols) return
         lastResizeDimsRef.current = { rows: dims.rows, cols: dims.cols }
-        resize(projectId, dims.rows, dims.cols)
+        resize(projectId, dims.rows, dims.cols, sessionIdRef.current)
       }, 100)
     })
     observer.observe(containerRef.current)
@@ -128,14 +141,24 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
 
   // Subscribe to AgentStatus.startedAt so the subscribe effect below
   // re-runs when the daemon spawns a new Process (kill+restart from
-  // Run All, Wildfire, phase transitions, or a manual ChatTab auto-
+  // Run All, Wildfire, phase transitions, or a manual SessionTerminal auto-
   // restart). The proto Timestamp is the only reliable client-visible
   // signal of a daemon-side generation change; without it we'd either
   // miss the new agent's initial prompt (stale cursor races the new
   // rawTotalBytes counter to zero) or, conversely, replay the full
   // buffer on every transient stream blip and stack overlapping
   // banners on top of the existing xterm state.
-  const startedAt = useAgentStore((s) => s.statuses[projectId]?.startedAt)
+  //
+  // v11: when attached to an additional session the generation comes from
+  // that session's own startedAt (sessions store); the primary agent's
+  // status must not drive a session terminal, and vice versa.
+  const primaryStartedAt = useAgentStore((s) => s.statuses[projectId]?.startedAt)
+  const sessionStartedAt = useSessionsStore((s) =>
+    sessionId
+      ? s.byProject[projectId]?.find((x) => x.sessionId === sessionId)?.startedAt
+      : undefined
+  )
+  const startedAt = sessionId ? sessionStartedAt : primaryStartedAt
   const startedAtKey = startedAt ? `${startedAt.seconds}.${startedAt.nanos}` : ''
 
   // Manage the raw-output subscription. The previous (#0100) version of
@@ -156,6 +179,9 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
   //    + cursor=0 → daemon sends full new-Process buffer onto a fresh
   //    emulator state, no overlap with the previous agent's bytes
   //  - projectId changed → same as startedAt: term.reset() + cursor=0
+  //  - sessionId changed (v11 — attach / detach) → same again: the old
+  //    stream is torn down, term.reset() + cursor=0, and the newly
+  //    attached session's full buffer replays onto a clean emulator
   //
   // The TUI does the moral equivalent: it always subscribes with
   // bytesReceived=0 and calls terminal.Clear() on AgentStartedMsg
@@ -170,7 +196,9 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
     const term = termRef.current
     if (!term) return
 
-    const projChanged = prevProjectIdRef.current !== projectId
+    const sessionChanged = prevSessionIdRef.current !== sessionId
+    prevSessionIdRef.current = sessionId
+    const projChanged = prevProjectIdRef.current !== projectId || sessionChanged
     const reconnectKeyChanged = prevReconnectKeyRef.current !== reconnectKey
     prevProjectIdRef.current = projectId
     prevReconnectKeyRef.current = reconnectKey
@@ -195,6 +223,9 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
       term.reset()
       bytesReceivedRef.current = 0
       prevStartedAtKeyRef.current = startedAtKey
+      // A different agent has never been told this terminal's size: forget
+      // the last-sent dimensions so the subscribe below re-sends them.
+      if (sessionChanged) lastResizeDimsRef.current = null
     } else if (generationChanged) {
       // New daemon Process. Reset xterm AND the byte cursor so the
       // daemon's full buffer replay (cursor=0 → SubscribeRawFrom
@@ -244,13 +275,14 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
           const prev = lastResizeDimsRef.current
           if (!prev || prev.rows !== dims.rows || prev.cols !== dims.cols) {
             lastResizeDimsRef.current = { rows: dims.rows, cols: dims.cols }
-            resize(projectId, dims.rows, dims.cols)
+            resize(projectId, dims.rows, dims.cols, sessionId)
           }
         }
       }
 
       const abort = subscribeRawOutput(
         projectId,
+        sessionId,
         (data) => {
           bytesReceivedRef.current += data.byteLength
           term.write(data)
@@ -266,9 +298,26 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
           //   - generation changed → term.reset() + cursor=0 path
           //   - same Process       → reconnectKey path, cursor preserved
           // Either way, no replay-on-stale-state.
-          useAgentStore.getState().fetchStatus(projectId).finally(() => {
-            const currentStatus = useAgentStore.getState().statuses[projectId]
-            if (currentStatus?.isRunning) {
+          //
+          // v11: an attached session refreshes the sessions list instead —
+          // it carries that session's liveness and startedAt. If the session
+          // is gone the list refresh detaches (falls back to the primary
+          // agent), which re-runs this effect through the sessionId path.
+          //
+          // A stream that ended because the user attached to a different
+          // session is not a blip to recover from — the effect has already
+          // subscribed to the new one.
+          if (sessionIdRef.current !== sessionId) return
+          const refreshed = sessionId
+            ? useSessionsStore.getState().fetchProject(projectId)
+            : useAgentStore.getState().fetchStatus(projectId)
+          refreshed.finally(() => {
+            const stillRunning = sessionId
+              ? !!useSessionsStore
+                  .getState()
+                  .byProject[projectId]?.some((x) => x.sessionId === sessionId && x.isRunning)
+              : !!useAgentStore.getState().statuses[projectId]?.isRunning
+            if (stillRunning) {
               if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current)
               reconnectTimerRef.current = setTimeout(() => {
                 setReconnectKey((k) => k + 1)
@@ -294,7 +343,7 @@ export function useAgentTerminal({ projectId, containerRef, active = false }: Us
       abortRef.current = null
       unsubDelayRef.current = null
     }, activeFlickerDebounceMs)
-  }, [projectId, active, reconnectKey, startedAtKey])
+  }, [projectId, sessionId, active, reconnectKey, startedAtKey])
 
   /** Get current terminal dimensions (for passing to startAgent) */
   const getDimensions = useCallback(() => {

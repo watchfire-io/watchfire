@@ -67,7 +67,7 @@ var defaultTaskDoneFns = taskDoneFns{
 // zeros rather than failing the merge.
 func computeCodeStats(projectPath, projectID string, taskNumber int) metrics.CodeStats {
 	var cs metrics.CodeStats
-	branch := fmt.Sprintf("watchfire/%04d", taskNumber)
+	branch := config.TaskBranch(projectPath, taskNumber)
 
 	if base := gitOutput(projectPath, "merge-base", "HEAD", branch); base != "" {
 		if n := gitOutput(projectPath, "rev-list", "--count", base+".."+branch); n != "" {
@@ -137,6 +137,10 @@ func resetGHFallbackWarnedForTest() { ghFallbackWarned = sync.Map{} }
 // api error) the function logs loudly then falls through to silent merge so
 // the user's work never strands inside an unmerged worktree.
 func HandleTaskDone(projectPath string, taskNumber int, worktreePath string, bus *notify.Bus) TaskDoneResult {
+	// v11 — several sessions per project can finish at once; completion
+	// work on one checkout must not interleave.
+	unlock := lockProject(projectPath)
+	defer unlock()
 	return handleTaskDoneWith(defaultTaskDoneFns, projectPath, taskNumber, worktreePath, bus)
 }
 
@@ -146,6 +150,11 @@ func handleTaskDoneWith(fns taskDoneFns, projectPath string, taskNumber int, wor
 		return TaskDoneResult{Outcome: TaskDoneOK}
 	}
 	proj, err := fns.LoadProject(projectPath)
+	if err == nil && proj == nil {
+		// The project file is gone (the project was removed while its
+		// agent was still running). Same outcome as an unreadable one.
+		err = fmt.Errorf("project not found at %s", projectPath)
+	}
 	if err != nil {
 		// Pre-merge load failures keep the legacy halt-the-chain semantics
 		// (the old `false` return). Surface them as a merge failure so the
@@ -167,6 +176,17 @@ func handleTaskDoneWith(fns taskDoneFns, projectPath string, taskNumber int, wor
 		config.ProjectLogf(proj.ProjectID, "[merge] Task #%04d not done (status: %s), skipping merge", taskNumber, t.Status)
 		return TaskDoneResult{Outcome: TaskDoneOK}
 	}
+	// v11 — a configured finish action (task override or project setting)
+	// replaces the legacy auto_merge / auto-PR decision below. Projects that
+	// set neither never reach this branch and behave exactly as in v10.
+	if action := models.ResolveFinishAction(proj, t); action != "" {
+		if t.FinishState == models.FinishStateFinished {
+			return TaskDoneResult{Outcome: TaskDoneOK}
+		}
+		res, _ := runFinishAction(fns, proj, t, projectPath, action, bus)
+		return res
+	}
+
 	config.ProjectLogf(proj.ProjectID, "[merge] Task #%04d done, deciding merge path (auto_merge=%v, auto_delete=%v)",
 		taskNumber, proj.AutoMerge, proj.AutoDeleteBranch)
 

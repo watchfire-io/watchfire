@@ -30,15 +30,18 @@ func (s *logService) ListLogs(_ context.Context, req *pb.ListLogsRequest) (*pb.L
 	list := &pb.LogList{Logs: make([]*pb.LogEntry, 0, len(logs))}
 	for _, l := range logs {
 		list.Logs = append(list.Logs, &pb.LogEntry{
-			LogId:         l.LogID,
-			ProjectId:     l.ProjectID,
-			TaskNumber:    int32(l.TaskNumber),
-			SessionNumber: int32(l.SessionNumber),
-			Agent:         l.Agent,
-			Mode:          l.Mode,
-			StartedAt:     l.StartedAt,
-			EndedAt:       l.EndedAt,
-			Status:        l.Status,
+			LogId:          l.LogID,
+			ProjectId:      l.ProjectID,
+			TaskNumber:     int32(l.TaskNumber),
+			SessionNumber:  int32(l.SessionNumber),
+			Agent:          l.Agent,
+			Mode:           l.Mode,
+			StartedAt:      l.StartedAt,
+			EndedAt:        l.EndedAt,
+			Status:         l.Status,
+			Tokens:         l.Tokens,
+			HasTranscript:  l.HasTranscript,
+			ConversationId: l.ConversationID,
 		})
 	}
 	return list, nil

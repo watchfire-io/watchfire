@@ -60,6 +60,7 @@ func runAgentAttach(projectPath, mode string, taskNumber int32) error {
 		Mode:       mode,
 		TaskNumber: taskNumber,
 		Sandbox:    sandbox,
+		Parallel:   int32(runParallel), // 0 unless `run all --parallel N`
 	})
 	if err != nil {
 		return fmt.Errorf("failed to start agent: %w", err)

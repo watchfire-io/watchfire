@@ -12,7 +12,7 @@ interface Props {
 
 /**
  * Dedicated wildfire start/stop control. Since v10 Torch (task 0148) it leads
- * the mode cluster in the chat toolbar (first, fire-orange) so it reads as the
+ * the mode cluster in the Sessions tab toolbar (first, fire-orange) so it reads as the
  * flagship action next to Generate/Plan/Run All. Wildfire is already driven
  * over gRPC (StartAgent(mode="wildfire") / StopAgent); this is pure GUI wiring
  * against the existing generated client.
@@ -50,7 +50,7 @@ export function WildfireControl({ projectId }: Props) {
 
   // While wildfire runs, its live state (phase stepper, current task, stop)
   // renders as the project header's RunStatusLine — repeating it here made
-  // the chat toolbar wrap into two rows. The toolbar only carries the start
+  // the Sessions tab toolbar wrap into two rows. The toolbar only carries the start
   // affordance.
   if (isWildfire) return null
 

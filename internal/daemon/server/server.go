@@ -48,9 +48,11 @@ type Server struct {
 	projectManager *project.Manager
 	taskManager    *task.Manager
 	agentManager   *agent.Manager
+	sessions       *sessionService // v11 — shared with the Telegram bridge's session seam
 	watcher        *watcher.Watcher
 	notifyBus      *notify.Bus
 	digestRunner   *digestRunner
+	prTracker      *prTracker // v11 — keeps tasks' pull request status current
 	relayDispatch  *relay.Dispatcher
 	relayCancel    context.CancelFunc
 	echoServer     *echo.Server
@@ -152,15 +154,13 @@ func New(port int) (*Server, error) {
 		switch mode {
 		// Start-all mode: chain through ready tasks only
 		case agent.ModeStartAll:
-			readyStatus := string(models.TaskStatusReady)
-			tasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &readyStatus})
-			if err != nil {
-				return nil, err
-			}
-			if len(tasks) == 0 {
+			// v11 — skip tasks another session of this project is already
+			// working on (parallel lanes), and tasks that are sessions.
+			t := nextReadyTask(taskMgr, projectPath, agentMgr.BusyTasks(projectID))
+			if t == nil {
 				return nil, nil // No more ready tasks — start-all done
 			}
-			t := tasks[0]
+			userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
 			return &agent.StartOptions{
 				ProjectID:        projectID,
 				ProjectName:      proj.Name,
@@ -169,8 +169,8 @@ func New(port int) (*Server, error) {
 				Mode:             agent.ModeStartAll,
 				TaskNumber:       t.TaskNumber,
 				TaskTitle:        t.Title,
-				TaskPrompt:       prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title),
-				TaskSystemPrompt: prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria),
+				TaskPrompt:       userPrompt,
+				TaskSystemPrompt: systemPrompt,
 				Rows:             rows,
 				Cols:             cols,
 			}, nil
@@ -178,13 +178,8 @@ func New(port int) (*Server, error) {
 		// Wildfire mode: three-phase state machine
 		case agent.ModeWildfire:
 			// 1. Check for ready tasks → Execute phase
-			readyStatus := string(models.TaskStatusReady)
-			readyTasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &readyStatus})
-			if err != nil {
-				return nil, err
-			}
-			if len(readyTasks) > 0 {
-				t := readyTasks[0]
+			if t := nextReadyTask(taskMgr, projectPath, agentMgr.BusyTasks(projectID)); t != nil {
+				userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
 				return &agent.StartOptions{
 					ProjectID:        projectID,
 					ProjectName:      proj.Name,
@@ -194,8 +189,8 @@ func New(port int) (*Server, error) {
 					WildfirePhase:    agent.WildfirePhaseExecute,
 					TaskNumber:       t.TaskNumber,
 					TaskTitle:        t.Title,
-					TaskPrompt:       prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title),
-					TaskSystemPrompt: prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria),
+					TaskPrompt:       userPrompt,
+					TaskSystemPrompt: systemPrompt,
 					Rows:             rows,
 					Cols:             cols,
 				}, nil
@@ -203,7 +198,7 @@ func New(port int) (*Server, error) {
 
 			// 2. Check for draft tasks → Refine phase
 			draftStatus := string(models.TaskStatusDraft)
-			draftTasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &draftStatus})
+			draftTasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &draftStatus, QueueOnly: true})
 			if err != nil {
 				return nil, err
 			}
@@ -297,6 +292,8 @@ func New(port int) (*Server, error) {
 	pb.RegisterTaskServiceServer(grpcServer, &taskService{manager: taskMgr})
 	pb.RegisterDaemonServiceServer(grpcServer, &daemonService{server: srv})
 	pb.RegisterAgentServiceServer(grpcServer, &agentService{manager: agentMgr, watcher: w})
+	srv.sessions = &sessionService{manager: agentMgr, tasks: taskMgr, watcher: w, bus: notifyBus}
+	pb.RegisterSessionServiceServer(grpcServer, srv.sessions)
 	pb.RegisterLogServiceServer(grpcServer, &logService{projectMgr: projectMgr})
 	pb.RegisterBranchServiceServer(grpcServer, &branchService{})
 	pb.RegisterSettingsServiceServer(grpcServer, &settingsService{})
@@ -326,6 +323,8 @@ func New(port int) (*Server, error) {
 	// against `defaults.notifications.events.weekly_digest`, so leaving it
 	// running unconditionally is fine; the gate suppresses the emit, the
 	// runner still persists the rendered digest under ~/.watchfire/digests/.
+	srv.prTracker = newPRTracker(agentMgr, notifyBus)
+	srv.prTracker.Start()
 	if srv.digestRunner != nil {
 		srv.digestRunner.Start()
 	}
@@ -376,6 +375,9 @@ func (s *Server) Stop() {
 	// Flush analytics
 	analytics.Close()
 	// Stop weekly-digest scheduler (no-op if not started).
+	if s.prTracker != nil {
+		s.prTracker.Stop()
+	}
 	if s.digestRunner != nil {
 		s.digestRunner.Stop()
 	}
@@ -408,11 +410,34 @@ func (s *Server) Stop() {
 	// Stop all running agents
 	s.agentManager.StopAll()
 	// Shut down HTTP server (which serves both native gRPC and gRPC-Web)
+	//
+	// Both graceful paths wait for open requests to finish, and a connected
+	// GUI or TUI holds streaming subscriptions (terminal output, agent
+	// issues, focus events) open for as long as it runs — so an unbounded
+	// wait left a daemon that had stopped serving but never exited whenever
+	// a client was attached. Give in-flight calls a moment, then close.
 	if s.httpServer != nil {
-		_ = s.httpServer.Shutdown(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		if err := s.httpServer.Shutdown(ctx); err != nil {
+			_ = s.httpServer.Close()
+		}
+		cancel()
 	}
-	s.grpcServer.GracefulStop()
+	stopped := make(chan struct{})
+	go func() {
+		s.grpcServer.GracefulStop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(shutdownGrace):
+		s.grpcServer.Stop()
+	}
 }
+
+// shutdownGrace is how long Stop waits for open requests before closing
+// connections under them.
+const shutdownGrace = 3 * time.Second
 
 // startEchoServer (v8.0 Echo) launches the inbound HTTP listener in a
 // background goroutine. Reads the persisted InboundConfig from
@@ -683,6 +708,9 @@ func (s *Server) startTelegramBridge() {
 		&telegramAgentSelector{srv: s}, log.Default())
 	if bridge == nil {
 		return
+	}
+	if s.sessions != nil {
+		bridge.SetSessionController(&telegramSessionController{svc: s.sessions})
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.telegramBridge = bridge
@@ -1041,7 +1069,8 @@ func (t *TrayState) ActiveAgents() []tray.AgentInfo {
 
 // StopAgent stops the agent for the given project.
 func (t *TrayState) StopAgent(projectID string) {
-	if err := t.srv.agentManager.StopAgentByUser(projectID); err != nil {
+	// v11 — a project can run several agents; the tray stops them all.
+	if err := t.srv.agentManager.StopProjectByUser(projectID); err != nil {
 		config.ProjectLogf(projectID, "Failed to stop agent from tray: %v", err)
 	}
 }

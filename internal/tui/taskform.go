@@ -19,6 +19,10 @@ const (
 	taskFormFocusAgent    = 3
 	taskFormFocusStatus   = 4
 	taskFormFieldCount    = 5
+	// taskFormFocusFinish (v11) is only part of the Tab ring once
+	// EnableFinish has been called — i.e. against a v11 daemon. It sits
+	// after the v10 fields so their indexes stay put.
+	taskFormFocusFinish = 5
 )
 
 // TaskForm is the add/edit task overlay form.
@@ -37,7 +41,13 @@ type TaskForm struct {
 	projectDefaultAgent string // Effective project default (used for display only).
 	projectDefaultLabel string // Pretty label for the project default.
 
-	focusIndex int // 0=title, 1=prompt, 2=criteria, 3=agent, 4=status
+	// Finish action override (v11): empty string means "use project
+	// default". The selector is hidden until EnableFinish is called.
+	finishEnabled bool
+	finishOptions []CycleOption // First entry is the project-default sentinel.
+	finishIndex   int
+
+	focusIndex int // 0=title, 1=prompt, 2=criteria, 3=agent, 4=status, 5=finish (v11)
 	width      int
 }
 
@@ -139,10 +149,79 @@ func (tf *TaskForm) PreFill(taskNumber int32, title, prompt, criteria, status, a
 	tf.rebuildAgentOptions(strings.TrimSpace(agent))
 }
 
+// EnableFinish turns on the v11 "Finish" selector. projectFinish is the
+// project's configured finish action ("" = legacy behavior), shown in the
+// "Project default (…)" entry; current is the task's own override.
+func (tf *TaskForm) EnableFinish(projectFinish, current string) {
+	tf.finishEnabled = true
+	opts := make([]CycleOption, 0, 1+len(finishCycleValues))
+	opts = append(opts, CycleOption{
+		Value:   "",
+		Display: "Project default (" + finishActionLabel(strings.TrimSpace(projectFinish)) + ")",
+	})
+	for _, v := range finishCycleValues {
+		opts = append(opts, CycleOption{Value: v, Display: finishActionLabel(v)})
+	}
+	current = strings.TrimSpace(current)
+	tf.finishIndex = -1
+	for i, o := range opts {
+		if o.Value == current {
+			tf.finishIndex = i
+			break
+		}
+	}
+	// An override this build does not know stays selected (and is sent
+	// back unchanged) instead of being silently reset on save.
+	if tf.finishIndex < 0 {
+		opts = append(opts, CycleOption{Value: current, Display: current})
+		tf.finishIndex = len(opts) - 1
+	}
+	tf.finishOptions = opts
+}
+
+// FinishEnabled reports whether the Finish selector is shown.
+func (tf *TaskForm) FinishEnabled() bool { return tf.finishEnabled }
+
+// Finish returns the finish action override (empty = project default).
+func (tf *TaskForm) Finish() string {
+	if !tf.finishEnabled || tf.finishIndex < 0 || tf.finishIndex >= len(tf.finishOptions) {
+		return ""
+	}
+	return tf.finishOptions[tf.finishIndex].Value
+}
+
+// CycleFinishNext advances the finish selector by one option.
+func (tf *TaskForm) CycleFinishNext() {
+	if len(tf.finishOptions) == 0 {
+		return
+	}
+	tf.finishIndex = (tf.finishIndex + 1) % len(tf.finishOptions)
+}
+
+// CycleFinishPrev steps the finish selector back by one option.
+func (tf *TaskForm) CycleFinishPrev() {
+	if len(tf.finishOptions) == 0 {
+		return
+	}
+	tf.finishIndex--
+	if tf.finishIndex < 0 {
+		tf.finishIndex = len(tf.finishOptions) - 1
+	}
+}
+
+// fieldCount is the size of the Tab ring: the v10 fields, plus Finish
+// when enabled.
+func (tf *TaskForm) fieldCount() int {
+	if tf.finishEnabled {
+		return taskFormFieldCount + 1
+	}
+	return taskFormFieldCount
+}
+
 // FocusNext moves to the next field.
 func (tf *TaskForm) FocusNext() {
 	tf.blurAll()
-	tf.focusIndex = (tf.focusIndex + 1) % taskFormFieldCount
+	tf.focusIndex = (tf.focusIndex + 1) % tf.fieldCount()
 	tf.focusCurrent()
 }
 
@@ -151,7 +230,7 @@ func (tf *TaskForm) FocusPrev() {
 	tf.blurAll()
 	tf.focusIndex--
 	if tf.focusIndex < 0 {
-		tf.focusIndex = taskFormFieldCount - 1
+		tf.focusIndex = tf.fieldCount() - 1
 	}
 	tf.focusCurrent()
 }
@@ -306,6 +385,16 @@ func (tf *TaskForm) View() string {
 		statusDisplay += lipgloss.NewStyle().Foreground(colorDim).Render("  (Space/Enter to toggle)")
 	}
 	parts = append(parts, label+" "+statusDisplay, "")
+
+	// Finish action (v11)
+	if tf.finishEnabled && len(tf.finishOptions) > 0 {
+		label = lipgloss.NewStyle().Bold(true).Render("Finish:")
+		finishLine := label + " " + settingsValueStyle.Render(tf.finishOptions[tf.finishIndex].Display)
+		if tf.focusIndex == taskFormFocusFinish {
+			finishLine += lipgloss.NewStyle().Foreground(colorDim).Render("  (←/→ or Enter to cycle)")
+		}
+		parts = append(parts, finishLine, "")
+	}
 
 	// Footer
 	footer := lipgloss.NewStyle().Foreground(colorDim).Render("Ctrl+s save  |  Tab next field  |  Esc cancel")

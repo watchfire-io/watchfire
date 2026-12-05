@@ -1,10 +1,18 @@
 import { useState, useCallback } from 'react'
-import { ListPlus, Plus, Search } from 'lucide-react'
+import { Github, ListPlus, Plus, RefreshCw, Search } from 'lucide-react'
 import { useTasksStore } from '../../../stores/tasks-store'
+import { useSessionsSupported } from '../../../stores/daemon-store'
+import { hiddenFromTaskGroups } from '../../../lib/sessions'
+import { useSessionsStore } from '../../../stores/sessions-store'
+import { useToast } from '../../../components/ui/Toast'
+import { projectHasActivePr } from '../../../lib/pull-requests'
+import { daemonErrorText } from '../../../lib/finish-actions'
+import { cn } from '../../../lib/utils'
 import { Button } from '../../../components/ui/Button'
 import { TaskGroup } from './TaskGroup'
 import { TaskModal } from './TaskModal'
 import { QuickAddModal } from './QuickAddModal'
+import { ImportIssuesModal } from './ImportIssuesModal'
 
 const EMPTY: never[] = []
 
@@ -17,6 +25,24 @@ export function TasksTab({ projectId }: Props) {
   const reorderTasks = useTasksStore((s) => s.reorderTasks)
   const [modalOpen, setModalOpen] = useState(false)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
+  // v11 — GitHub issue import; hidden on an older daemon.
+  const sessionsSupported = useSessionsSupported()
+  const [importOpen, setImportOpen] = useState(false)
+  // v11 — "Refresh PRs": only for a project that has an open/draft PR.
+  const refreshPullRequests = useSessionsStore((s) => s.refreshPullRequests)
+  const { toast } = useToast()
+  const [refreshingPrs, setRefreshingPrs] = useState(false)
+  const showRefreshPrs = projectHasActivePr(tasks, sessionsSupported)
+  const handleRefreshPrs = async () => {
+    setRefreshingPrs(true)
+    try {
+      await refreshPullRequests(projectId)
+    } catch (err) {
+      toast(`Could not refresh pull requests: ${daemonErrorText(err)}`, 'error')
+    } finally {
+      setRefreshingPrs(false)
+    }
+  }
   const [search, setSearch] = useState('')
 
   const handleReorder = useCallback(
@@ -24,7 +50,10 @@ export function TasksTab({ projectId }: Props) {
     [reorderTasks, projectId]
   )
 
-  const activeTasks = tasks.filter((t) => !t.deletedAt)
+  // Hand-started session tasks (v11, kind "session") live in the Sessions
+  // tab, not in the Todo / In Development / Done groups — except a
+  // finished one that left a pull request, which shows under Done.
+  const activeTasks = tasks.filter((t) => !t.deletedAt && !hiddenFromTaskGroups(t))
   const filtered = search
     ? activeTasks.filter(
         (t) =>
@@ -52,10 +81,28 @@ export function TasksTab({ projectId }: Props) {
             className="w-full pl-8 pr-3 py-1.5 text-xs rounded-[var(--wf-radius-md)] bg-[var(--wf-bg-primary)] border border-[var(--wf-border)] text-[var(--wf-text-primary)] placeholder-[var(--wf-text-muted)] focus:outline-none focus:border-fire-500 transition-colors"
           />
         </div>
+        {showRefreshPrs && (
+          <button
+            type="button"
+            onClick={handleRefreshPrs}
+            disabled={refreshingPrs}
+            title="Refresh pull request status now"
+            aria-label="Refresh pull request status"
+            className="shrink-0 p-1.5 rounded-[var(--wf-radius-md)] text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)] hover:bg-[var(--wf-bg-elevated)] transition-colors disabled:pointer-events-none"
+          >
+            <RefreshCw size={14} className={cn(refreshingPrs && 'animate-spin')} />
+          </button>
+        )}
         <Button size="sm" variant="ghost" onClick={() => setQuickAddOpen(true)} title="Create several tasks from a bullet list">
           <ListPlus size={14} />
           Quick Add
         </Button>
+        {sessionsSupported && (
+          <Button size="sm" variant="ghost" onClick={() => setImportOpen(true)} title="Import GitHub issues as tasks">
+            <Github size={14} />
+            Import
+          </Button>
+        )}
         <Button size="sm" onClick={() => setModalOpen(true)}>
           <Plus size={14} />
           New Task
@@ -143,6 +190,14 @@ export function TasksTab({ projectId }: Props) {
         onClose={() => setQuickAddOpen(false)}
         projectId={projectId}
       />
+
+      {sessionsSupported && (
+        <ImportIssuesModal
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          projectId={projectId}
+        />
+      )}
     </div>
   )
 }

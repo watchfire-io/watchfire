@@ -224,6 +224,7 @@ func TestReadOnlyCatalogExcludesWriteTools(t *testing.T) {
 	for _, name := range []string{
 		"create_task", "update_task", "delete_task",
 		"run_task", "run_all", "start_wildfire", "stop_agent", "wait_for_task",
+		"start_session", "stop_session", // v11
 	} {
 		if served[name] {
 			t.Errorf("--read-only server exposes write/run tool %q", name)
@@ -314,6 +315,10 @@ func TestCatalogRequiredArguments(t *testing.T) {
 		"telegram_configure": {},
 		"telegram_pair":      {},
 		"telegram_unpair":    {"chat_id"},
+		// v11 — sessions.
+		"list_sessions": {},
+		"start_session": {"prompt"},
+		"stop_session":  {"session_id"},
 	}
 
 	tools := listCatalog(t, false)

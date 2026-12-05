@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent"
+	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
@@ -58,14 +58,14 @@ func (s *branchService) MergeBranch(_ context.Context, req *pb.MergeBranchReques
 		return nil, err
 	}
 
-	taskNum := taskNumberFromBranch(req.BranchName)
-	merged, err := agent.MergeWorktree(projectPath, taskNum)
+	taskNum, ws := branchWorkspace(projectPath, req.BranchName)
+	merged, err := agent.MergeBranch(projectPath, ws.Branch, ws.Path)
 	if err != nil {
 		return nil, fmt.Errorf("merge failed: %w", err)
 	}
 
 	if req.DeleteAfterMerge && merged {
-		_ = agent.RemoveWorktree(projectPath, taskNum, true)
+		_ = agent.RemoveWorkspace(projectPath, ws.Branch, ws.Path, agent.BranchDeleteForce)
 	}
 
 	status := "unmerged"
@@ -86,10 +86,14 @@ func (s *branchService) DeleteBranch(_ context.Context, req *pb.BranchId) (*empt
 		return nil, err
 	}
 
-	taskNum := taskNumberFromBranch(req.BranchName)
+	_, ws := branchWorkspace(projectPath, req.BranchName)
 	// `force=true` maps to `git branch -D` so unmerged branches still get
 	// removed; default is the safe `-d` which preserves work.
-	if err := agent.RemoveWorktree(projectPath, taskNum, req.Force); err != nil {
+	mode := agent.BranchDeleteSafe
+	if req.Force {
+		mode = agent.BranchDeleteForce
+	}
+	if err := agent.RemoveWorkspace(projectPath, ws.Branch, ws.Path, mode); err != nil {
 		return nil, fmt.Errorf("failed to delete branch: %w", err)
 	}
 	return &emptypb.Empty{}, nil
@@ -122,8 +126,8 @@ func (s *branchService) BulkMerge(_ context.Context, req *pb.BulkBranchRequest) 
 
 	results := make([]*pb.Branch, 0, len(req.BranchNames))
 	for _, branchName := range req.BranchNames {
-		taskNum := taskNumberFromBranch(branchName)
-		merged, err := agent.MergeWorktree(projectPath, taskNum)
+		taskNum, ws := branchWorkspace(projectPath, branchName)
+		merged, err := agent.MergeBranch(projectPath, ws.Branch, ws.Path)
 		status := "unmerged"
 		if err == nil && merged {
 			status = "merged"
@@ -145,8 +149,8 @@ func (s *branchService) BulkDelete(_ context.Context, req *pb.BulkBranchRequest)
 	}
 
 	for _, branchName := range req.BranchNames {
-		taskNum := taskNumberFromBranch(branchName)
-		_ = agent.RemoveWorktree(projectPath, taskNum, false)
+		_, ws := branchWorkspace(projectPath, branchName)
+		_ = agent.RemoveWorkspace(projectPath, ws.Branch, ws.Path, agent.BranchDeleteSafe)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -158,8 +162,19 @@ func (s *branchService) BulkDelete(_ context.Context, req *pb.BulkBranchRequest)
 func listGitBranches(projectPath, projectID string) ([]*pb.Branch, error) {
 	// `%(committerdate:unix)` is the portable git for-each-ref token for
 	// the commit timestamp at the branch tip (seconds since epoch).
-	cmd := exec.Command("git", "branch", "--list", "watchfire/*",
-		"--format=%(refname:short)|%(committerdate:unix)")
+	// v11 — branches named by a project's branch_template live outside the
+	// watchfire/ namespace; they are found through the name recorded on the
+	// task and listed alongside.
+	byBranch := tasksByBranch(projectPath)
+	patterns := []string{"watchfire/*"}
+	for name := range byBranch {
+		if !strings.HasPrefix(name, "watchfire/") {
+			patterns = append(patterns, name)
+		}
+	}
+	args := append([]string{"branch", "--list"}, patterns...)
+	args = append(args, "--format=%(refname:short)|%(committerdate:unix)")
+	cmd := exec.Command("git", args...)
 	cmd.Dir = projectPath
 	output, err := cmd.Output()
 	if err != nil {
@@ -191,11 +206,10 @@ func listGitBranches(projectPath, projectID string) ([]*pb.Branch, error) {
 			}
 		}
 
-		taskNum := taskNumberFromBranch(name)
+		taskNum, ws := branchWorkspaceFrom(projectPath, name, byBranch)
 		status := branchMergeStatus(projectPath, name, currentBranch)
 		worktreePath := ""
-		padded := fmt.Sprintf("%04d", taskNum)
-		wtPath := filepath.Join(projectPath, ".watchfire", "worktrees", padded)
+		wtPath := ws.Path
 		if info, err := os.Stat(wtPath); err == nil && info.IsDir() {
 			worktreePath = wtPath
 		}
@@ -214,6 +228,38 @@ func listGitBranches(projectPath, projectID string) ([]*pb.Branch, error) {
 		return branches[i].CommitTimestamp > branches[j].CommitTimestamp
 	})
 	return branches, nil
+}
+
+// tasksByBranch maps every branch name recorded on a task (v11 managed
+// workspaces) to its task.
+func tasksByBranch(projectPath string) map[string]*models.Task {
+	out := map[string]*models.Task{}
+	tasks, err := config.LoadAllTasks(projectPath)
+	if err != nil {
+		return out
+	}
+	for _, t := range tasks {
+		if t.Branch != "" {
+			out[t.Branch] = t
+		}
+	}
+	return out
+}
+
+// branchWorkspace resolves a branch name to its task number and workspace.
+// A branch recorded on a task wins; otherwise the v10 "watchfire/NNNN"
+// convention applies (task number parsed from the name, worktree under
+// .watchfire/worktrees/NNNN).
+func branchWorkspace(projectPath, branchName string) (int, config.Workspace) {
+	return branchWorkspaceFrom(projectPath, branchName, tasksByBranch(projectPath))
+}
+
+func branchWorkspaceFrom(projectPath, branchName string, byBranch map[string]*models.Task) (int, config.Workspace) {
+	if t, ok := byBranch[branchName]; ok {
+		return t.TaskNumber, config.WorkspaceOf(projectPath, t)
+	}
+	n := taskNumberFromBranch(branchName)
+	return n, config.Workspace{Branch: branchName, Path: config.LegacyWorktreePath(projectPath, n)}
 }
 
 // taskNumberFromBranch extracts the task number from a "watchfire/NNNN" branch name.
@@ -239,9 +285,8 @@ func branchMergeStatus(projectPath, branchName, targetBranch string) string {
 		return "merged"
 	}
 
-	taskNum := taskNumberFromBranch(branchName)
-	padded := fmt.Sprintf("%04d", taskNum)
-	wtPath := filepath.Join(projectPath, ".watchfire", "worktrees", padded)
+	taskNum, ws := branchWorkspace(projectPath, branchName)
+	wtPath := ws.Path
 	if _, err := os.Stat(wtPath); os.IsNotExist(err) {
 		if _, taskErr := config.LoadTask(projectPath, taskNum); taskErr != nil {
 			return "orphaned"

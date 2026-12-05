@@ -53,6 +53,9 @@ type ProjectInsights struct {
 	TasksMerged        int `json:"tasks_merged"`
 	TasksViaPR         int `json:"tasks_via_pr"`
 	MetricsMissingCode int `json:"metrics_missing_code"`
+
+	// v11 — sessions run and tokens spent (sessions.go).
+	SessionTotals
 }
 
 // ProjectDayBucket — one calendar day in the per-project breakdown. Shape
@@ -67,6 +70,10 @@ type ProjectDayBucket struct {
 	// churn-by-day chart. Zero on days whose tasks lack code metrics.
 	LinesAdded   int `json:"lines_added"`
 	LinesRemoved int `json:"lines_removed"`
+
+	// v11 — sessions that ended on the day and the tokens they used.
+	Sessions int   `json:"sessions"`
+	Tokens   int64 `json:"tokens"`
 }
 
 // ProjectAgentRow rolls one backend agent for a single project across the
@@ -85,6 +92,12 @@ type ProjectAgentRow struct {
 	Commits      int `json:"commits"`
 	LinesAdded   int `json:"lines_added"`
 	LinesRemoved int `json:"lines_removed"`
+
+	// v11 — sessions the agent ran. TotalTokensIn / TotalTokensOut above
+	// are summed from those sessions' transcripts.
+	Sessions         int   `json:"sessions"`
+	TokensCacheRead  int64 `json:"tokens_cache_read"`
+	TokensCacheWrite int64 `json:"tokens_cache_write"`
 }
 
 // LoadProjectInsights computes the per-project rollup. Reads the cache
@@ -236,7 +249,9 @@ func computeProjectInsights(projectID string, windowStart, windowEnd time.Time) 
 		}
 		return m
 	}
-	return ComputeProjectInsightsForTasks(projectID, windowStart, windowEnd, tasks, metricsFor), nil
+	out := ComputeProjectInsightsForTasks(projectID, windowStart, windowEnd, tasks, metricsFor)
+	ApplyProjectSessions(out, LoadSessionRuns(projectID))
+	return out, nil
 }
 
 func mergeProjectDayBuckets(dayDone, dayFailed, dayLinesAdded, dayLinesRemoved map[string]int) []ProjectDayBucket {

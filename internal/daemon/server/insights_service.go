@@ -213,6 +213,15 @@ func globalInsightsToProto(g *insights.GlobalInsights) *pb.GlobalInsights {
 		TasksMerged:        int32(g.TasksMerged),
 		TasksViaPr:         int32(g.TasksViaPR),
 		MetricsMissingCode: int32(g.MetricsMissingCode),
+		// v11 — sessions run and tokens spent.
+		SessionsTotal:       int32(g.SessionsTotal),
+		SessionsInteractive: int32(g.SessionsInteractive),
+		SessionsDurationMs:  g.SessionsDurationMs,
+		TokensInput:         g.TokensInput,
+		TokensOutput:        g.TokensOutput,
+		TokensCacheRead:     g.TokensCacheRead,
+		TokensCacheWrite:    g.TokensCacheWrite,
+		SessionsWithTokens:  int32(g.SessionsWithTokens),
 	}
 	if !g.WindowStart.IsZero() {
 		out.WindowStart = timestamppb.New(g.WindowStart)
@@ -229,6 +238,8 @@ func globalInsightsToProto(g *insights.GlobalInsights) *pb.GlobalInsights {
 			Failed:       int32(b.Failed),
 			LinesAdded:   int32(b.LinesAdded),
 			LinesRemoved: int32(b.LinesRemoved),
+			Sessions:     int32(b.Sessions),
+			Tokens:       b.Tokens,
 		})
 	}
 	out.TopProjects = make([]*pb.TopProject, 0, len(g.TopProjects))
@@ -244,21 +255,26 @@ func globalInsightsToProto(g *insights.GlobalInsights) *pb.GlobalInsights {
 			LinesRemoved: int32(p.LinesRemoved),
 			NetLines:     int32(p.NetLines),
 			Merges:       int32(p.Merges),
+			Sessions:     int32(p.Sessions),
+			Tokens:       p.Tokens,
 		})
 	}
 	out.AgentBreakdown = make([]*pb.AgentBreakdown, 0, len(g.AgentBreakdown))
 	for _, a := range g.AgentBreakdown {
 		out.AgentBreakdown = append(out.AgentBreakdown, &pb.AgentBreakdown{
-			Agent:          a.Agent,
-			Count:          int32(a.Count),
-			SuccessRate:    a.SuccessRate,
-			AvgDurationMs:  a.AvgDurationMs,
-			TotalTokensIn:  a.TotalTokensIn,
-			TotalTokensOut: a.TotalTokensOut,
-			TotalCostUsd:   a.TotalCostUSD,
-			Commits:        int32(a.Commits),
-			LinesAdded:     int32(a.LinesAdded),
-			LinesRemoved:   int32(a.LinesRemoved),
+			Agent:            a.Agent,
+			Count:            int32(a.Count),
+			SuccessRate:      a.SuccessRate,
+			AvgDurationMs:    a.AvgDurationMs,
+			TotalTokensIn:    a.TotalTokensIn,
+			TotalTokensOut:   a.TotalTokensOut,
+			TotalCostUsd:     a.TotalCostUSD,
+			Commits:          int32(a.Commits),
+			LinesAdded:       int32(a.LinesAdded),
+			LinesRemoved:     int32(a.LinesRemoved),
+			Sessions:         int32(a.Sessions),
+			TokensCacheRead:  a.TokensCacheRead,
+			TokensCacheWrite: a.TokensCacheWrite,
 		})
 	}
 	return out
@@ -291,6 +307,15 @@ func projectInsightsToProto(p *insights.ProjectInsights) *pb.ProjectInsights {
 		TasksMerged:        int32(p.TasksMerged),
 		TasksViaPr:         int32(p.TasksViaPR),
 		MetricsMissingCode: int32(p.MetricsMissingCode),
+		// v11 — sessions run and tokens spent.
+		SessionsTotal:       int32(p.SessionsTotal),
+		SessionsInteractive: int32(p.SessionsInteractive),
+		SessionsDurationMs:  p.SessionsDurationMs,
+		TokensInput:         p.TokensInput,
+		TokensOutput:        p.TokensOutput,
+		TokensCacheRead:     p.TokensCacheRead,
+		TokensCacheWrite:    p.TokensCacheWrite,
+		SessionsWithTokens:  int32(p.SessionsWithTokens),
 	}
 	if !p.WindowStart.IsZero() {
 		out.WindowStart = timestamppb.New(p.WindowStart)
@@ -307,21 +332,26 @@ func projectInsightsToProto(p *insights.ProjectInsights) *pb.ProjectInsights {
 			Failed:       int32(b.Failed),
 			LinesAdded:   int32(b.LinesAdded),
 			LinesRemoved: int32(b.LinesRemoved),
+			Sessions:     int32(b.Sessions),
+			Tokens:       b.Tokens,
 		})
 	}
 	out.AgentBreakdown = make([]*pb.AgentBreakdown, 0, len(p.AgentBreakdown))
 	for _, a := range p.AgentBreakdown {
 		out.AgentBreakdown = append(out.AgentBreakdown, &pb.AgentBreakdown{
-			Agent:          a.Agent,
-			Count:          int32(a.Count),
-			SuccessRate:    a.SuccessRate,
-			AvgDurationMs:  a.AvgDurationMs,
-			TotalTokensIn:  a.TotalTokensIn,
-			TotalTokensOut: a.TotalTokensOut,
-			TotalCostUsd:   a.TotalCostUSD,
-			Commits:        int32(a.Commits),
-			LinesAdded:     int32(a.LinesAdded),
-			LinesRemoved:   int32(a.LinesRemoved),
+			Agent:            a.Agent,
+			Count:            int32(a.Count),
+			SuccessRate:      a.SuccessRate,
+			AvgDurationMs:    a.AvgDurationMs,
+			TotalTokensIn:    a.TotalTokensIn,
+			TotalTokensOut:   a.TotalTokensOut,
+			TotalCostUsd:     a.TotalCostUSD,
+			Commits:          int32(a.Commits),
+			LinesAdded:       int32(a.LinesAdded),
+			LinesRemoved:     int32(a.LinesRemoved),
+			Sessions:         int32(a.Sessions),
+			TokensCacheRead:  a.TokensCacheRead,
+			TokensCacheWrite: a.TokensCacheWrite,
 		})
 	}
 	return out

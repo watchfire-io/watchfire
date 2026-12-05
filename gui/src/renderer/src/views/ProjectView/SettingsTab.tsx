@@ -9,6 +9,16 @@ import { useToast } from '../../components/ui/Toast'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useAppStore } from '../../stores/app-store'
 import { useAgentStore } from '../../stores/agent-store'
+import { useSessionsSupported } from '../../stores/daemon-store'
+import { daemonErrorText, workflowFinishOptions } from '../../lib/finish-actions'
+import {
+  BRANCH_TEMPLATE_HINT,
+  MAX_LANES,
+  buildWorkflowUpdate,
+  clampLanes,
+  workflowFields,
+  type WorkflowFields
+} from '../../lib/workflow'
 
 const PROJECT_COLORS = [
   '#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6',
@@ -35,6 +45,32 @@ export function SettingsTab({ projectId, project }: Props) {
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [agentsLoaded, setAgentsLoaded] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // v11 — workflow block. Kept as one local object because an update
+  // REPLACES the project's whole block: every save sends all of it.
+  const sessionsSupported = useSessionsSupported()
+  const [workflow, setWorkflow] = useState<WorkflowFields>(() => workflowFields(project.workflow))
+  const workflowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // What the server block looked like when the form last synced from it (or
+  // what we last sent). The form only re-syncs when the server block moves
+  // away from this — so our own save echoing back never rewrites a field
+  // the user is still typing in.
+  const workflowSyncedRef = useRef<string>(JSON.stringify(buildWorkflowUpdate(project.workflow)))
+  const workflowProjectRef = useRef<string>(projectId)
+  useEffect(() => {
+    const server = JSON.stringify(buildWorkflowUpdate(project.workflow))
+    const projectChanged = workflowProjectRef.current !== projectId
+    workflowProjectRef.current = projectId
+    if (!projectChanged && server === workflowSyncedRef.current) return
+    if (!projectChanged && workflowTimerRef.current) return // an edit is pending
+    workflowSyncedRef.current = server
+    setWorkflow(workflowFields(project.workflow))
+  }, [project, projectId])
+  useEffect(() => {
+    return () => {
+      if (workflowTimerRef.current) clearTimeout(workflowTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     setName(project.name)
@@ -99,6 +135,40 @@ export function SettingsTab({ projectId, project }: Props) {
     timerRef.current = setTimeout(() => save(updates), 500)
   }
 
+  // Apply one workflow change: update the form, then save the COMPLETE block
+  // (current values + the change). Text fields debounce; selects/toggles save
+  // at once. Either way the payload is the full block, never a fragment.
+  const changeWorkflow = (patch: Partial<WorkflowFields>, immediate = false) => {
+    const next = { ...workflow, ...patch }
+    setWorkflow(next)
+    const send = async () => {
+      workflowTimerRef.current = null
+      const block = buildWorkflowUpdate(next)
+      const previouslySynced = workflowSyncedRef.current
+      workflowSyncedRef.current = JSON.stringify(block)
+      try {
+        await getProjectClient().updateProject({ projectId, workflow: block })
+        updateProjectLocal(projectId, { workflow: block } as unknown as Partial<Project>)
+        await fetchProjects()
+      } catch (err) {
+        // Not saved (e.g. the daemon rejected a value): say why, and keep
+        // what the user typed so it can be corrected rather than wiped.
+        workflowSyncedRef.current = previouslySynced
+        toast(`Workflow not saved: ${daemonErrorText(err)}`, 'error')
+      }
+    }
+    if (workflowTimerRef.current) clearTimeout(workflowTimerRef.current)
+    if (immediate) {
+      void send()
+    } else {
+      workflowTimerRef.current = setTimeout(() => void send(), 500)
+    }
+  }
+
+  // v11 — a non-empty finish action takes over from the two auto-merge
+  // toggles. Never true against a pre-v11 daemon (the block is then empty).
+  const mergeOverridden = sessionsSupported && workflow.finishAction.trim() !== ''
+
   return (
     <div className="flex-1 overflow-y-auto p-6 max-w-lg space-y-6">
       <h3 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider">
@@ -156,7 +226,7 @@ export function SettingsTab({ projectId, project }: Props) {
             setDefaultAgent(v)
             await save({ defaultAgent: v })
             // If a chat session is running with the old backend, stop it so
-            // ChatTab's auto-start restarts the chat with the new backend.
+            // SessionTerminal's auto-start restarts the chat with the new backend.
             // Task/wildfire sessions are left alone — interrupting mid-task
             // would be destructive.
             if (v !== prev && agentStatus?.isRunning && agentStatus.mode === 'chat') {
@@ -171,18 +241,39 @@ export function SettingsTab({ projectId, project }: Props) {
       )}
 
       <div className="space-y-4 pt-2">
-        <Toggle
-          checked={autoMerge}
-          onChange={(v) => { setAutoMerge(v); save({ autoMerge: v }) }}
-          label="Auto-merge"
-          description="Merge task branches when done"
-        />
-        <Toggle
-          checked={autoDelete}
-          onChange={(v) => { setAutoDelete(v); save({ autoDeleteBranch: v }) }}
-          label="Auto-delete branches"
-          description="Remove worktree branches after merge"
-        />
+        {/* v11 — a Workflow "When done" action overrides these two. They stay
+            editable (they apply again if the workflow is reset to Legacy) but
+            read as muted, each with a note saying why. */}
+        <div>
+          <div className={mergeOverridden ? 'opacity-50' : undefined}>
+            <Toggle
+              checked={autoMerge}
+              onChange={(v) => { setAutoMerge(v); save({ autoMerge: v }) }}
+              label="Auto-merge"
+              description="Merge task branches when done"
+            />
+          </div>
+          {mergeOverridden && (
+            <p className="mt-1 ml-12 text-xs text-[var(--wf-text-muted)]">
+              Overridden by Workflow → When done
+            </p>
+          )}
+        </div>
+        <div>
+          <div className={mergeOverridden ? 'opacity-50' : undefined}>
+            <Toggle
+              checked={autoDelete}
+              onChange={(v) => { setAutoDelete(v); save({ autoDeleteBranch: v }) }}
+              label="Auto-delete branches"
+              description="Remove worktree branches after merge"
+            />
+          </div>
+          {mergeOverridden && (
+            <p className="mt-1 ml-12 text-xs text-[var(--wf-text-muted)]">
+              Overridden by Workflow → When done
+            </p>
+          )}
+        </div>
         <Toggle
           checked={autoStart}
           onChange={(v) => { setAutoStart(v); save({ autoStartTasks: v }) }}
@@ -196,6 +287,115 @@ export function SettingsTab({ projectId, project }: Props) {
           description="Suppress task-failed and run-complete notifications globally for this project"
         />
       </div>
+
+      {/* v11 — Workflow. Hidden against a pre-v11 daemon. */}
+      {sessionsSupported && (
+        <div className="pt-4 border-t border-[var(--wf-border)] space-y-4">
+          <h4 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider">
+            Workflow
+          </h4>
+
+          <div>
+            <Select
+              label="When done"
+              id="workflow-finish-action"
+              value={workflow.finishAction}
+              options={workflowFinishOptions()}
+              onChange={(v) => changeWorkflow({ finishAction: v }, true)}
+            />
+            <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
+              What happens to a task's branch when its agent finishes. Anything
+              other than Legacy overrides the Auto-merge and Auto-delete
+              branches toggles above.
+            </p>
+          </div>
+
+          <Toggle
+            checked={workflow.prDraft}
+            onChange={(v) => changeWorkflow({ prDraft: v }, true)}
+            label="Open PRs as draft"
+            description="Pull requests opened by a finish action start as drafts"
+          />
+
+          <Input
+            label="Base ref"
+            id="workflow-base-ref"
+            value={workflow.baseRef}
+            onChange={(e) => changeWorkflow({ baseRef: e.target.value })}
+            placeholder="Current HEAD (e.g. upstream/main)"
+          />
+
+          <div>
+            <Input
+              label="Branch name template"
+              id="workflow-branch-template"
+              value={workflow.branchTemplate}
+              onChange={(e) => changeWorkflow({ branchTemplate: e.target.value })}
+              placeholder="watchfire/{number}"
+            />
+            <p className="mt-1.5 text-xs text-[var(--wf-text-muted)] font-mono">
+              {BRANCH_TEMPLATE_HINT}
+            </p>
+          </div>
+
+          <Input
+            label="Push remote"
+            id="workflow-push-remote"
+            value={workflow.pushRemote}
+            onChange={(e) => changeWorkflow({ pushRemote: e.target.value })}
+            placeholder="origin"
+          />
+
+          <Input
+            label="PR base repo"
+            id="workflow-pr-base-repo"
+            value={workflow.prBaseRepo}
+            onChange={(e) => changeWorkflow({ prBaseRepo: e.target.value })}
+            placeholder="owner/name (default: the push remote's repo)"
+          />
+
+          <Input
+            label="PR base branch"
+            id="workflow-pr-base-branch"
+            value={workflow.prBaseBranch}
+            onChange={(e) => changeWorkflow({ prBaseBranch: e.target.value })}
+            placeholder="Derived from the base ref"
+          />
+
+          <Input
+            label="Worktree root"
+            id="workflow-worktree-root"
+            value={workflow.worktreeRoot}
+            onChange={(e) => changeWorkflow({ worktreeRoot: e.target.value })}
+            placeholder="<project>/.watchfire/worktrees"
+          />
+
+          <Input
+            label="Setup command"
+            id="workflow-setup-command"
+            value={workflow.setupCommand}
+            onChange={(e) => changeWorkflow({ setupCommand: e.target.value })}
+            placeholder="Run once in each new worktree, e.g. npm ci"
+          />
+
+          <div>
+            <Input
+              label="Max parallel"
+              id="workflow-max-parallel"
+              type="number"
+              min={1}
+              max={MAX_LANES}
+              step={1}
+              value={clampLanes(workflow.maxParallel || 1)}
+              onChange={(e) => changeWorkflow({ maxParallel: clampLanes(e.target.value) })}
+              className="w-24"
+            />
+            <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
+              Default number of Run All lanes (1 = one task at a time).
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="pt-4 border-t border-[var(--wf-border)]">
         <p className="text-xs text-[var(--wf-text-muted)]">

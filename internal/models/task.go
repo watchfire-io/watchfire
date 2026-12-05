@@ -38,6 +38,77 @@ type Task struct {
 	UpdatedAt          time.Time  `yaml:"updated_at"`
 	DeletedAt          *time.Time `yaml:"deleted_at,omitempty"`        // Soft delete timestamp
 	RetrofitArchived   bool       `yaml:"retrofit_archived,omitempty"` // v10 Torch — soft-deleted by the definition-retrofit archive (still counted in insights)
+
+	// v11 — sessions, finish actions and issue import. Every field below is
+	// optional and omitted when empty, so a v10 task file round-trips
+	// byte-for-byte and a v10 daemon reading a v11 file ignores them.
+	Kind         string      `yaml:"kind,omitempty"`          // "" (queue task) | "session" (started by hand, lives outside the queue)
+	Finish       string      `yaml:"finish,omitempty"`        // Per-task finish-action override; empty = project default
+	Source       *TaskSource `yaml:"source,omitempty"`        // Where the task was imported from (GitHub issue)
+	Branch       string      `yaml:"branch,omitempty"`        // Branch created for this task. Set once, never recomputed
+	WorktreePath string      `yaml:"worktree_path,omitempty"` // Absolute worktree path. Set once with Branch
+	BaseRef      string      `yaml:"base_ref,omitempty"`      // Ref this task's branch starts from; empty = the project's base_ref, else the current HEAD
+	FinishState  string      `yaml:"finish_state,omitempty"`  // "" | "pending" (work kept, waiting for a finish choice) | "finished"
+	FinishedWith string      `yaml:"finished_with,omitempty"` // Finish action that actually ran
+	PRURL        string      `yaml:"pr_url,omitempty"`        // PR opened by the finish action, if any
+	FinishError  string      `yaml:"finish_error,omitempty"`  // Why the last finish attempt fell back or failed
+
+	// v11 — pull request tracking. Refreshed by the daemon through the gh
+	// CLI while the PR is open; read-only towards GitHub.
+	PRState     string     `yaml:"pr_state,omitempty"`      // open | draft | merged | closed
+	PRChecks    string     `yaml:"pr_checks,omitempty"`     // "" | pending | passing | failing
+	PRReview    string     `yaml:"pr_review,omitempty"`     // "" | approved | changes_requested
+	PRCheckedAt *time.Time `yaml:"pr_checked_at,omitempty"` // Last successful refresh
+	FollowUpOf  int        `yaml:"follow_up_of,omitempty"`  // Task whose PR this session follows up on
+}
+
+// PR states that end tracking.
+const (
+	PRStateMerged = "merged"
+	PRStateClosed = "closed"
+)
+
+// HasOpenPR reports whether the task has a pull request the daemon should
+// keep an eye on.
+func (t *Task) HasOpenPR() bool {
+	return t.PRURL != "" && t.PRState != PRStateMerged && t.PRState != PRStateClosed
+}
+
+// PRNeedsAttention reports whether the task's open PR is waiting on the
+// user: a failing check or a reviewer asking for changes.
+func (t *Task) PRNeedsAttention() bool {
+	return t.HasOpenPR() && (t.PRChecks == "failing" || t.PRReview == "changes_requested")
+}
+
+// Task kinds.
+const (
+	TaskKindQueue   = ""        // Ordinary queue task
+	TaskKindSession = "session" // Started by hand; excluded from run-all / wildfire
+)
+
+// Finish states.
+const (
+	FinishStatePending  = "pending"
+	FinishStateFinished = "finished"
+)
+
+// Task source kinds.
+const (
+	TaskSourceGitHubIssue = "github_issue"
+)
+
+// TaskSource records where an imported task came from so a re-import can
+// skip it and the PR can close the issue.
+type TaskSource struct {
+	Kind   string `yaml:"kind"`             // "github_issue"
+	Repo   string `yaml:"repo,omitempty"`   // owner/name
+	Number int    `yaml:"number,omitempty"` // Issue number
+	URL    string `yaml:"url,omitempty"`
+}
+
+// IsSession reports whether the task was started by hand as a session.
+func (t *Task) IsSession() bool {
+	return t.Kind == TaskKindSession
 }
 
 // NewTask creates a new task with default values. Position is left at the
@@ -112,11 +183,12 @@ func (t *Task) Start() {
 // error which used to poison the entire LoadAllTasks call and silently halt
 // wildfire chaining (v7.2.0 fix).
 var taskTimeFields = map[string]struct{}{
-	"created_at":   {},
-	"started_at":   {},
-	"completed_at": {},
-	"updated_at":   {},
-	"deleted_at":   {},
+	"pr_checked_at": {},
+	"created_at":    {},
+	"started_at":    {},
+	"completed_at":  {},
+	"updated_at":    {},
+	"deleted_at":    {},
 }
 
 // UnmarshalYAML treats empty-string scalars on time-typed fields as null so a

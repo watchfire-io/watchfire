@@ -71,6 +71,10 @@ Define your project once. Watchfire feeds agents the right specs, constraints, a
 
 Break big projects into tasks with clear specs. Agents tackle them in order, each in an isolated git worktree branch. Quick-add turns a bullet list into a batch of tasks in one go — GUI modal, TUI overlay, or `watchfire task quick` in your `$EDITOR`.
 
+### 🌳 Sessions in Parallel Worktrees
+
+Run several agents side by side in one project, each in its own git worktree: work through the task queue in parallel lanes, or start a session by hand with a prompt. Then choose how each one ends — open a pull request, push, merge locally, keep the branch, or discard. Import GitHub issues as tasks and let the agents work through them. See [Sessions, worktrees and finish actions](#sessions-worktrees-and-finish-actions).
+
 ### 🚀 Scale with Confidence
 
 Run agents across multiple projects in parallel. Monitor live terminal output, review results, and merge — from TUI or GUI. The GUI's integrated terminal spawns your login shell (configurable shell picker in Settings), so `PATH` matches your native terminal.
@@ -91,11 +95,90 @@ Pair a Telegram bot with your daemon and run Watchfire from your phone: check st
 |------|-------------|
 | **Chat** | Interactive session with the coding agent |
 | **Task** | Execute a specific task from the task list |
-| **Start All** | Run all ready tasks sequentially |
+| **Start All** | Run all ready tasks — one at a time, or several at once with `--parallel N` |
+| **Session** | An agent in its own worktree, started by hand, running next to everything else until you finish it |
 | **Wildfire** | Autonomous loop: execute tasks, refine drafts, generate new tasks |
 | **Generate Definition** | Auto-generate a project definition from your codebase |
 | **Generate Tasks** | Auto-generate tasks from the project definition |
 | **Retrofit Definition** | Fold completed tasks back into an up-to-date project definition, then optionally archive them |
+
+---
+
+## Sessions, worktrees and finish actions
+
+Watchfire can run several agents side by side in one project, each in its own git worktree, and lets you choose what happens to the work at the end. Nothing here is on by default: a project that sets none of these options behaves exactly as before.
+
+**Run several things at once**
+
+```bash
+watchfire session new "fix the flaky login test"   # an agent in its own worktree, next to whatever else runs
+watchfire session new --main "tidy the readme"     # same, but working directly in the project checkout
+watchfire session new --from develop "port the fix" # start the session's new branch from a branch of your choice
+watchfire session new --resume <log-id>            # continue a past session's conversation, where it ran
+watchfire session list                             # running sessions + work waiting for a decision
+watchfire session attach 2                         # Ctrl+] detaches and leaves it running
+watchfire run all --parallel 3                     # work through the task queue in three sessions
+watchfire run 12 --alongside                       # run one queue task next to the running agent
+```
+
+In the GUI every project opens on its **Sessions** tab: the agents at work, split into *Interactive* (sessions you chat with — the project chat and the ones you start with **New session**) and *Automated* (wildfire, Run All, task runs), with the selected session's terminal next to the list. **New session** asks where it works: a new worktree branched from any local or remote branch, the worktree of a stopped session, or the main checkout. The **Worktrees** tab lists the worktrees those sessions and tasks made. The TUI has the same shape: tabs across the top, opening on **Sessions**.
+
+**Past sessions stay around**
+
+Sessions that have ended are listed under **History** in the Sessions tab, one row per conversation, and survive daemon and app restarts. Open one to read it as a conversation — your messages, the agent's replies, tool calls folded away — and press **Resume** to continue it in a live session, in the folder it ran in. A resumed session joins the conversation it continues, so it never shows up twice. Resume works for Claude Code sessions that left a transcript.
+
+**See what the agents did**
+
+The dashboard and each project's **Insights** tab lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
+
+**Choose how work finishes**
+
+| Finish action | What Watchfire does |
+|---------------|---------------------|
+| `ask` | Keeps the branch and worktree and waits for you |
+| `pr` | Commits, pushes the branch, opens a pull request |
+| `push` | Commits and pushes the branch |
+| `merge` | Merges into the branch checked out in the project |
+| `keep_branch` | Commits, removes the worktree, keeps the branch |
+| `keep_worktree` | Commits and leaves everything in place |
+
+Set a default per project (`watchfire workflow --finish pr`), override it per task, or decide when the work is done:
+
+```bash
+watchfire session finish 7 --pr          # or --push, --merge, --keep-branch, --keep-worktree, --discard
+```
+
+If a pull request or push cannot be completed, Watchfire keeps the branch and tells you. It never falls back to merging into your checkout.
+
+**Use it on a repository you do not own**
+
+```bash
+watchfire init --work-repo
+watchfire workflow --base upstream/main --push-remote fork --pr-base owner/repo \
+                   --branch-template "{slug}" --setup "npm ci" --max-parallel 3
+```
+
+`--work-repo` leaves no trace in the repository (`.watchfire/` is hidden through `.git/info/exclude`, no commit is made), keeps worktrees under `~/.watchfire/worktrees`, and finishes by opening a pull request. Branches start from the freshly fetched base ref, your checkout and any uncommitted work in it are never touched, and the setup command runs once in each new worktree before the agent starts. Each session gets `WATCHFIRE_SESSION_SLOT` (1, 2, 3, …) in its environment for port offsets.
+
+**Follow your pull requests**
+
+```bash
+watchfire pr list                 # state, checks and review of every PR Watchfire opened
+watchfire pr fix 7                # a session on that PR's branch, prompted with the failing checks and review comments
+watchfire session finish 9 --push # push the fixes — the pull request updates
+```
+
+Watchfire re-reads open pull requests every few minutes through the `gh` CLI — no webhook, nothing written to GitHub. Failing checks and requested changes show up under "needs attention"; when a pull request merges, the local branch is cleaned up. Follow-ups only start when you ask, and nothing is pushed until you finish the session.
+
+**Turn GitHub issues into tasks**
+
+```bash
+watchfire task import --label bug --assignee @me    # list matching issues and pick
+watchfire task import 412 415 --ready               # import specific issues
+watchfire run all --parallel 3                      # then let the agents work through them
+```
+
+Imported tasks are drafts by default, so you can read them before an agent acts on text written by someone else. With the `pr` finish action the pull request closes the issue. Import uses the `gh` CLI's login.
 
 ---
 
@@ -131,6 +214,8 @@ port forward**, and only chats you explicitly pair ever see project data.
 | `/projects`, `/use <name>` | List projects / pick the active one for this chat |
 | `/status`, `/tasks` | Agent + task status of the active project |
 | `/run <n>`, `/runall` | Start a task / all ready tasks (refuses if an agent is already running) |
+| `/sessions` | Every session of the project — interactive and automated, main checkout or worktree |
+| `/session [main\|worktree] <prompt>`, `/session stop <slot>` | Start an interactive session next to the main agent / stop one |
 | `/retry <n>`, `/cancel <n>` | Re-queue a failed task / cancel a running one |
 | `/screen` | Plain-text snapshot of the live agent session |
 | `/watch on\|off` | Relay the agent conversation live to this chat |
@@ -207,12 +292,17 @@ the run tools refuse rather than queue while one is busy, so use
 The rest of the catalog: `list_projects`, `get_project`, `list_tasks`,
 `update_task`, `delete_task`, `run_all`, `start_wildfire`, `stop_agent`,
 `get_agent_status`, `get_agent_screen`, `get_insights`, `list_logs`,
-`get_log`.
+`get_log`, the `telegram_*` tools, and the session tools: `list_sessions`
+(everything at work in a project — interactive sessions and automated runs,
+in the main checkout or a worktree), `start_session` (an agent on a prompt
+*next to* the running one, in its own worktree or in the main checkout; it
+does not merge by itself) and `stop_session`.
 
 ### Read-only mode
 
-`watchfire mcp serve --read-only` serves only the 10 observation tools
-(projects, tasks, diffs, screens, insights, logs, agent status) — no task
+`watchfire mcp serve --read-only` serves only the 12 observation tools
+(projects, tasks, sessions, diffs, screens, insights, logs, agent and
+Telegram status) — no task
 creation, editing, or agent control. The write and run tools aren't merely
 refused: they are never registered, so they don't appear in `tools/list` at
 all. Useful for dashboards or less-trusted callers.

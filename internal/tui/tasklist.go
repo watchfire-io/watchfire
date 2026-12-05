@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
@@ -38,10 +39,30 @@ type TaskList struct {
 	// Restore (`u`) / permanent delete (`x`) replace the usual mutating
 	// keys; toggled via `D` (capital) at the key handler.
 	trashMode bool
+
+	// v11 — the project's sessions (SessionService.ListSessions). The ones
+	// worth a row (see sessionRows) render as a "Sessions (N)" group above
+	// the task groups; nil/empty leaves the list exactly as in v10.
+	sessions []*pb.Session
+	// attachedSessionID / sessionAttached mark the row the right-panel
+	// terminal is following. sessionAttached is false while the terminal
+	// shows the primary agent's default view.
+	attachedSessionID string
+	sessionAttached   bool
+
+	// sessionsOnly makes this the Sessions tab's list (see sessionstab.go):
+	// sessions and history, no task queue. history is its History group.
+	sessionsOnly bool
+	history      []*conversation
 }
 
+// taskItem is one line of the flattened list: a section header, a task
+// row, or (v11) a session row. Exactly one of isHeader / task / session
+// is set.
 type taskItem struct {
 	task      *pb.Task
+	session   *pb.Session
+	history   *conversation
 	isHeader  bool
 	headerStr string
 }
@@ -64,6 +85,60 @@ func (tl *TaskList) SetTasks(tasks []*pb.Task) {
 	}
 	// Skip headers
 	tl.skipHeaders(1)
+}
+
+// SetSessions replaces the session rows (v11) and rebuilds the list. The
+// selection follows its row: adding or removing the Sessions group shifts
+// every index below it, and the cursor must not silently land on a
+// different task because a session started.
+func (tl *TaskList) SetSessions(sessions []*pb.Session) {
+	selTask := tl.SelectedTask()
+	selSession := tl.SelectedSession()
+	tl.sessions = sessions
+	tl.rebuild()
+	if !tl.searchMode || tl.searchQuery == "" {
+		switch {
+		case selTask != nil:
+			tl.SelectTaskByNumber(selTask.TaskNumber)
+		case selSession != nil:
+			tl.selectSessionByKey(sessionKey(selSession))
+		}
+	}
+	items := tl.activeItems()
+	if tl.cursor >= len(items) {
+		tl.cursor = len(items) - 1
+	}
+	if tl.cursor < 0 {
+		tl.cursor = 0
+	}
+	tl.skipHeaders(1)
+	tl.ensureVisible()
+}
+
+// SetAttachedSession records which session the terminal follows so its
+// row can be marked. attached=false means the primary agent's default view.
+func (tl *TaskList) SetAttachedSession(sessionID string, attached bool) {
+	tl.attachedSessionID = sessionID
+	tl.sessionAttached = attached
+}
+
+// SelectedSession returns the session under the cursor, or nil when the
+// cursor is on a task row or a header.
+func (tl *TaskList) SelectedSession() *pb.Session {
+	items := tl.activeItems()
+	if tl.cursor < 0 || tl.cursor >= len(items) {
+		return nil
+	}
+	return items[tl.cursor].session
+}
+
+func (tl *TaskList) selectSessionByKey(key string) {
+	for i, item := range tl.activeItems() {
+		if item.session != nil && sessionKey(item.session) == key {
+			tl.cursor = i
+			return
+		}
+	}
 }
 
 // SetAgentStatus updates the agent status for active task highlighting.
@@ -141,8 +216,8 @@ func (tl *TaskList) UpdateSearch(query string) {
 	lower := strings.ToLower(query)
 	var filtered []taskItem
 	for _, item := range tl.flatItems {
-		if item.isHeader {
-			continue
+		if item.isHeader || item.task == nil {
+			continue // headers and session rows are not searchable
 		}
 		if strings.Contains(strings.ToLower(item.task.Title), lower) {
 			filtered = append(filtered, item)
@@ -218,15 +293,30 @@ func (tl *TaskList) skipHeaders(direction int) {
 }
 
 func (tl *TaskList) ensureVisible() {
+	// Not laid out yet: there is no window to scroll into view, and
+	// scrolling against a zero height would push the top rows off-screen.
+	if tl.height <= 0 {
+		return
+	}
 	if tl.cursor < tl.scrollOffset {
 		tl.scrollOffset = tl.cursor
 	}
 	if tl.cursor >= tl.scrollOffset+tl.height {
 		tl.scrollOffset = tl.cursor - tl.height + 1
 	}
+	// An empty list leaves the cursor at -1 (skipHeaders has nothing to
+	// land on). The scroll offset must never follow it below zero: the
+	// next non-empty View would index items[-1].
+	if tl.scrollOffset < 0 {
+		tl.scrollOffset = 0
+	}
 }
 
 func (tl *TaskList) rebuild() {
+	if tl.sessionsOnly {
+		tl.flatItems = tl.sessionTabItems()
+		return
+	}
 	items := make([]taskItem, 0, len(tl.tasks)+3)
 
 	if tl.trashMode {
@@ -252,6 +342,9 @@ func (tl *TaskList) rebuild() {
 		return
 	}
 
+	// v11 — sessions are not listed here: they have their own tab. This
+	// list is the task queue.
+
 	// Active view — drop soft-deleted tasks. The daemon's default
 	// ListTasks already filters them out, but a stale snapshot can carry
 	// one through; the UI must never show a deleted row alongside the
@@ -261,8 +354,24 @@ func (tl *TaskList) rebuild() {
 		"ready": {},
 		"done":  {},
 	}
+	waiting := map[int32]bool{}
+	for _, sess := range sessionRows(tl.sessions) {
+		if !sess.IsRunning && sess.TaskNumber > 0 {
+			waiting[sess.TaskNumber] = true
+		}
+	}
 	for _, t := range tl.tasks {
 		if t.GetDeletedAt() != nil {
+			continue
+		}
+		// v11 — a hand-started session's backing task lives in the
+		// Sessions group (while unfinished) and never in the queue.
+		if isSessionTask(t) {
+			continue
+		}
+		// v11 — work waiting for a finish choice is listed once, in the
+		// Sessions group (where `f` acts on it), not again under Done.
+		if waiting[t.TaskNumber] {
 			continue
 		}
 		groups[t.Status] = append(groups[t.Status], t)
@@ -338,6 +447,9 @@ func (tl *TaskList) View(width int) string {
 		if tl.trashMode {
 			return lipgloss.NewStyle().Foreground(colorDim).Render("No deleted tasks. Press D to return.")
 		}
+		if tl.sessionsOnly {
+			return lipgloss.NewStyle().Foreground(colorDim).Render("Nothing running. Press 'n' to start a session.")
+		}
 		if tl.searchMode || tl.searchQuery != "" {
 			return lipgloss.NewStyle().Foreground(colorDim).Render("No matching tasks.")
 		}
@@ -353,6 +465,12 @@ func (tl *TaskList) View(width int) string {
 	}
 
 	// Determine visible items, accounting for headers that consume an extra line
+	if tl.scrollOffset < 0 {
+		tl.scrollOffset = 0
+	}
+	if tl.scrollOffset > len(items) {
+		tl.scrollOffset = len(items)
+	}
 	var lines []string
 	end := tl.scrollOffset
 	visualLines := 0
@@ -378,6 +496,9 @@ func (tl *TaskList) View(width int) string {
 		// Remove last item to make room for the indicator
 		end--
 	}
+	if end < tl.scrollOffset {
+		end = tl.scrollOffset
+	}
 
 	for i := tl.scrollOffset; i < end; i++ {
 		item := items[i]
@@ -391,10 +512,38 @@ func (tl *TaskList) View(width int) string {
 			continue
 		}
 
+		if item.history != nil {
+			title := conversationRow(item.history, width-2, time.Now())
+			line := title
+			if i == tl.cursor {
+				line = selectedItemStyle.Width(width).Render(title)
+			}
+			lines = append(lines, "  "+line)
+			continue
+		}
+
+		if item.session != nil {
+			title := tl.sessionRow(item.session, width-2)
+			line := title
+			if i == tl.cursor {
+				line = selectedItemStyle.Width(width).Render(title)
+			}
+			lines = append(lines, "  "+line)
+			continue
+		}
+
 		t := item.task
 		badge := tl.taskBadge(t)
 		numStr := lipgloss.NewStyle().Foreground(colorDim).Render(fmt.Sprintf("#%04d", t.TaskNumber))
 		agentBadge := tl.agentBadge(t)
+		// v11 — finish / PR / imported-issue badges ride with the agent
+		// badge in the never-truncated prefix. Empty for a v10 task.
+		if extra := taskMetaBadges(t); extra != "" {
+			if agentBadge != "" {
+				agentBadge += " "
+			}
+			agentBadge += extra
+		}
 		preview := failureReasonPreview(t)
 
 		// Compute width budgets: reserve space for the (untruncated) fixed
@@ -522,10 +671,19 @@ func (tl *TaskList) Tick() {
 }
 
 func (tl *TaskList) isActiveTask(t *pb.Task) bool {
-	if tl.agentStatus == nil || !tl.agentStatus.IsRunning {
+	if t.Status != "ready" {
 		return false
 	}
-	return tl.agentStatus.TaskNumber == t.TaskNumber && t.Status == "ready"
+	if tl.agentStatus != nil && tl.agentStatus.IsRunning && tl.agentStatus.TaskNumber == t.TaskNumber {
+		return true
+	}
+	// v11 — a task running in an additional session is just as active.
+	for _, s := range tl.sessions {
+		if s != nil && s.IsRunning && s.TaskNumber > 0 && s.TaskNumber == t.TaskNumber {
+			return true
+		}
+	}
+	return false
 }
 
 // agentBadge returns a compact rendered badge for a task whose agent

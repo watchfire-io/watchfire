@@ -89,6 +89,21 @@ type Project struct {
 	// recent `retrofit-definition` run. 0 = never retrofitted. Additive and
 	// omitempty so pre-v10 project.yaml files are untouched until first use.
 	LastRetrofitTaskNumber int `yaml:"last_retrofit_task_number,omitempty"`
+
+	// v11 — workflow settings. All optional; when every one is empty the
+	// project behaves exactly as it did in v10 (worktrees under
+	// .watchfire/worktrees/<n>, branches watchfire/<n>, completion driven by
+	// auto_merge / auto_delete_branch / the global github auto-PR switch).
+	FinishAction   string `yaml:"finish_action,omitempty"`   // ask | pr | push | merge | keep_branch | keep_worktree; empty = legacy
+	PRDraft        bool   `yaml:"pr_draft,omitempty"`        // Open PRs as drafts (finish_action: pr)
+	BaseRef        string `yaml:"base_ref,omitempty"`        // Ref new worktrees branch from, e.g. "upstream/main"; empty = current HEAD
+	BranchTemplate string `yaml:"branch_template,omitempty"` // e.g. "{slug}" or "fix/{issue}-{slug}"; empty = "watchfire/{number}"
+	PushRemote     string `yaml:"push_remote,omitempty"`     // Remote branches are pushed to; empty = "origin"
+	PRBaseRepo     string `yaml:"pr_base_repo,omitempty"`    // owner/name the PR targets; empty = the push remote's repo
+	PRBaseBranch   string `yaml:"pr_base_branch,omitempty"`  // Branch the PR targets; empty = derived from base_ref / remote default
+	WorktreeRoot   string `yaml:"worktree_root,omitempty"`   // Directory worktrees are created under; empty = <project>/.watchfire/worktrees
+	SetupCommand   string `yaml:"setup_command,omitempty"`   // Shell command run once in each new worktree before the agent starts
+	MaxParallel    int    `yaml:"max_parallel,omitempty"`    // Concurrent queue sessions for run-all; 0 or 1 = one at a time
 }
 
 // ProjectEntry represents an entry in the global projects.yaml index.

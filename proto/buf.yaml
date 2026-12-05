@@ -8,3 +8,7 @@ lint:
     - RPC_RESPONSE_STANDARD_NAME
     - PACKAGE_DIRECTORY_MATCH
     - PACKAGE_VERSION_SUFFIX
+    # The enums predate these rules and are part of the wire API every
+    # client is built against; renaming their values would break them.
+    - ENUM_VALUE_PREFIX
+    - ENUM_ZERO_VALUE_SUFFIX

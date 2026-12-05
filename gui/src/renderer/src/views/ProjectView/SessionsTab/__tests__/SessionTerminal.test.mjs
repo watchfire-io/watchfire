@@ -1,6 +1,6 @@
 // Regression test for the v5.0 "GUI chat-mode UI repetition" bug.
 //
-// Run with: node --test gui/src/renderer/src/views/ProjectView/RightPanel/__tests__/ChatTab.test.mjs
+// Run with: node --test gui/src/renderer/src/views/ProjectView/SessionsTab/__tests__/SessionTerminal.test.mjs
 //
 // The original bug (spec: .watchfire/specs/v5.md § "GUI chat-mode panel
 // renders exactly once") lived in `ProjectView/ChatPanel.tsx`, where a
@@ -8,16 +8,17 @@
 // to render multiple times when a project with cycled-through tasks
 // auto-routed to chat mode.
 //
-// The chat surface has since moved to `RightPanel/ChatTab.tsx`, which is
-// a TAB (not a project mode). It mounts via a single conditional render
-// (`{tab === 'chat' && <ChatTab .../>}`) so the multiple-panel symptom
-// is structurally impossible. What can still regress is the auto-start
+// The chat surface has since moved (via `RightPanel/ChatTab.tsx`) to
+// `SessionsTab/SessionTerminal.tsx`: the terminal pane of the project's
+// Sessions TAB (not a project mode). The tab mounts via a single conditional
+// render (`{tab === 'sessions' && <SessionsTab .../>}`) so the
+// multiple-panel symptom is structurally impossible. What can still regress is the auto-start
 // guard: if `autoStarted.current` were ever reset on the wrong edge, or
 // if the projectId-change reset stopped firing, the user would see
 // `startAgent` called many times on a single navigation transition.
 //
-// This test mirrors the guard logic from ChatTab.tsx (the three useEffect
-// blocks at lines 30-40 and 53-58) as plain functions and asserts that
+// This test mirrors the guard logic from SessionTerminal.tsx (its three
+// guard-bearing useEffect blocks) as plain functions and asserts that
 // `startAgent` is invoked at most once per project-switch transition,
 // even under rapid status polling.
 
@@ -26,10 +27,10 @@ import assert from 'node:assert/strict'
 
 // --- Logic mirror ----------------------------------------------------------
 // Mirrors the three guard-bearing useEffects in
-// gui/src/renderer/src/views/ProjectView/RightPanel/ChatTab.tsx.
+// gui/src/renderer/src/views/ProjectView/SessionsTab/SessionTerminal.tsx.
 // Any change to those effects must be reflected here.
 
-class ChatTabAutoStartHarness {
+class AutoStartHarness {
   constructor() {
     this.projectId = null
     this.autoStarted = false
@@ -75,7 +76,7 @@ class ChatTabAutoStartHarness {
 // --- Tests -----------------------------------------------------------------
 
 test('autoStart fires exactly once on first idle status arrival', () => {
-  const h = new ChatTabAutoStartHarness()
+  const h = new AutoStartHarness()
   h.setProjectId('proj-A')
   h.onStatusUpdate({ isRunning: false })
   assert.equal(h.startCalls.length, 1)
@@ -83,14 +84,14 @@ test('autoStart fires exactly once on first idle status arrival', () => {
 })
 
 test('autoStart does NOT fire on undefined status (pre-fetch)', () => {
-  const h = new ChatTabAutoStartHarness()
+  const h = new AutoStartHarness()
   h.setProjectId('proj-A')
   h.onStatusUpdate(undefined)
   assert.equal(h.startCalls.length, 0)
 })
 
 test('rapid status polls in same project produce at most one start', () => {
-  const h = new ChatTabAutoStartHarness()
+  const h = new AutoStartHarness()
   h.setProjectId('proj-A')
   // Simulate 30 polls at 2s intervals — first one fires the start, rest
   // see autoStarted=true OR isRunning=true and short-circuit.
@@ -101,7 +102,7 @@ test('rapid status polls in same project produce at most one start', () => {
 })
 
 test('project switch resets the guard so the new project gets exactly one start', () => {
-  const h = new ChatTabAutoStartHarness()
+  const h = new AutoStartHarness()
   h.setProjectId('proj-A')
   h.onStatusUpdate({ isRunning: false })
   // proj-A's agent is now running.
@@ -120,7 +121,7 @@ test('project switch resets the guard so the new project gets exactly one start'
 })
 
 test('agent stop in same project re-arms the guard for the next start', () => {
-  const h = new ChatTabAutoStartHarness()
+  const h = new AutoStartHarness()
   h.setProjectId('proj-A')
   h.onStatusUpdate({ isRunning: false }) // start #1
   h.onStatusUpdate({ isRunning: true })  // running
@@ -129,7 +130,7 @@ test('agent stop in same project re-arms the guard for the next start', () => {
 })
 
 test('rapid back-and-forth project switches do not duplicate starts within a project', () => {
-  const h = new ChatTabAutoStartHarness()
+  const h = new AutoStartHarness()
 
   // Mount on A, agent starts and is running.
   h.setProjectId('proj-A')
@@ -150,20 +151,20 @@ test('rapid back-and-forth project switches do not duplicate starts within a pro
 
 // --- Structural assertion --------------------------------------------------
 
-test('ChatTab is mounted via single conditional render in RightPanel', async () => {
+test('SessionTerminal is mounted exactly once, behind the Sessions tab', async () => {
   // The original bug let multiple panels stack because the renderer had
-  // a per-event remount path. The new architecture renders the chat
-  // surface via `{tab === 'chat' && <ChatTab projectId={projectId} />}`
-  // — exactly one mount at a time. Lock that in by reading the file.
+  // a per-event remount path. The terminal is mounted once by SessionsTab,
+  // and SessionsTab once by ProjectView behind `tab === 'sessions'` —
+  // exactly one mount at a time. Lock that in by reading the files.
   const { readFile } = await import('node:fs/promises')
   const { fileURLToPath } = await import('node:url')
   const { dirname, resolve } = await import('node:path')
   const here = dirname(fileURLToPath(import.meta.url))
-  const rightPanelPath = resolve(here, '..', 'RightPanel.tsx')
-  const src = await readFile(rightPanelPath, 'utf8')
-  // There must be exactly one ChatTab JSX mount-point and it must be
-  // gated by an equality check on the active tab key.
-  const mountMatches = src.match(/<ChatTab\s/g) || []
-  assert.equal(mountMatches.length, 1, 'ChatTab should be mounted exactly once in RightPanel.tsx')
-  assert.match(src, /tab\s*===\s*['"]chat['"]\s*&&\s*<ChatTab/)
+  const tabSrc = await readFile(resolve(here, '..', 'SessionsTab.tsx'), 'utf8')
+  assert.equal((tabSrc.match(/<SessionTerminal\s/g) || []).length, 1,
+    'SessionTerminal should be mounted exactly once in SessionsTab.tsx')
+  const viewSrc = await readFile(resolve(here, '..', '..', 'ProjectView.tsx'), 'utf8')
+  assert.equal((viewSrc.match(/<SessionsTab\s/g) || []).length, 1,
+    'SessionsTab should be mounted exactly once in ProjectView.tsx')
+  assert.match(viewSrc, /tab\s*===\s*['"]sessions['"]\s*&&\s*<SessionsTab/)
 })

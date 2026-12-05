@@ -93,6 +93,31 @@ type CommandOpts struct {
 	SystemPrompt  string
 	InitialPrompt string
 	ExtraArgs     []string
+	// ResumeSessionID continues an earlier conversation instead of starting
+	// a new one. Only backends that implement Resumer honor it.
+	ResumeSessionID string
+}
+
+// Resumer is implemented by backends that can continue an earlier
+// conversation from the transcript Watchfire kept of it.
+type Resumer interface {
+	// ResumeInfo reads a stored transcript and returns the agent's own
+	// session ID and the directory the session ran in.
+	ResumeInfo(storedTranscript string) (sessionID, workDir string, err error)
+
+	// TranscriptSessionID returns just the agent's session ID of a stored
+	// transcript, or "" when it carries none. Cheaper than ResumeInfo: it
+	// does not need the conversation to have started.
+	TranscriptSessionID(storedTranscript string) string
+
+	// SessionTranscriptPath is where the agent keeps the transcript of
+	// sessionID for a session that runs in workDir.
+	SessionTranscriptPath(workDir, sessionID string) (string, error)
+
+	// EnsureResumable makes sure the agent can still find the session:
+	// when its own copy of the transcript is gone (agents prune old
+	// sessions), the stored one is put back.
+	EnsureResumable(workDir, sessionID, storedTranscript string) error
 }
 
 // Command is the result of BuildCommand: the executable, args, env, and

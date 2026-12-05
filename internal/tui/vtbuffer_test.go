@@ -131,3 +131,47 @@ func TestVTBufferLargeBatchPreservesScrollback(t *testing.T) {
 		t.Errorf("expected earliest line L01 in scrollback, rendered:\n%s", rendered)
 	}
 }
+
+// Clear must leave nothing of the previous session behind — neither on the
+// screen nor in the scrollback — and the buffer must keep working after it,
+// including answering terminal queries (the drain goroutine is still the
+// same one).
+func TestVTBufferClearResetsInPlace(t *testing.T) {
+	b := newVTBuffer(5, 40)
+	for i := 0; i < 30; i++ {
+		b.Write([]byte("old session line\r\n"))
+	}
+	b.Write([]byte("\x1b[?1049h" + "alt screen leftovers")) // left in the alt screen
+	if b.ScrollbackLen() == 0 {
+		t.Fatalf("precondition: expected scrollback before Clear")
+	}
+
+	b.Clear()
+	if n := b.ScrollbackLen(); n != 0 {
+		t.Fatalf("scrollback after Clear = %d lines, want 0", n)
+	}
+	if out := b.Render(); strings.Contains(out, "old session") || strings.Contains(out, "leftovers") {
+		t.Fatalf("screen after Clear still shows the old session:\n%s", out)
+	}
+
+	got := make(chan []byte, 4)
+	b.SetForwarder(func(p []byte) { got <- append([]byte(nil), p...) })
+	done := make(chan struct{})
+	go func() {
+		b.Write([]byte("new session\x1b[c")) // DA1 query: needs the drain goroutine
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Write hung after Clear: the response drain is gone")
+	}
+	select {
+	case <-got:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("no reply to a terminal query after Clear")
+	}
+	if !strings.Contains(b.Render(), "new session") {
+		t.Fatalf("the buffer does not render new output after Clear")
+	}
+}

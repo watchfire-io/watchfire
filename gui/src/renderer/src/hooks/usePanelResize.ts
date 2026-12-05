@@ -5,6 +5,8 @@ interface PanelResizeOptions {
   defaultWidth?: number
   minWidth?: number
   maxWidth?: number
+  /** Which side of its container the panel sits on. Default 'right'. */
+  side?: 'left' | 'right'
 }
 
 /**
@@ -14,7 +16,8 @@ export function usePanelResize({
   storageKey,
   defaultWidth = 520,
   minWidth = 350,
-  maxWidth = 800
+  maxWidth = 800,
+  side = 'right'
 }: PanelResizeOptions) {
   const [width, setWidth] = useState(() => {
     const saved = localStorage.getItem(storageKey)
@@ -30,7 +33,9 @@ export function usePanelResize({
       const startWidth = width
 
       const onMouseMove = (ev: MouseEvent) => {
-        const delta = startX - ev.clientX
+        // A right-hand panel grows as the handle moves left; a left-hand
+        // panel grows as it moves right.
+        const delta = side === 'left' ? ev.clientX - startX : startX - ev.clientX
         const newWidth = Math.min(maxWidth, Math.max(minWidth, startWidth + delta))
         setWidth(newWidth)
       }
@@ -48,7 +53,7 @@ export function usePanelResize({
       document.addEventListener('mousemove', onMouseMove)
       document.addEventListener('mouseup', onMouseUp)
     },
-    [width, minWidth, maxWidth]
+    [width, minWidth, maxWidth, side]
   )
 
   useEffect(() => {

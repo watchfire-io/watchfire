@@ -2,18 +2,26 @@
 package agent
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/prompts"
+	"github.com/watchfire-io/watchfire/internal/daemon/insights"
+	"github.com/watchfire-io/watchfire/internal/daemon/metrics"
 	"github.com/watchfire-io/watchfire/internal/daemon/notify"
 	"github.com/watchfire-io/watchfire/internal/daemon/task"
 	"github.com/watchfire-io/watchfire/internal/models"
@@ -38,6 +46,11 @@ const (
 	ModeGenerateDefinition Mode = "generate-definition"
 	ModeGenerateTasks      Mode = "generate-tasks"
 	ModeRetrofitDefinition Mode = "retrofit-definition"
+	// ModeSession (v11) is a session a person started by hand. With a task
+	// behind it (kind "session") it works in its own worktree and waits for
+	// a finish action; without one it works in the project's own checkout,
+	// like chat, alongside the primary agent. It never chains.
+	ModeSession Mode = "session"
 )
 
 // WildfirePhase identifies the current phase within wildfire mode.
@@ -53,6 +66,13 @@ const (
 
 // RunningAgent tracks a currently running agent session.
 type RunningAgent struct {
+	// SessionID (v11) identifies a session that runs alongside the project's
+	// primary agent. Empty for the primary agent — the one every v10 client
+	// addresses by project ID alone.
+	SessionID string
+	// Slot is a small per-project number (1..N), reused when a session ends.
+	// Exported to the agent as WATCHFIRE_SESSION_SLOT for port offsets.
+	Slot          int
 	ProjectID     string
 	ProjectName   string
 	ProjectPath   string
@@ -62,9 +82,15 @@ type RunningAgent struct {
 	TaskNumber    int
 	TaskTitle     string
 	SessionName   string // --name value passed to agent (used for transcript lookup)
-	WorktreePath  string
-	BackendName   string    // resolved agent backend name (e.g. "claude-code", "codex")
-	StartedAt     time.Time // when the current session started (UTC)
+	// ConversationID ties this run to the others of the same conversation
+	// (the session it resumed, the ones that resume it). Always set.
+	ConversationID string
+	// ResumeSessionID is the agent-side session this run continues ("" for
+	// a fresh conversation). Its transcript is found by ID, not by name.
+	ResumeSessionID string
+	WorktreePath    string
+	BackendName     string    // resolved agent backend name (e.g. "claude-code", "codex")
+	StartedAt       time.Time // when the current session started (UTC)
 	// RunStartedAt is the wall-clock time the autonomous run started (the
 	// rising edge of agentStatus.isRunning for this project). For chained
 	// runs (start-all / wildfire), this is the start time of the FIRST agent
@@ -72,25 +98,88 @@ type RunningAgent struct {
 	// notification can compute "tasks updated within the run window".
 	RunStartedAt time.Time
 	Process      *Process
-	userStopped  bool // set by StopAgentByUser to prevent chaining in wildfire/start-all
+	// Sandbox is the sandbox backend this agent was started with. A chain
+	// (run-all / wildfire) forwards it so every task of a run uses the
+	// sandbox the run was started with — before v11 chained tasks silently
+	// fell back to "auto", ignoring both the project's setting and a
+	// --sandbox override.
+	Sandbox string
+	// taskGuard is a copy of the task as it stood when the agent started
+	// (v11). Agents edit the task file to report completion; one that
+	// rewrites the whole file can drop the daemon's bookkeeping. The guard
+	// lets the daemon put those fields back before acting on the result.
+	taskGuard   *models.Task
+	userStopped bool // set by StopAgentByUser to prevent chaining in wildfire/start-all
 }
+
+// Key returns the key the agent is registered under: the session ID for an
+// additional session, the project ID for the primary agent.
+func (a *RunningAgent) Key() string {
+	return slotKey(a.ProjectID, a.SessionID)
+}
+
+// slotKey is the manager's map key for an agent slot. The primary agent of
+// a project keeps the v10 key (the project ID), so every existing call that
+// passes a project ID keeps addressing it.
+func slotKey(projectID, sessionID string) string {
+	if sessionID != "" {
+		return sessionID
+	}
+	return projectID
+}
+
+// NewSessionID returns a fresh 8-character session identifier.
+func NewSessionID() string {
+	const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("s%07d", time.Now().UnixNano()%10000000)
+	}
+	for i := range b {
+		b[i] = chars[int(b[i])%len(chars)]
+	}
+	return string(b)
+}
+
+// ErrTaskBusy is returned when a task is already being worked on by another
+// session of the same project.
+var ErrTaskBusy = errors.New("task is already running in another session")
+
+// ErrSessionRunning is returned when a start names a session ID that is
+// already running. Additional sessions are never replaced.
+var ErrSessionRunning = errors.New("session is already running")
 
 // StartOptions contains options for starting an agent.
 type StartOptions struct {
-	ProjectID        string
-	ProjectName      string
-	ProjectPath      string
-	ProjectColor     string
-	Mode             Mode
-	WildfirePhase    WildfirePhase
-	TaskNumber       int
-	TaskTitle        string
-	TaskPrompt       string // Simple positional argument: "Implement Task #0001: ..."
+	// SessionID (v11) starts the agent as an additional session alongside
+	// the project's primary agent. Empty = the primary agent (v10 behavior).
+	SessionID     string
+	ProjectID     string
+	ProjectName   string
+	ProjectPath   string
+	ProjectColor  string
+	Mode          Mode
+	WildfirePhase WildfirePhase
+	TaskNumber    int
+	TaskTitle     string
+	TaskPrompt    string // Simple positional argument: "Implement Task #0001: ..."
+	// Agent (v11) is a backend override for a start that has no task to
+	// carry one — a hand-started session in the project's own checkout.
+	// A task's own agent, when set, still wins.
+	Agent            string
 	TaskSystemPrompt string // Full system prompt with task details
 	Rows             int
 	Cols             int
-	Sandbox          string    // "auto" | "seatbelt" | "landlock" | "bwrap" | "none"
-	RunStartedAt     time.Time // Set by the chain-restart path so the next agent inherits the run-window anchor; zero on a fresh run.
+	Sandbox          string // "auto" | "seatbelt" | "landlock" | "bwrap" | "none"
+	// ResumeSessionID (v11) continues an earlier conversation: the agent's
+	// own session ID, as read from a stored transcript. Ignored by backends
+	// that cannot resume.
+	ResumeSessionID string
+	// ConversationID (v11) is the conversation this run belongs to. A
+	// resumed session passes the ID of the conversation it continues; empty
+	// starts a new conversation with a fresh ID.
+	ConversationID string
+	RunStartedAt   time.Time // Set by the chain-restart path so the next agent inherits the run-window anchor; zero on a fresh run.
 }
 
 // ErrAgentBusy is returned when a chat-mode start is refused because it would
@@ -135,6 +224,8 @@ type Manager struct {
 	agents         map[string]*RunningAgent // keyed by ProjectID
 	taskRestarts   map[string]int           // keyed by ProjectID — consecutive restarts of the same task
 	chaining       map[string]bool          // keyed by ProjectID — true between "finished agent removed" and "next chained agent registered"
+	chainProject   map[string]string        // slot key → ProjectID for slots mid-chain (v11; lets a lane see that sibling lanes are still running)
+	laneMu         map[string]*sync.Mutex   // ProjectID → mutex serializing "pick next task + start it" across parallel run-all lanes (v11)
 	replacing      map[string]bool          // keyed by ProjectID — true while StartAgent is killing a running agent to replace it (v10.0.4)
 	onChangeFn     func()                   // called when agent state changes (for tray updates)
 	nextTaskFn     func(projectID, projectPath string, mode Mode, phase WildfirePhase, rows, cols int) (*StartOptions, error)
@@ -154,6 +245,8 @@ func NewManager() *Manager {
 		agents:          make(map[string]*RunningAgent),
 		taskRestarts:    make(map[string]int),
 		chaining:        make(map[string]bool),
+		chainProject:    make(map[string]string),
+		laneMu:          make(map[string]*sync.Mutex),
 		replacing:       make(map[string]bool),
 		preflightIssues: make(map[string]*AgentIssue),
 	}
@@ -167,7 +260,99 @@ func (m *Manager) setChaining(projectID string, v bool) {
 		m.chaining[projectID] = true
 	} else {
 		delete(m.chaining, projectID)
+		delete(m.chainProject, projectID)
 	}
+}
+
+// laneLock returns the mutex that serializes next-task selection for a
+// project's run-all lanes.
+func (m *Manager) laneLock(projectID string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mu, ok := m.laneMu[projectID]
+	if !ok {
+		mu = &sync.Mutex{}
+		m.laneMu[projectID] = mu
+	}
+	return mu
+}
+
+// otherLanesActiveLocked reports whether another slot of the project is
+// still running, or about to continue, a run-all chain. Caller holds m.mu.
+func (m *Manager) otherLanesActiveLocked(projectID, key string) bool {
+	for k, a := range m.agents {
+		if k != key && a.ProjectID == projectID && a.Mode == ModeStartAll {
+			return true
+		}
+	}
+	for k, pid := range m.chainProject {
+		if k != key && pid == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+// freeSlotLocked returns the smallest slot number not used by a running
+// agent of the project. Caller holds m.mu.
+func (m *Manager) freeSlotLocked(projectID string) int {
+	used := map[int]bool{}
+	for _, a := range m.agents {
+		if a.ProjectID == projectID {
+			used[a.Slot] = true
+		}
+	}
+	for i := 1; ; i++ {
+		if !used[i] {
+			return i
+		}
+	}
+}
+
+// BusyTasks returns the task numbers currently being worked on by any
+// session of the project.
+func (m *Manager) BusyTasks(projectID string) map[int]bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := map[int]bool{}
+	for _, a := range m.agents {
+		if a.ProjectID == projectID && a.TaskNumber > 0 {
+			out[a.TaskNumber] = true
+		}
+	}
+	return out
+}
+
+// ListProjectAgents returns every running agent of a project: the primary
+// agent first (when running), then additional sessions by slot.
+func (m *Manager) ListProjectAgents(projectID string) []*RunningAgent {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*RunningAgent
+	for _, a := range m.agents {
+		if a.ProjectID == projectID {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].SessionID == "") != (out[j].SessionID == "") {
+			return out[i].SessionID == ""
+		}
+		return out[i].Slot < out[j].Slot
+	})
+	return out
+}
+
+// FindAgentForTask returns the running agent working on a task, if any.
+func (m *Manager) FindAgentForTask(projectID string, taskNumber int) (*RunningAgent, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, a := range m.agents {
+		if a.ProjectID == projectID && a.TaskNumber == taskNumber && taskNumber > 0 {
+			return a, true
+		}
+	}
+	return nil, false
 }
 
 // PreflightIssue returns the issue recorded at StartAgent preflight for the
@@ -259,19 +444,40 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	}
 	m.setPreflightIssue(opts.ProjectID, nil)
 
+	// key is the slot this start targets: the project ID for the primary
+	// agent, the session ID for an additional session (v11).
+	key := slotKey(opts.ProjectID, opts.SessionID)
+
 	m.mu.Lock()
+
+	// Additional sessions are never replaced, and no task may run in two
+	// sessions of one project at once.
+	if opts.SessionID != "" {
+		if _, running := m.agents[key]; running {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", ErrSessionRunning, opts.SessionID)
+		}
+	}
+	if opts.TaskNumber > 0 {
+		for k, a := range m.agents {
+			if k != key && a.ProjectID == opts.ProjectID && a.TaskNumber == opts.TaskNumber {
+				m.mu.Unlock()
+				return nil, fmt.Errorf("%w: task #%04d", ErrTaskBusy, opts.TaskNumber)
+			}
+		}
+	}
 
 	// A chat start never displaces a working agent or a chain mid-transition
 	// (see ErrAgentBusy). Checked before the replace path below so the
 	// running agent is never marked userStopped by a racing chat auto-start.
-	if err := refuseChatStart(opts.Mode, m.agents[opts.ProjectID], m.chaining[opts.ProjectID], m.replacing[opts.ProjectID]); err != nil {
+	if err := refuseChatStart(opts.Mode, m.agents[key], m.chaining[key], m.replacing[key]); err != nil {
 		m.mu.Unlock()
 		config.ProjectLogf(opts.ProjectID, "[agent] Chat start refused: %v", err)
 		return nil, err
 	}
 
 	// If an agent is already running, stop it before starting a new one.
-	if existing, ok := m.agents[opts.ProjectID]; ok {
+	if existing, ok := m.agents[key]; ok {
 		existing.userStopped = true // prevent wildfire/start-all chaining
 		proc := existing.Process
 		// Mark the replace window (v10.0.4). Between the kill below and the
@@ -285,7 +491,7 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		// refuses chat while replacing is set; the mark is cleared under the
 		// re-acquired lock, which is then held through registration, so no
 		// chat start can interleave after that point either.
-		m.replacing[opts.ProjectID] = true
+		m.replacing[key] = true
 		m.mu.Unlock() // release lock — monitorProcess needs it for cleanup
 
 		proc.Stop() // blocking: sends SIGTERM, waits for exit
@@ -294,7 +500,7 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		for i := 0; i < 100; i++ { // 10s max (100 × 100ms)
 			time.Sleep(100 * time.Millisecond)
 			m.mu.RLock()
-			_, stillRunning := m.agents[opts.ProjectID]
+			_, stillRunning := m.agents[key]
 			m.mu.RUnlock()
 			if !stillRunning {
 				break
@@ -302,11 +508,11 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		}
 
 		m.mu.Lock() // re-acquire for rest of StartAgent
-		delete(m.replacing, opts.ProjectID)
+		delete(m.replacing, key)
 		// If still present after the wait, bail — and say which case it is:
 		// the old process never left (cleanup stalled), or a different
 		// non-chat start (another client's deliberate switch) took the slot.
-		if curr, ok := m.agents[opts.ProjectID]; ok {
+		if curr, ok := m.agents[key]; ok {
 			m.mu.Unlock()
 			if curr.Process == proc {
 				return nil, fmt.Errorf("timed out waiting for previous agent to stop")
@@ -330,7 +536,7 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	// Load the task early for task-scoped modes so its Agent override flows
 	// through resolveBackend. Chat and wildfire refine/generate phases have
 	// no task, so taskAgent stays empty and behaviour is unchanged.
-	isTaskScoped := (opts.Mode == ModeTask || opts.Mode == ModeStartAll ||
+	isTaskScoped := (opts.Mode == ModeTask || opts.Mode == ModeStartAll || opts.Mode == ModeSession ||
 		(opts.Mode == ModeWildfire && opts.WildfirePhase == WildfirePhaseExecute)) && opts.TaskNumber > 0
 	var taskModel *models.Task
 	if isTaskScoped {
@@ -339,8 +545,8 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 			taskModel = t
 		}
 	}
-	var taskAgent string
-	if taskModel != nil {
+	taskAgent := strings.TrimSpace(opts.Agent)
+	if taskModel != nil && strings.TrimSpace(taskModel.Agent) != "" {
 		taskAgent = taskModel.Agent
 	}
 
@@ -365,20 +571,48 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	composedPrompt := prompts.ComposePrompt(project) // default: chat mode
 	var taskArgs []string
 	var worktreePath string
+	var branchName string
 
 	if isTaskScoped {
 		// 0. Auto-commit any uncommitted changes on main. A dirty main blocks
 		//    the post-task merge and silently halts chaining — commit upfront
 		//    so the merge path always has a clean target.
-		if err := CommitDirtyMain(opts.ProjectPath); err != nil {
-			config.ProjectLogf(opts.ProjectID, "[agent] Warning: pre-run auto-commit of main failed: %v", err)
+		//
+		//    v11: only when the work is going to be merged into this
+		//    checkout. With a managed finish action that leaves the checkout
+		//    alone (PR, push, keep, ask) the user's uncommitted edits are
+		//    none of Watchfire's business and are never touched.
+		managed := taskModel != nil && models.UsesManagedWorkspace(project, taskModel)
+		if !managed || models.ResolveFinishAction(project, taskModel) == models.FinishMerge {
+			if stepErr := CommitDirtyMain(opts.ProjectPath); stepErr != nil {
+				config.ProjectLogf(opts.ProjectID, "[agent] Warning: pre-run auto-commit of main failed: %v", stepErr)
+			}
 		}
 
 		// 1. Create git worktree
-		wt, wtErr := EnsureWorktree(opts.ProjectPath, opts.TaskNumber)
-		if wtErr != nil {
-			m.mu.Unlock()
-			return nil, fmt.Errorf("failed to create worktree: %w", wtErr)
+		var wt string
+		if taskModel != nil {
+			ws, _, wsErr := PrepareWorkspace(opts.ProjectPath, project, taskModel)
+			if wsErr != nil {
+				m.mu.Unlock()
+				return nil, fmt.Errorf("failed to create worktree: %w", wsErr)
+			}
+			wt = ws.Path
+			branchName = ws.Branch
+			if opts.Mode == ModeSession {
+				// A hand-started session has no task-completion step; it
+				// gets the chat context plus where it is working.
+				opts.TaskSystemPrompt = prompts.ComposeSessionSystemPrompt(project,
+					PromptWorkspace(opts.ProjectPath, project, taskModel, ws))
+			}
+		} else {
+			var wtErr error
+			wt, wtErr = EnsureWorktree(opts.ProjectPath, opts.TaskNumber)
+			if wtErr != nil {
+				m.mu.Unlock()
+				return nil, fmt.Errorf("failed to create worktree: %w", wtErr)
+			}
+			branchName = config.LegacyBranch(opts.TaskNumber)
 		}
 		workDir = wt
 		worktreePath = wt
@@ -401,6 +635,13 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		if opts.TaskPrompt != "" {
 			taskArgs = append(taskArgs, opts.TaskPrompt)
 		}
+	}
+
+	// v11 — a hand-started session in the project's own checkout: the chat
+	// context, no worktree, no task; the user's prompt (if any) is the
+	// first message.
+	if opts.Mode == ModeSession && !isTaskScoped && opts.TaskPrompt != "" {
+		taskArgs = append(taskArgs, opts.TaskPrompt)
 	}
 
 	// Wildfire refine/generate phases: run at project root (no worktree)
@@ -426,6 +667,13 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 
 	// Build command via the resolved backend.
 	sessionName := buildSessionName(opts.ProjectName, opts.Mode, opts.WildfirePhase, opts.TaskNumber, opts.TaskTitle)
+	// Sessions in the main checkout have no task to tell them apart, and
+	// they share a folder: without the session ID in the name, two of them
+	// would be indistinguishable to the transcript lookup, and one could be
+	// saved with the other's conversation.
+	if opts.Mode == ModeSession && opts.TaskNumber == 0 && opts.SessionID != "" {
+		sessionName += "-" + opts.SessionID
+	}
 
 	// Deliver the composed system prompt via the backend. For Claude this
 	// is a no-op (the prompt rides the CLI flag); for Codex this materialises
@@ -439,11 +687,20 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	if len(taskArgs) > 0 {
 		initialPrompt = taskArgs[0]
 	}
+	conversationID := opts.ConversationID
+	if conversationID == "" {
+		conversationID = uuid.NewString()
+	}
+	resumeID := opts.ResumeSessionID
+	if _, canResume := be.(backend.Resumer); !canResume {
+		resumeID = ""
+	}
 	built, err := be.BuildCommand(backend.CommandOpts{
-		WorkDir:       workDir,
-		SessionName:   sessionName,
-		SystemPrompt:  composedPrompt,
-		InitialPrompt: initialPrompt,
+		WorkDir:         workDir,
+		SessionName:     sessionName,
+		SystemPrompt:    composedPrompt,
+		InitialPrompt:   initialPrompt,
+		ResumeSessionID: resumeID,
 	})
 	if err != nil {
 		m.mu.Unlock()
@@ -463,7 +720,22 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	if sandbox == "" {
 		sandbox = SandboxAuto
 	}
-	cmd, sandboxTmp, err := SpawnSandboxedWith(sandbox, homeDir, opts.ProjectPath, be.SandboxExtras(), agentPath, args...)
+	// v11 — a worktree outside the project directory (worktree_root) is not
+	// covered by the project-root write grant; add it explicitly.
+	extras := be.SandboxExtras()
+	if worktreePath != "" && !config.IsInside(opts.ProjectPath, worktreePath) {
+		extras.WritableSubpaths = append(append([]string(nil), extras.WritableSubpaths...), worktreePath)
+	}
+
+	// v11 — run the project's setup command once per worktree, inside the
+	// PTY, before the agent.
+	if worktreePath != "" && project != nil && strings.TrimSpace(project.SetupCommand) != "" && runtime.GOOS != "windows" {
+		agentPath, args = wrapWithSetup(strings.TrimSpace(project.SetupCommand), worktreePath, agentPath, args)
+	}
+
+	slot := m.freeSlotLocked(opts.ProjectID)
+
+	cmd, sandboxTmp, err := SpawnSandboxedWith(sandbox, homeDir, opts.ProjectPath, extras, agentPath, args...)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("failed to create sandboxed command: %w", err)
@@ -473,6 +745,14 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	// Merge backend-contributed env vars (e.g. CODEX_HOME) into the sandbox
 	// env without losing sandbox-driven changes (StripEnv, TERM, COLORTERM).
 	cmd.Env = mergeBackendEnv(cmd.Env, built.Env)
+	// v11 — let scripts and agents tell sessions apart (port offsets etc.).
+	cmd.Env = setEnv(cmd.Env, "WATCHFIRE_SESSION_SLOT", strconv.Itoa(slot))
+	cmd.Env = setEnv(cmd.Env, "WATCHFIRE_PROJECT_ROOT", opts.ProjectPath)
+	if worktreePath != "" {
+		cmd.Env = setEnv(cmd.Env, "WATCHFIRE_WORKTREE", worktreePath)
+		cmd.Env = setEnv(cmd.Env, "WATCHFIRE_BRANCH", branchName)
+		cmd.Env = setEnv(cmd.Env, "WATCHFIRE_TASK_NUMBER", strconv.Itoa(opts.TaskNumber))
+	}
 
 	// Start in PTY
 	proc, err := NewProcess(ProcessOptions{
@@ -513,29 +793,38 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	}
 
 	ra := &RunningAgent{
-		ProjectID:     opts.ProjectID,
-		ProjectName:   opts.ProjectName,
-		ProjectPath:   opts.ProjectPath,
-		ProjectColor:  opts.ProjectColor,
-		Mode:          opts.Mode,
-		WildfirePhase: opts.WildfirePhase,
-		TaskNumber:    opts.TaskNumber,
-		TaskTitle:     opts.TaskTitle,
-		SessionName:   sessionName,
-		WorktreePath:  worktreePath,
-		BackendName:   be.Name(),
-		StartedAt:     startedAt,
-		RunStartedAt:  runStartedAt,
-		Process:       proc,
+		SessionID:       opts.SessionID,
+		Slot:            slot,
+		ProjectID:       opts.ProjectID,
+		ProjectName:     opts.ProjectName,
+		ProjectPath:     opts.ProjectPath,
+		ProjectColor:    opts.ProjectColor,
+		Mode:            opts.Mode,
+		WildfirePhase:   opts.WildfirePhase,
+		TaskNumber:      opts.TaskNumber,
+		TaskTitle:       opts.TaskTitle,
+		SessionName:     sessionName,
+		ResumeSessionID: resumeID,
+		ConversationID:  conversationID,
+		WorktreePath:    worktreePath,
+		BackendName:     be.Name(),
+		StartedAt:       startedAt,
+		RunStartedAt:    runStartedAt,
+		Process:         proc,
+		Sandbox:         sandbox,
+	}
+	if isTaskScoped && taskModel != nil {
+		guard := *taskModel
+		ra.taskGuard = &guard
 	}
 
-	m.agents[opts.ProjectID] = ra
+	m.agents[key] = ra
 	m.persistStateLocked()
 
 	config.ProjectLogf(opts.ProjectID, "[agent] started (%s mode)", opts.Mode)
 
 	// Monitor process in background
-	go m.monitorProcess(opts.ProjectID, proc)
+	go m.monitorProcess(key, proc)
 
 	// Poll task status as a safety net for missed watcher events
 	if opts.TaskNumber > 0 {
@@ -545,7 +834,7 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	// Poll signal file as a safety net for wildfire generate/refine phases
 	if opts.Mode == ModeWildfire &&
 		(opts.WildfirePhase == WildfirePhaseGenerate || opts.WildfirePhase == WildfirePhaseRefine) {
-		go m.pollSignalFile(opts.ProjectID, opts.ProjectPath, opts.WildfirePhase, proc)
+		go m.pollSignalFile(key, opts.ProjectPath, opts.WildfirePhase, proc)
 	}
 
 	m.mu.Unlock()
@@ -554,15 +843,20 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 
 // monitorProcess waits for an agent process to exit and cleans up.
 // In start-all and wildfire modes, it chains to the next task instead of just cleaning up.
-func (m *Manager) monitorProcess(projectID string, proc *Process) {
+func (m *Manager) monitorProcess(key string, proc *Process) {
 	<-proc.Done()
 
 	m.mu.Lock()
-	ag, ok := m.agents[projectID]
+	ag, ok := m.agents[key]
 	if !ok || ag.Process != proc {
 		m.mu.Unlock()
 		return
 	}
+	// key addresses the slot in the manager's maps; projectID is what
+	// logging, notifications and the scheduler callbacks use. They are the
+	// same string for the primary agent.
+	projectID := ag.ProjectID
+	sessionID := ag.SessionID
 
 	config.ProjectLogf(projectID, "[agent] exited (mode: %s)", ag.Mode)
 
@@ -587,12 +881,16 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 		taskNum := ag.TaskNumber
 		projPath := ag.ProjectPath
 		wtPath := ag.WorktreePath
+		guard := ag.taskGuard
 		m.mu.Unlock()
+		if RestoreTaskBookkeeping(projPath, guard) {
+			config.ProjectLogf(projectID, "[agent] Task #%04d: restored bookkeeping fields the agent removed from the task file", taskNum)
+		}
 		taskDoneResult = taskDoneFn(projPath, taskNum, wtPath)
 		config.ProjectLogf(projectID, "[chain] onTaskDoneFn returned outcome=%v reason=%q for task #%04d", taskDoneResult.Outcome, taskDoneResult.Reason, taskNum)
 		m.mu.Lock()
 		// Re-check agent is still ours after releasing lock
-		if curr, ok := m.agents[projectID]; !ok || curr.Process != proc {
+		if curr, ok := m.agents[key]; !ok || curr.Process != proc {
 			config.ProjectLogf(projectID, "[chain] Agent replaced or removed during onTaskDoneFn — aborting chain")
 			m.mu.Unlock()
 			return
@@ -627,6 +925,7 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 		projectName := ag.ProjectName
 		projectColor := ag.ProjectColor
 		prevTaskNumber := ag.TaskNumber
+		runSandbox := ag.Sandbox
 		runStartedAt := ag.RunStartedAt
 		bus := m.notifyBus
 		rows, cols := proc.TerminalSize()
@@ -640,16 +939,36 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 		// StartAgent — see refuseChatStart. Cleared before each internal StartAgent
 		// below (its own chat gate must not fire on our behalf) and, as a safety
 		// net, when this goroutine returns.
-		delete(m.agents, projectID)
-		m.chaining[projectID] = true
+		delete(m.agents, key)
+		m.chaining[key] = true
+		m.chainProject[key] = projectID
 		m.persistStateLocked()
 		m.mu.Unlock()
-		defer m.setChaining(projectID, false)
+		defer m.setChaining(key, false)
+
+		// v11 — with several run-all lanes per project, "pick the next
+		// ready task and start it" must be atomic across lanes or two of
+		// them would pick the same task.
+		lane := m.laneLock(projectID)
+		lane.Lock()
+		defer lane.Unlock()
+
+		// runEnded emits RUN_COMPLETE once the last lane of the run is done.
+		runEnded := func() {
+			m.mu.Lock()
+			delete(m.chaining, key)
+			delete(m.chainProject, key)
+			others := m.otherLanesActiveLocked(projectID, key)
+			m.mu.Unlock()
+			if !others {
+				emitRunComplete(bus, projectID, projectName, projectPath, agentMode, runStartedAt)
+			}
+		}
 
 		nextOpts, err := m.nextTaskFn(projectID, projectPath, agentMode, agentPhase, rows, cols)
 		if err != nil {
 			config.ProjectLogf(projectID, "[chain] %s: error finding next task: %v", agentMode, err)
-			emitRunComplete(bus, projectID, projectName, projectPath, agentMode, runStartedAt)
+			runEnded()
 			return
 		}
 		if nextOpts != nil {
@@ -657,20 +976,25 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 			// After maxTaskRestarts, stop chaining and transition to chat mode.
 			if nextOpts.TaskNumber == prevTaskNumber && prevTaskNumber > 0 {
 				m.mu.Lock()
-				m.taskRestarts[projectID]++
-				count := m.taskRestarts[projectID]
+				m.taskRestarts[key]++
+				count := m.taskRestarts[key]
 				m.mu.Unlock()
 
 				if count >= maxTaskRestarts {
 					config.ProjectLogf(projectID, "[chain] Restart limit reached: task #%04d restarted %d times without completing — switching to chat mode", prevTaskNumber, count)
 					m.mu.Lock()
-					delete(m.taskRestarts, projectID)
+					delete(m.taskRestarts, key)
 					m.mu.Unlock()
 
 					// Run ended (we're transitioning to chat mode); emit
 					// RUN_COMPLETE for the autonomous portion that just stopped
 					// before kicking off the chat session.
-					emitRunComplete(bus, projectID, projectName, projectPath, agentMode, runStartedAt)
+					runEnded()
+					if sessionID != "" {
+						// An additional lane just ends; only the primary
+						// slot falls back to chat.
+						return
+					}
 
 					chatOpts := StartOptions{
 						ProjectID:    projectID,
@@ -680,8 +1004,9 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 						Mode:         ModeChat,
 						Rows:         rows,
 						Cols:         cols,
+						Sandbox:      runSandbox,
 					}
-					m.setChaining(projectID, false)
+					m.setChaining(key, false)
 					if _, err := m.StartAgent(chatOpts); err != nil {
 						config.ProjectLogf(projectID, "[chain] Failed to start chat mode after restart limit: %v", err)
 					}
@@ -691,8 +1016,14 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 			} else {
 				// Different task — reset counter (successful progression)
 				m.mu.Lock()
-				m.taskRestarts[projectID] = 0
+				m.taskRestarts[key] = 0
 				m.mu.Unlock()
+			}
+			// The next agent stays in this lane's slot and keeps the run's
+			// sandbox unless the scheduler chose one explicitly.
+			nextOpts.SessionID = sessionID
+			if nextOpts.Sandbox == "" {
+				nextOpts.Sandbox = runSandbox
 			}
 
 			// Forward the run-window anchor so the next chained agent
@@ -705,7 +1036,7 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 			// re-opened sliver either loses to this StartAgent's registration
 			// (then the gate refuses it) or wins and is deliberately replaced
 			// by it — the run survives both orders.
-			m.setChaining(projectID, false)
+			m.setChaining(key, false)
 			if _, err := m.StartAgent(*nextOpts); err != nil {
 				config.ProjectLogf(projectID, "[chain] %s: failed to start next (task #%04d): %v", agentMode, nextOpts.TaskNumber, err)
 				// Surface the halt instead of dropping silently to idle. A
@@ -716,13 +1047,13 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 				if nextOpts.TaskNumber > 0 {
 					emitTaskDoneFailure(bus, projectID, projectPath, projectName, nextOpts.TaskNumber, fmt.Sprintf("failed to start agent: %v", err))
 				}
-				emitRunComplete(bus, projectID, projectName, projectPath, agentMode, runStartedAt)
+				runEnded()
 			}
 			return
 		}
 
 		config.ProjectLogf(projectID, "[chain] %s: no more tasks", agentMode)
-		emitRunComplete(bus, projectID, projectName, projectPath, agentMode, runStartedAt)
+		runEnded()
 		return
 	}
 
@@ -734,14 +1065,19 @@ func (m *Manager) monitorProcess(projectID string, proc *Process) {
 	bus := m.notifyBus
 
 	proc.Cleanup()
-	delete(m.agents, projectID)
-	delete(m.taskRestarts, projectID)
+	delete(m.agents, key)
+	delete(m.taskRestarts, key)
+	others := m.otherLanesActiveLocked(projectID, key)
 	m.persistStateLocked()
 	m.mu.Unlock()
 
 	// A single-task run (or any task-scoped run that exited without chaining)
 	// is also a falling edge of an autonomous run — emit RUN_COMPLETE if the
-	// window had any completions or failures.
+	// window had any completions or failures. With parallel run-all lanes
+	// (v11) only the last lane to stop reports the run.
+	if mode == ModeStartAll && others {
+		return
+	}
 	emitRunComplete(bus, projectID, projectName, projectPath, mode, runStartedAt)
 }
 
@@ -832,19 +1168,93 @@ func (m *Manager) StopAgentByUser(projectID string) error {
 	return nil
 }
 
+// StopRunByUser stops the project's primary agent and every additional
+// run-all lane, marking each user-stopped so nothing chains. It is what a
+// plain "stop" (no session named) means: with parallel run-all the lanes
+// were started by one command and stop with one command. Sessions started
+// by hand are left alone. Returns an error only when nothing was running.
+func (m *Manager) StopRunByUser(projectID string) error {
+	m.mu.Lock()
+	var procs []*Process
+	for k, a := range m.agents {
+		if a.ProjectID != projectID {
+			continue
+		}
+		if k == projectID || (a.SessionID != "" && a.Mode == ModeStartAll) {
+			a.userStopped = true
+			procs = append(procs, a.Process)
+		}
+	}
+	m.mu.Unlock()
+
+	if len(procs) == 0 {
+		return fmt.Errorf("no agent running for project: %s", projectID)
+	}
+	var wg sync.WaitGroup
+	for _, p := range procs {
+		wg.Add(1)
+		go func(p *Process) {
+			defer wg.Done()
+			p.Stop()
+		}(p)
+	}
+	wg.Wait()
+	return nil
+}
+
+// StopProjectByUser stops every agent of a project — primary agent, run-all
+// lanes and hand-started sessions — marking each user-stopped. It is the
+// blunt control behind the system tray's "stop", which has no way to name
+// one session.
+func (m *Manager) StopProjectByUser(projectID string) error {
+	m.mu.Lock()
+	var procs []*Process
+	for _, a := range m.agents {
+		if a.ProjectID == projectID {
+			a.userStopped = true
+			procs = append(procs, a.Process)
+		}
+	}
+	m.mu.Unlock()
+	if len(procs) == 0 {
+		return fmt.Errorf("no agent running for project: %s", projectID)
+	}
+	var wg sync.WaitGroup
+	for _, p := range procs {
+		wg.Add(1)
+		go func(p *Process) {
+			defer wg.Done()
+			p.Stop()
+		}(p)
+	}
+	wg.Wait()
+	return nil
+}
+
 // StopAgentForTask atomically checks that the agent for projectID is working on
 // the given taskNumber before stopping it. This prevents a race where the agent
 // has already chained to a different task between the caller's check and the stop.
 func (m *Manager) StopAgentForTask(projectID string, taskNumber int) error {
 	m.mu.Lock()
 	ag, ok := m.agents[projectID]
-	if !ok {
-		m.mu.Unlock()
-		return fmt.Errorf("no agent running for project: %s", projectID)
-	}
-	if ag.TaskNumber != taskNumber {
-		m.mu.Unlock()
-		return fmt.Errorf("agent working on task #%04d, not #%04d", ag.TaskNumber, taskNumber)
+	if !ok || ag.TaskNumber != taskNumber {
+		// v11 — the task may be running in an additional session of the
+		// project rather than in the primary slot.
+		var found *RunningAgent
+		for _, a := range m.agents {
+			if a.ProjectID == projectID && a.TaskNumber == taskNumber && taskNumber > 0 {
+				found = a
+				break
+			}
+		}
+		if found == nil {
+			m.mu.Unlock()
+			if !ok {
+				return fmt.Errorf("no agent running for project: %s", projectID)
+			}
+			return fmt.Errorf("agent working on task #%04d, not #%04d", ag.TaskNumber, taskNumber)
+		}
+		ag = found
 	}
 	proc := ag.Process
 	m.mu.Unlock()
@@ -928,8 +1338,9 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 	if backendName == "" {
 		backendName = backend.ClaudeBackendName
 	}
-	entry, err := config.WriteLog(
+	entry, err := config.WriteConversationLog(
 		ag.ProjectID,
+		ag.ConversationID,
 		ag.TaskNumber,
 		0, // session number — could track this per-task but 0 is fine for now
 		backendName,
@@ -943,6 +1354,9 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 		return
 	}
 	config.ProjectLogf(ag.ProjectID, "[session-log] written: %s", entry.LogID)
+	// A finished session changes the sessions-run and tokens-spent rollups.
+	// Deferred so the transcript copy below lands before the next recompute.
+	defer insights.InvalidateProjectCache(ag.ProjectID)
 
 	// Try to find and copy the agent's JSONL transcript
 	workDir := ag.WorktreePath
@@ -956,6 +1370,19 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 			return
 		}
 		transcriptPath, findErr := be.LocateTranscript(workDir, proc.StartedAt(), ag.SessionName)
+		// A resumed session appends to the transcript of the session it
+		// continues, which is titled after that one — look it up by ID.
+		if r, canResume := be.(backend.Resumer); canResume && ag.ResumeSessionID != "" {
+			if p, pathErr := r.SessionTranscriptPath(workDir, ag.ResumeSessionID); pathErr == nil {
+				// Only when this run wrote to it. The file always exists
+				// (it is restored before a resume); an agent that writes
+				// a resumed run to a new file leaves it untouched, and the
+				// name lookup above has then found the right one.
+				if info, statErr := os.Stat(p); statErr == nil && !info.ModTime().Before(proc.StartedAt()) {
+					transcriptPath, findErr = p, nil
+				}
+			}
+		}
 		if findErr != nil {
 			config.ProjectLogf(ag.ProjectID, "[session-log] No transcript found for session %q: %v", ag.SessionName, findErr)
 		} else {
@@ -963,6 +1390,13 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 				config.ProjectLogf(ag.ProjectID, "[session-log] Failed to copy transcript for session %q: %v", ag.SessionName, copyErr)
 			} else {
 				config.ProjectLogf(ag.ProjectID, "[session-log] Transcript copied: %s.jsonl", entry.LogID)
+				// Record the session's token usage next to its log, so the
+				// session history and the insights rollup read one small file.
+				// Only this run's responses: a resumed session's transcript
+				// also holds the runs before it.
+				if usage, usageErr := metrics.TranscriptUsageSince(transcriptPath, proc.StartedAt()); usageErr == nil {
+					_ = config.WriteLogUsage(ag.ProjectID, entry.LogID, usage)
+				}
 			}
 		}
 	}
@@ -980,6 +1414,8 @@ func (m *Manager) persistStateLocked() {
 			Mode:        string(a.Mode),
 			TaskNumber:  a.TaskNumber,
 			TaskTitle:   a.TaskTitle,
+			SessionID:   a.SessionID,
+			Slot:        a.Slot,
 		})
 	}
 	if err := config.SaveAgentState(state); err != nil {
@@ -1091,6 +1527,8 @@ func buildSessionName(projectName string, mode Mode, phase WildfirePhase, taskNu
 		modePart = "task"
 	case ModeStartAll:
 		modePart = "start-all"
+	case ModeSession:
+		modePart = "session"
 	case ModeWildfire:
 		modePart = "wildfire-" + strings.ToLower(string(phase))
 	case ModeGenerateDefinition:

@@ -507,6 +507,7 @@ func TestRegisteredToolsReadOnly(t *testing.T) {
 		"get_task_diff",
 		"list_logs",
 		"list_projects",
+		"list_sessions",
 		"list_tasks",
 		// telegram_status is pure observation and carries groupInspect,
 		// so --read-only keeps serving it; the mutating telegram_* tools
@@ -536,7 +537,7 @@ func TestRegisteredToolsFull(t *testing.T) {
 	for _, n := range toolNames(registeredTools(true)) {
 		ro[n] = true
 	}
-	for _, name := range []string{"create_task", "update_task", "delete_task", "run_task", "run_all", "start_wildfire", "stop_agent", "wait_for_task"} {
+	for _, name := range []string{"create_task", "update_task", "delete_task", "run_task", "run_all", "start_wildfire", "stop_agent", "wait_for_task", "start_session", "stop_session"} {
 		found := false
 		for _, n := range full {
 			if n == name {

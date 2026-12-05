@@ -80,12 +80,13 @@ func renderPanels(leftContent, rightContent string, layout panelLayout, focusedP
 		Render(truncateContent(rightContent, rightInner, innerHeight))
 
 	// Divider
+	// Exactly as tall as the panels. The trailing newline must go before
+	// rendering: lipgloss pads a final empty line, which made the panels —
+	// and so the whole view — one row taller than the terminal and pushed
+	// the header off the top of the screen.
 	divider := lipgloss.NewStyle().
 		Foreground(colorDim).
-		Render(strings.Repeat("│\n", lipgloss.Height(left)))
-	if divider != "" && divider[len(divider)-1] == '\n' {
-		divider = divider[:len(divider)-1]
-	}
+		Render(strings.TrimSuffix(strings.Repeat("│\n", lipgloss.Height(left)), "\n"))
 
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, divider, right)
 }
@@ -107,4 +108,18 @@ func truncateContent(content string, width, height int) string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+// oneLine cuts a rendered bar down to a single line of at most width
+// columns. The header and the status bar size themselves to fit; this is
+// the guarantee for the cases that slip through (a long error message, a
+// narrow terminal).
+func oneLine(s string, width int) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if width > 0 && ansi.StringWidth(s) > width {
+		s = ansi.Truncate(s, width, "")
+	}
+	return s
 }

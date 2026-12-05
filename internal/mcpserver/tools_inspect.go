@@ -41,7 +41,7 @@ var inspectTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupInspect, Name: "get_insights", Title: "Get insights",
 		ReadOnly: true, Idempotent: true,
-		Description: "Get a compact productivity summary: task throughput (total / succeeded / failed, success rate), duration and cost totals, shipped-code output (commits, files changed, lines added/removed, merges), and a per-agent breakdown. scope \"project\" (the default) summarizes one project; scope \"global\" aggregates every registered project and lists the top projects, ignoring the \"project\" argument.",
+		Description: "Get a compact productivity summary: sessions run (every agent run — chats, hand-started sessions, task runs, wildfire phases — split into interactive and automated), tokens spent (summed from session transcripts; sessions_with_tokens says how many sessions had usage data), shipped-code output (commits, files changed, lines added/removed, merges), task throughput (total / succeeded / failed, success rate), and a per-agent breakdown. scope \"project\" (the default) summarizes one project; scope \"global\" aggregates every registered project and lists the top projects, ignoring the \"project\" argument.",
 	}, handleGetInsights,
 		enumProperty("scope", "project", "global"),
 		defaultProperty("scope", `"project"`)),
@@ -317,14 +317,38 @@ type codeOutputSummary struct {
 	TasksMissingCodeMetrics int32 `json:"tasks_missing_code_metrics,omitempty"`
 }
 
+// sessionsSummary is the headline of get_insights: how much the agents ran
+// and what it cost in tokens.
+type sessionsSummary struct {
+	Total       int32 `json:"total"`
+	Interactive int32 `json:"interactive"`
+	Automated   int32 `json:"automated"`
+	DurationMs  int64 `json:"duration_ms"`
+}
+
+type tokensSummary struct {
+	Total      int64 `json:"total"`
+	Input      int64 `json:"input"`
+	Output     int64 `json:"output"`
+	CacheRead  int64 `json:"cache_read"`
+	CacheWrite int64 `json:"cache_write"`
+	// SessionsWithTokens < sessions.total means the totals are partial:
+	// only sessions with a transcript that records usage are counted.
+	SessionsWithTokens int32 `json:"sessions_with_tokens"`
+}
+
 type agentThroughput struct {
 	Agent       string  `json:"agent"`
+	Sessions    int32   `json:"sessions"`
+	Tokens      int64   `json:"tokens"`
 	Tasks       int32   `json:"tasks"`
 	SuccessRate float64 `json:"success_rate"`
 }
 
 type topProjectRow struct {
 	Name     string `json:"name"`
+	Sessions int32  `json:"sessions"`
+	Tokens   int64  `json:"tokens"`
 	Tasks    int32  `json:"tasks"`
 	NetLines int32  `json:"net_lines"`
 }
@@ -332,6 +356,8 @@ type topProjectRow struct {
 type insightsSummary struct {
 	Scope            string            `json:"scope"`
 	ProjectID        string            `json:"project_id,omitempty"`
+	Sessions         sessionsSummary   `json:"sessions"`
+	Tokens           tokensSummary     `json:"tokens"`
 	TasksTotal       int32             `json:"tasks_total"`
 	TasksSucceeded   int32             `json:"tasks_succeeded"`
 	TasksFailed      int32             `json:"tasks_failed"`
@@ -366,8 +392,22 @@ func projectInsightsSummary(ctx context.Context, s *server, project string) (any
 		return nil, rpcErr("get project insights", err)
 	}
 	return insightsSummary{
-		Scope:            "project",
-		ProjectID:        in.ProjectId,
+		Scope:     "project",
+		ProjectID: in.ProjectId,
+		Sessions: sessionsSummary{
+			Total:       in.SessionsTotal,
+			Interactive: in.SessionsInteractive,
+			Automated:   in.SessionsTotal - in.SessionsInteractive,
+			DurationMs:  in.SessionsDurationMs,
+		},
+		Tokens: tokensSummary{
+			Total:              in.TokensInput + in.TokensOutput + in.TokensCacheRead + in.TokensCacheWrite,
+			Input:              in.TokensInput,
+			Output:             in.TokensOutput,
+			CacheRead:          in.TokensCacheRead,
+			CacheWrite:         in.TokensCacheWrite,
+			SessionsWithTokens: in.SessionsWithTokens,
+		},
 		TasksTotal:       in.TasksTotal,
 		TasksSucceeded:   in.TasksSucceeded,
 		TasksFailed:      in.TasksFailed,
@@ -396,7 +436,21 @@ func globalInsightsSummary(ctx context.Context, s *server) (any, error) {
 		return nil, rpcErr("get global insights", err)
 	}
 	sum := insightsSummary{
-		Scope:            "global",
+		Scope: "global",
+		Sessions: sessionsSummary{
+			Total:       in.SessionsTotal,
+			Interactive: in.SessionsInteractive,
+			Automated:   in.SessionsTotal - in.SessionsInteractive,
+			DurationMs:  in.SessionsDurationMs,
+		},
+		Tokens: tokensSummary{
+			Total:              in.TokensInput + in.TokensOutput + in.TokensCacheRead + in.TokensCacheWrite,
+			Input:              in.TokensInput,
+			Output:             in.TokensOutput,
+			CacheRead:          in.TokensCacheRead,
+			CacheWrite:         in.TokensCacheWrite,
+			SessionsWithTokens: in.SessionsWithTokens,
+		},
 		TasksTotal:       in.TasksTotal,
 		TasksSucceeded:   in.TasksSucceeded,
 		TasksFailed:      in.TasksFailed,
@@ -418,13 +472,15 @@ func globalInsightsSummary(ctx context.Context, s *server) (any, error) {
 	}
 	// v9.2: the daemon no longer truncates `top_projects` (the GUI reads it
 	// for per-project churn lookup), so the compact-summary cap this tool
-	// promises is applied here instead. Rows arrive pre-sorted by task count.
+	// promises is applied here instead. Rows arrive pre-sorted by sessions run.
 	for i, p := range in.TopProjects {
 		if i >= maxSummaryTopProjects {
 			break
 		}
 		sum.TopProjects = append(sum.TopProjects, topProjectRow{
 			Name:     p.ProjectName,
+			Sessions: p.Sessions,
+			Tokens:   p.Tokens,
 			Tasks:    p.Count,
 			NetLines: p.NetLines,
 		})
@@ -441,6 +497,8 @@ func agentRows(breakdown []*pb.AgentBreakdown) []agentThroughput {
 	for _, a := range breakdown {
 		rows = append(rows, agentThroughput{
 			Agent:       a.Agent,
+			Sessions:    a.Sessions,
+			Tokens:      a.TotalTokensIn + a.TotalTokensOut + a.TokensCacheRead + a.TokensCacheWrite,
 			Tasks:       a.Count,
 			SuccessRate: a.SuccessRate,
 		})

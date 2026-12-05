@@ -40,6 +40,8 @@ type RunningAgentInfo struct {
 	TaskTitle    string `yaml:"task_title,omitempty"`
 	IssueType    string `yaml:"issue_type,omitempty"`    // "auth_required" | "rate_limited" | "trust_dialog" | "sandbox_denied" | "input_required" | ""
 	IssueMessage string `yaml:"issue_message,omitempty"` // Original error message
+	SessionID    string `yaml:"session_id,omitempty"`    // v11 — set for sessions running alongside the project's primary agent
+	Slot         int    `yaml:"slot,omitempty"`          // v11 — per-project session slot (1..N)
 }
 
 // NewAgentState creates a new empty agent state.

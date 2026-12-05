@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	pb "github.com/watchfire-io/watchfire/proto"
 )
 
 // confirmMode values.
@@ -21,6 +23,7 @@ const (
 	confirmSettingsPruneBranches  = 9
 	confirmSettingsUnregister     = 10
 	confirmRetrofitArchive        = 11
+	confirmStopSession            = 12 // v11 — stop one additional session
 )
 
 func renderStatusBar(m *Model, width int) string {
@@ -49,6 +52,13 @@ func renderStatusBar(m *Model, width int) string {
 			"Stop agent? (y/n)",
 			width,
 		)
+	}
+	if m.confirmMode == confirmStopSession {
+		label := "Stop this session? Its worktree and branch are kept. (y/n)"
+		if m.confirmTaskNum > 0 {
+			label = fmt.Sprintf("Stop session #%04d? Its worktree and branch are kept. (y/n)", m.confirmTaskNum)
+		}
+		return renderConfirmBar(label, width)
 	}
 	if m.confirmMode == confirmDeleteLog {
 		return renderConfirmBar(
@@ -89,7 +99,7 @@ func renderStatusBar(m *Model, width int) string {
 	// always sees they're operating on the deleted set, not the active
 	// list. Count is the deleted population (the rendered list may be
 	// shorter under a stale snapshot).
-	if m.focusedPanel == 0 && m.leftTab == 0 && m.taskList != nil && m.taskList.TrashMode() {
+	if m.focusedPanel == 0 && m.leftTab == tabTasks && m.taskList != nil && m.taskList.TrashMode() {
 		n := m.taskList.DeletedCount()
 		return renderTrashBar(
 			fmt.Sprintf("Trash mode — %d deleted task(s) · u restore · x delete · D back", n),
@@ -111,11 +121,8 @@ func renderStatusBar(m *Model, width int) string {
 		return renderSavedBar(width)
 	}
 
-	// Context-sensitive key hints
-	hints := getKeyHints(m)
-	left := " " + hints
-
-	// Update notice + connection status
+	// Update notice + connection status. Built first: the key hints get
+	// whatever room it leaves, so the bar never wraps onto a second line.
 	right := ""
 	// Malformed task files sitting on disk — surface a persistent warning so a
 	// broken task file is visible instead of silently vanishing from the list.
@@ -129,11 +136,25 @@ func renderStatusBar(m *Model, width int) string {
 			fmt.Sprintf("⬆ v%s available", m.updateVersion),
 		) + "  "
 	}
+	// v11 — the daemon answered with an older api level: sessions, finish
+	// actions, workflow settings and issue import stay hidden until it is
+	// restarted on the current build.
+	if m.daemonOutdated() {
+		right += lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render(daemonOutdatedNote) + "  "
+	}
+	// v11 — which session the terminal is following, when not the primary.
+	if m.attachedSessionID != "" {
+		right += lipgloss.NewStyle().Foreground(colorCyan).Bold(true).Render(m.attachedSessionNote()) + "  "
+	}
 	if m.connected {
 		right += lipgloss.NewStyle().Foreground(colorGreen).Render("● Connected") + " "
 	} else {
 		right += lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render("⚠ Disconnected") + " "
 	}
+
+	// Context-sensitive key hints, shortened to fit beside the right side.
+	hints := getKeyHints(m, width-lipgloss.Width(right)-3)
+	left := " " + hints
 
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
@@ -148,13 +169,23 @@ type hint struct {
 	desc string
 }
 
-func getKeyHints(m *Model) string {
-	if m.activeOverlay != overlayNone {
+// getKeyHints renders the hints for the current focus into `available`
+// columns.
+func getKeyHints(m *Model, available int) string {
+	switch m.activeOverlay {
+	case overlayNone:
+	case overlayNewSession:
+		return keyHint("Enter", "start") + "  " + keyHint("Esc", "cancel")
+	case overlayFinishMenu:
+		return keyHint("Enter", "run") + "  " + keyHint("Esc", "cancel")
+	case overlayIssueImport:
+		return keyHint("Space", "select") + "  " + keyHint("Enter", "import") + "  " + keyHint("Esc", "close")
+	default:
 		return keyHint("Ctrl+s", "save") + "  " + keyHint("Esc", "cancel")
 	}
 
 	// Task search mode
-	if m.focusedPanel == 0 && m.leftTab == 0 && m.taskList.searchMode {
+	if m.focusedPanel == 0 && m.leftTab == tabTasks && m.taskList.searchMode {
 		searchDisplay := "/" + m.taskList.searchQuery
 		return keyHint("", searchDisplay) + "  " + keyHint("Esc", "clear") + "  " + keyHint("Enter", "confirm")
 	}
@@ -169,7 +200,9 @@ func getKeyHints(m *Model) string {
 
 	if m.focusedPanel == 0 {
 		switch m.leftTab {
-		case 0: // Tasks
+		case tabSessions:
+			context = m.sessionTabHints()
+		case tabTasks:
 			agentRunning := m.agentStatus != nil && m.agentStatus.IsRunning
 			context = []hint{
 				{"/", "search"},
@@ -187,9 +220,30 @@ func getKeyHints(m *Model) string {
 				hint{"d", "done"},
 				hint{"x", "delete"},
 			)
-		case 1: // Definition
+			// v11 — a session row has its own verbs; otherwise the new
+			// keys trail the v10 ones (and are the first to be dropped
+			// on a narrow terminal). Hidden against an older daemon.
+			if m.v11() {
+				if m.attachedSessionID != "" {
+					context = append(context, hint{"Esc", "primary"})
+				}
+				context = append(context, hint{"n", "session"})
+				// "finish" only when the selected task has work waiting.
+				if t := m.taskList.SelectedTask(); t != nil && t.GetFinishState() == "pending" {
+					context = append(context, hint{"f", "finish"})
+				}
+				context = append(context, hint{"g", "issues"})
+				// Pull request keys, only where they apply.
+				if taskCanFollowUp(m.taskList.SelectedTask()) {
+					context = append(context, hint{"F", "follow up"})
+				}
+				if anyOpenPR(m.tasks) {
+					context = append(context, hint{"P", "refresh PRs"})
+				}
+			}
+		case tabDefinition:
 			context = []hint{{"e", "edit in $EDITOR"}, {"r", "retrofit"}}
-		case 2: // Settings
+		case tabSettings:
 			// The MCP section has no editable values — Enter installs a
 			// harness or reveals the snippet to paste.
 			if m.settingsForm != nil && m.settingsForm.ActiveSection() == sectionMcp {
@@ -208,23 +262,23 @@ func getKeyHints(m *Model) string {
 		}
 	} else {
 		switch m.rightTab {
-		case 0: // Chat/Terminal
+		case rightTerminal:
 			context = []hint{{"", "(input goes to agent)"}}
-		case 1: // Logs
-			context = []hint{{"Enter", "view"}, {"d", "delete"}, {"Esc", "back"}}
+		case rightTranscript:
+			context = []hint{{"↑↓", "scroll"}, {"Esc", "back to terminal"}}
 		}
 	}
 
 	allHints := make([]hint, 0, len(base)+len(context))
 	allHints = append(allHints, base...)
 	allHints = append(allHints, context...)
-	return renderHintsProgressive(allHints, m.width)
+	return renderHintsProgressive(allHints, available)
 }
 
 // renderHintsProgressive renders hints, progressively truncating for narrow terminals.
-func renderHintsProgressive(hints []hint, width int) string {
-	// Reserve space for right section (~25 chars for "Connected" + update notice)
-	available := width - 30
+// renderHintsProgressive fits the hints into `available` columns: full key
+// names, then abbreviated ones, then as many as fit.
+func renderHintsProgressive(hints []hint, available int) string {
 
 	// Level 0: Full hints
 	full := renderHintSlice(hints)
@@ -348,4 +402,44 @@ func renderTextSelectBar(width int) string {
 		Bold(true).
 		Width(width).
 		Render(" ▎TEXT SELECT — drag to select · Ctrl+T to resume mouse")
+}
+
+// daemonOutdatedNote is the one-line status-bar note shown when the daemon
+// reports an api level older than this TUI.
+const daemonOutdatedNote = "⚠ daemon older than TUI — restart it"
+
+// attachedSessionNote names the session the terminal follows.
+func (m *Model) attachedSessionNote() string {
+	s := m.runningSession(m.attachedSessionID)
+	if s == nil {
+		return "⧉ session"
+	}
+	if s.TaskNumber > 0 {
+		return fmt.Sprintf("⧉ session #%04d", s.TaskNumber)
+	}
+	if s.Slot > 0 {
+		return fmt.Sprintf("⧉ session (slot %d)", s.Slot)
+	}
+	return "⧉ session"
+}
+
+// sessionRowHints are the status-bar hints while a Sessions-group row is
+// selected.
+func sessionRowHints(s *pb.Session, attached bool) []hint {
+	var hints []hint
+	switch {
+	case s.IsRunning:
+		hints = append(hints, hint{"Enter", "attach"}, hint{"S", "stop"})
+	case sessionCanResume(s):
+		hints = append(hints, hint{"Enter", "finish"}, hint{"s", "resume"})
+	default:
+		hints = append(hints, hint{"Enter", "finish"})
+	}
+	if s.IsRunning && sessionCanFinish(s) {
+		hints = append(hints, hint{"f", "finish"})
+	}
+	if attached {
+		hints = append(hints, hint{"Esc", "primary"})
+	}
+	return append(hints, hint{"[ ]", "switch"}, hint{"n", "session"})
 }

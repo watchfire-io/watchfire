@@ -34,7 +34,21 @@ export function useAutoReconnect(): { wasConnected: boolean; stopReconnect: () =
       })
       .catch(() => setConnected(false))
 
+    // A restarted daemon listens on a new port, and nothing here notices a
+    // dead one by itself: every call would keep failing against the old
+    // address. The main process watches the daemon and says when one is up.
+    const offReady = window.watchfire.onDaemonReady?.(() => {
+      if (stoppedRef.current) return
+      connectToDaemon()
+        .then(({ port }) => {
+          setConnected(true, port)
+          fetchProjects()
+        })
+        .catch(() => setConnected(false))
+    })
+
     return () => {
+      offReady?.()
       if (intervalRef.current) clearInterval(intervalRef.current)
     }
   }, [])

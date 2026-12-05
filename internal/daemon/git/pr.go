@@ -63,6 +63,14 @@ type OpenPROptions struct {
 	DraftDefault       bool
 	CompletedAt        time.Time
 	GitHubHostname     string
+
+	// v11 — all optional; zero values reproduce the v7.0 behavior above.
+	Branch      string // Branch to push; empty = watchfire/<n>
+	PushRemote  string // Remote to push to; empty = origin
+	BaseRepo    string // "owner/name" the PR targets; empty = the push remote's repo
+	BaseBranch  string // Branch the PR targets; empty = the remote's default branch
+	Title       string // PR title; empty = "[task <n>] <task title>"
+	ClosesIssue string // e.g. "#123" or "owner/name#123"; adds a "Closes …" line to the body
 }
 
 // commandContext is the exec entry-point for every shell-out OpenPR makes.
@@ -112,14 +120,21 @@ func OpenPR(ctx context.Context, opts OpenPROptions) (*PRResult, error) {
 		return nil, err
 	}
 
-	owner, repo, err := parseGitHubOrigin(ctx, opts.ProjectPath, opts.GitHubHostname)
+	remote := opts.PushRemote
+	if remote == "" {
+		remote = "origin"
+	}
+	owner, repo, err := parseGitHubRemote(ctx, opts.ProjectPath, remote, opts.GitHubHostname)
 	if err != nil {
 		return nil, err
 	}
 
-	branch := fmt.Sprintf("watchfire/%04d", opts.TaskNumber)
-	if err := pushBranch(ctx, opts.ProjectPath, branch); err != nil {
-		return nil, fmt.Errorf("git push %s: %w", branch, err)
+	branch := opts.Branch
+	if branch == "" {
+		branch = fmt.Sprintf("watchfire/%04d", opts.TaskNumber)
+	}
+	if stepErr := PushBranch(ctx, opts.ProjectPath, remote, branch); stepErr != nil {
+		return nil, fmt.Errorf("git push %s: %w", branch, stepErr)
 	}
 
 	body, err := RenderPRBody(opts)
@@ -127,10 +142,35 @@ func OpenPR(ctx context.Context, opts OpenPROptions) (*PRResult, error) {
 		return nil, fmt.Errorf("render PR body: %w", err)
 	}
 
-	baseBranch := resolveDefaultBranch(ctx, opts.ProjectPath)
-	title := fmt.Sprintf("[task %04d] %s", opts.TaskNumber, opts.TaskTitle)
+	// Fork workflow: the PR is opened on the base repository with the head
+	// qualified by the fork owner ("me:my-branch").
+	baseOwner, baseRepo, head := owner, repo, branch
+	if opts.BaseRepo != "" {
+		o, r, ok := strings.Cut(strings.TrimSpace(opts.BaseRepo), "/")
+		if !ok || o == "" || r == "" {
+			return nil, fmt.Errorf("pr_base_repo %q must be owner/name", opts.BaseRepo)
+		}
+		baseOwner, baseRepo = o, r
+		if !strings.EqualFold(baseOwner, owner) {
+			head = owner + ":" + branch
+		}
+	}
 
-	return createPR(ctx, owner, repo, branch, baseBranch, title, body, opts.DraftDefault, opts.GitHubHostname)
+	baseBranch := opts.BaseBranch
+	if baseBranch == "" {
+		baseBranch = resolveDefaultBranch(ctx, opts.ProjectPath)
+	}
+	title := opts.Title
+	if title == "" {
+		title = fmt.Sprintf("[task %04d] %s", opts.TaskNumber, opts.TaskTitle)
+	}
+
+	res, err := createPR(ctx, baseOwner, baseRepo, head, baseBranch, title, body, opts.DraftDefault, opts.GitHubHostname)
+	if err != nil {
+		return nil, err
+	}
+	res.Branch = branch
+	return res, nil
 }
 
 func verifyGHCLI(ctx context.Context, hostname string) error {
@@ -163,11 +203,25 @@ var originSSHPattern = regexp.MustCompile(`^git@([^:]+):([^/]+)/([^/]+?)(?:\.git
 // (passed through from `OpenPROptions.GitHubHostname`). Empty
 // `enterpriseHost` accepts only github.com — preserves v7.0 behaviour.
 func parseGitHubOrigin(ctx context.Context, projectPath, enterpriseHost string) (owner, repo string, err error) {
-	cmd := commandContext(ctx, "git", "remote", "get-url", "origin")
+	return parseGitHubRemote(ctx, projectPath, "origin", enterpriseHost)
+}
+
+// RemoteRepo returns the owner and repository name a remote points at.
+// Same host rules as the auto-PR path.
+func RemoteRepo(ctx context.Context, projectPath, remote, enterpriseHost string) (owner, repo string, err error) {
+	if remote == "" {
+		remote = "origin"
+	}
+	return parseGitHubRemote(ctx, projectPath, remote, enterpriseHost)
+}
+
+// parseGitHubRemote is parseGitHubOrigin for an arbitrary remote name.
+func parseGitHubRemote(ctx context.Context, projectPath, remote, enterpriseHost string) (owner, repo string, err error) {
+	cmd := commandContext(ctx, "git", "remote", "get-url", remote)
 	cmd.Dir = projectPath
 	out, runErr := cmd.Output()
 	if runErr != nil {
-		return "", "", fmt.Errorf("%w: git remote get-url origin failed: %v", ErrNotGitHub, runErr)
+		return "", "", fmt.Errorf("%w: git remote get-url %s failed: %v", ErrNotGitHub, remote, runErr)
 	}
 	url := strings.TrimSpace(string(out))
 	if host, o, r, ok := matchGitHubOriginURL(url); ok {
@@ -205,8 +259,13 @@ func hostMatches(urlHost, enterpriseHost string) bool {
 	return urlHost == enterpriseHost
 }
 
-func pushBranch(ctx context.Context, projectPath, branch string) error {
-	cmd := commandContext(ctx, "git", "push", "--force-with-lease", "-u", "origin", branch)
+// PushBranch pushes branch to remote with --force-with-lease and sets it as
+// the upstream. Exported for the v11 "push" finish action.
+func PushBranch(ctx context.Context, projectPath, remote, branch string) error {
+	if remote == "" {
+		remote = "origin"
+	}
+	cmd := commandContext(ctx, "git", "push", "--force-with-lease", "-u", remote, branch)
 	cmd.Dir = projectPath
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -312,6 +371,9 @@ func RenderPRBody(opts OpenPROptions) (string, error) {
 		return "", fmt.Errorf("parse PR body template: %w", err)
 	}
 	var buf bytes.Buffer
+	if opts.ClosesIssue != "" {
+		fmt.Fprintf(&buf, "Closes %s\n\n", opts.ClosesIssue)
+	}
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("execute PR body template: %w", err)
 	}

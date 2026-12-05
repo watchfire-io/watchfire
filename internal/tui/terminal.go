@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/viewport"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	pb "github.com/watchfire-io/watchfire/proto"
 )
@@ -237,8 +238,32 @@ func (t *Terminal) renderModeHeader() string {
 		label = "Generate Tasks"
 	case "retrofit-definition":
 		label = "Retrofit Definition"
+	case "session":
+		// v11 — a hand-started session.
+		label = "Session"
+		if s.TaskNumber > 0 {
+			label = fmt.Sprintf("Session #%04d", s.TaskNumber)
+		}
+		if s.TaskTitle != "" {
+			label += ": " + s.TaskTitle
+		}
 	default:
 		label = s.Mode
+	}
+
+	// v11 — the pane is attached to an additional session rather than the
+	// project's primary agent: say so, and how to get back.
+	if s.SessionId != "" {
+		where := "Attached"
+		if s.Slot > 0 {
+			where = fmt.Sprintf("Attached · slot %d", s.Slot)
+		}
+		label = where + " · " + label
+		// The header owns exactly one line; a long session title must
+		// not wrap it.
+		if w := t.width - 2; w > 0 {
+			label = ansi.Truncate(label, w, "…")
+		}
 	}
 
 	return style.Width(t.width).Render(label)

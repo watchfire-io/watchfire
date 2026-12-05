@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"os/exec"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/task"
 	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
@@ -42,7 +42,24 @@ func (s *taskService) ListTasks(_ context.Context, req *pb.ListTasksRequest) (*p
 	for _, t := range tasks {
 		list.Tasks = append(list.Tasks, modelToProtoTask(t, req.ProjectId))
 	}
+	stampResolvedFinish(projectPath, list.Tasks...)
 	return list, nil
+}
+
+// stampResolvedFinish fills Task.resolved_finish (task override → project
+// setting) so clients can show the effective finish action without knowing
+// the resolution rules. Empty stays empty: the legacy completion path.
+func stampResolvedFinish(projectPath string, tasks ...*pb.Task) {
+	if len(tasks) == 0 {
+		return
+	}
+	proj, _ := config.LoadProject(projectPath)
+	for _, t := range tasks {
+		if t == nil {
+			continue
+		}
+		t.ResolvedFinish = models.ResolveFinishAction(proj, &models.Task{Finish: t.Finish, Kind: t.Kind})
+	}
 }
 
 // ListMalformedTasks returns task files that exist on disk but failed to load
@@ -81,7 +98,9 @@ func (s *taskService) GetTask(_ context.Context, req *pb.TaskId) (*pb.Task, erro
 	if err != nil {
 		return nil, err
 	}
-	return modelToProtoTask(t, req.ProjectId), nil
+	pt := modelToProtoTask(t, req.ProjectId)
+	stampResolvedFinish(projectPath, pt)
+	return pt, nil
 }
 
 func (s *taskService) CreateTask(_ context.Context, req *pb.CreateTaskRequest) (*pb.Task, error) {
@@ -105,12 +124,17 @@ func (s *taskService) CreateTask(_ context.Context, req *pb.CreateTaskRequest) (
 		pos := int(*req.Position)
 		opts.Position = &pos
 	}
+	if req.Finish != nil {
+		opts.Finish = *req.Finish
+	}
 
 	t, err := s.manager.CreateTask(projectPath, opts)
 	if err != nil {
 		return nil, err
 	}
-	return modelToProtoTask(t, req.ProjectId), nil
+	pt := modelToProtoTask(t, req.ProjectId)
+	stampResolvedFinish(projectPath, pt)
+	return pt, nil
 }
 
 // CreateTasksBatch parses a quick-add text blob (each top-level bullet
@@ -193,6 +217,9 @@ func (s *taskService) UpdateTask(_ context.Context, req *pb.UpdateTaskRequest) (
 	if req.Agent != nil {
 		opts.Agent = req.Agent
 	}
+	if req.Finish != nil {
+		opts.Finish = req.Finish
+	}
 	if req.Status != nil {
 		opts.Status = req.Status
 	}
@@ -260,7 +287,7 @@ func (s *taskService) PermanentDeleteTask(_ context.Context, req *pb.TaskId) (*e
 // already merged, no longer exists, or never existed; false when it exists
 // and has unmerged commits relative to the current branch.
 func branchSafeToDelete(projectPath string, taskNumber int) bool {
-	branchName := fmt.Sprintf("watchfire/%04d", taskNumber)
+	branchName := config.TaskBranch(projectPath, taskNumber)
 	listCmd := exec.Command("git", "branch", "--list", branchName)
 	listCmd.Dir = projectPath
 	out, err := listCmd.Output()

@@ -14,6 +14,7 @@ import (
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/prompts"
+	"github.com/watchfire-io/watchfire/internal/daemon/project"
 	"github.com/watchfire-io/watchfire/internal/daemon/task"
 	"github.com/watchfire-io/watchfire/internal/daemon/watcher"
 	"github.com/watchfire-io/watchfire/internal/models"
@@ -79,7 +80,19 @@ func (s *agentService) StartAgent(_ context.Context, req *pb.StartAgentRequest) 
 		taskNumber = req.TaskNumber
 	}
 
+	// v11 — run in an additional session instead of the primary slot. Only
+	// task-scoped modes may: chat, wildfire and the generate modes work in
+	// the project root and stay single.
+	sessionID := req.SessionId
+	if req.NewSession && sessionID == "" {
+		sessionID = agent.NewSessionID()
+	}
+	if sessionID != "" && mode != agent.ModeTask && mode != agent.ModeStartAll {
+		return nil, fmt.Errorf("mode %q cannot run as an additional session", mode)
+	}
+
 	running, err := s.manager.StartAgent(agent.StartOptions{
+		SessionID:        sessionID,
 		ProjectID:        req.ProjectId,
 		ProjectName:      proj.Name,
 		ProjectPath:      entry.Path,
@@ -102,7 +115,79 @@ func (s *agentService) StartAgent(_ context.Context, req *pb.StartAgentRequest) 
 		_ = s.watcher.WatchProject(req.ProjectId, entry.Path)
 	}
 
+	// v11 — parallel run-all: open extra lanes, each picking the next ready
+	// task nobody is working on. Lanes chain independently and stop when the
+	// queue is empty. Failing to open a lane never fails the run.
+	if mode == agent.ModeStartAll && sessionID == "" {
+		s.startRunLanes(req, entry.Path, proj, running)
+	}
+
 	return buildAgentStatus(running), nil
+}
+
+// resolveLanes returns how many run-all lanes to run: the request's value,
+// else the project's max_parallel, clamped to 1..MaxParallelLimit.
+func resolveLanes(requested int32, proj *models.Project) int {
+	n := int(requested)
+	if n <= 0 && proj != nil {
+		n = proj.MaxParallel
+	}
+	if n < 1 {
+		n = 1
+	}
+	if n > project.MaxParallelLimit {
+		n = project.MaxParallelLimit
+	}
+	return n
+}
+
+// startRunLanes starts lanes 2..N of a parallel run-all.
+func (s *agentService) startRunLanes(req *pb.StartAgentRequest, projectPath string, proj *models.Project, first *agent.RunningAgent) {
+	lanes := resolveLanes(req.Parallel, proj)
+	taskMgr := task.NewManager()
+	for i := 1; i < lanes; i++ {
+		t := nextReadyTask(taskMgr, projectPath, s.manager.BusyTasks(req.ProjectId))
+		if t == nil {
+			return
+		}
+		userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
+		_, err := s.manager.StartAgent(agent.StartOptions{
+			SessionID:        agent.NewSessionID(),
+			ProjectID:        req.ProjectId,
+			ProjectName:      proj.Name,
+			ProjectPath:      projectPath,
+			ProjectColor:     proj.Color,
+			Mode:             agent.ModeStartAll,
+			TaskNumber:       t.TaskNumber,
+			TaskTitle:        t.Title,
+			TaskPrompt:       userPrompt,
+			TaskSystemPrompt: systemPrompt,
+			Rows:             int(req.Rows),
+			Cols:             int(req.Cols),
+			Sandbox:          resolveSandbox(req.Sandbox, proj),
+			RunStartedAt:     first.RunStartedAt,
+		})
+		if err != nil {
+			config.ProjectLogf(req.ProjectId, "[agent] Could not open run-all lane %d: %v", i+1, err)
+			return
+		}
+	}
+}
+
+// nextReadyTask returns the first ready queue task that no session is
+// working on, or nil. Sessions started by hand are never queue work.
+func nextReadyTask(taskMgr *task.Manager, projectPath string, busy map[int]bool) *models.Task {
+	readyStatus := string(models.TaskStatusReady)
+	tasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &readyStatus, QueueOnly: true})
+	if err != nil {
+		return nil
+	}
+	for _, t := range tasks {
+		if !busy[t.TaskNumber] {
+			return t
+		}
+	}
+	return nil
 }
 
 func (s *agentService) setupTaskMode(projectPath string, proj *models.Project, reqTaskNumber int32) (taskNumber int32, taskTitle, taskPrompt, taskSystemPrompt string, err error) {
@@ -114,27 +199,20 @@ func (s *agentService) setupTaskMode(projectPath string, proj *models.Project, r
 	if t.Status == models.TaskStatusDone {
 		return 0, "", "", "", fmt.Errorf("task #%04d is already done", reqTaskNumber)
 	}
-	return reqTaskNumber, t.Title,
-		prompts.ComposeTaskUserPrompt(int(reqTaskNumber), t.Title),
-		prompts.ComposeTaskSystemPrompt(proj, int(reqTaskNumber), t.Title, t.Prompt, t.AcceptanceCriteria),
-		nil
+	if t.IsSession() {
+		return 0, "", "", "", fmt.Errorf("task #%04d is a session — resume it with `watchfire session resume %d`", reqTaskNumber, reqTaskNumber)
+	}
+	userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
+	return reqTaskNumber, t.Title, userPrompt, systemPrompt, nil
 }
 
 func (s *agentService) setupStartAllMode(projectPath string, proj *models.Project) (taskNumber int32, taskTitle, taskPrompt, taskSystemPrompt string, err error) {
-	taskMgr := task.NewManager()
-	readyStatus := string(models.TaskStatusReady)
-	tasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &readyStatus})
-	if err != nil {
-		return 0, "", "", "", fmt.Errorf("failed to list ready tasks: %w", err)
-	}
-	if len(tasks) == 0 {
+	t := nextReadyTask(task.NewManager(), projectPath, s.manager.BusyTasks(proj.ProjectID))
+	if t == nil {
 		return 0, "", "", "", fmt.Errorf("no ready tasks found for start-all mode")
 	}
-	t := tasks[0]
-	return int32(t.TaskNumber), t.Title,
-		prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title),
-		prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria),
-		nil
+	userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
+	return int32(t.TaskNumber), t.Title, userPrompt, systemPrompt, nil
 }
 
 func (s *agentService) startWildfireMode(req *pb.StartAgentRequest, projectPath string, proj *models.Project) (*pb.AgentStatus, error) {
@@ -144,22 +222,15 @@ func (s *agentService) startWildfireMode(req *pb.StartAgentRequest, projectPath 
 	var taskNumber int32
 
 	// 1. Check for ready tasks → Execute phase
-	readyStatus := string(models.TaskStatusReady)
-	readyTasks, err := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &readyStatus})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list ready tasks: %w", err)
-	}
-	if len(readyTasks) > 0 {
-		t := readyTasks[0]
+	if t := nextReadyTask(taskMgr, projectPath, s.manager.BusyTasks(req.ProjectId)); t != nil {
 		wildfirePhase = agent.WildfirePhaseExecute
 		taskTitle = t.Title
-		taskSystemPrompt = prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria)
-		taskPrompt = prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title)
+		taskPrompt, taskSystemPrompt = agent.ComposeTaskPrompts(projectPath, proj, t)
 		taskNumber = int32(t.TaskNumber)
 	} else {
 		// 2. Check for draft tasks → Refine phase
 		draftStatus := string(models.TaskStatusDraft)
-		draftTasks, draftErr := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &draftStatus})
+		draftTasks, draftErr := taskMgr.ListTasks(projectPath, task.ListOptions{Status: &draftStatus, QueueOnly: true})
 		if draftErr != nil {
 			return nil, fmt.Errorf("failed to list draft tasks: %w", draftErr)
 		}
@@ -281,7 +352,15 @@ func (s *agentService) startRetrofitMode(req *pb.StartAgentRequest, projectPath 
 }
 
 func (s *agentService) StopAgent(_ context.Context, req *pb.ProjectId) (*emptypb.Empty, error) {
-	if err := s.manager.StopAgentByUser(req.ProjectId); err != nil {
+	// v11 — a named session stops just that session; no session named stops
+	// the project's run: the primary agent and any parallel run-all lanes.
+	var err error
+	if req.SessionId != "" {
+		err = s.manager.StopAgentByUser(req.SessionId)
+	} else {
+		err = s.manager.StopRunByUser(req.ProjectId)
+	}
+	if err != nil {
 		return nil, err
 	}
 	analytics.Track("agent_stopped", posthog.NewProperties().Set("origin", req.GetMeta().GetOrigin()))
@@ -289,10 +368,11 @@ func (s *agentService) StopAgent(_ context.Context, req *pb.ProjectId) (*emptypb
 }
 
 func (s *agentService) GetAgentStatus(_ context.Context, req *pb.ProjectId) (*pb.AgentStatus, error) {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
 		status := &pb.AgentStatus{
 			ProjectId: req.ProjectId,
+			SessionId: req.SessionId,
 			IsRunning: false,
 		}
 		// Preflight refusals (e.g. sandbox_denied, #17) have no Process to
@@ -306,6 +386,23 @@ func (s *agentService) GetAgentStatus(_ context.Context, req *pb.ProjectId) (*pb
 	return buildAgentStatus(running), nil
 }
 
+// agentKey maps a (project, session) pair from a request onto the agent
+// manager's slot key. An empty session ID addresses the project's primary
+// agent — which is what every pre-v11 client sends.
+func agentKey(projectID, sessionID string) string {
+	if sessionID != "" {
+		return sessionID
+	}
+	return projectID
+}
+
+func noAgentError(projectID, sessionID string) error {
+	if sessionID != "" {
+		return fmt.Errorf("no session running: %s", sessionID)
+	}
+	return fmt.Errorf("no agent running for project: %s", projectID)
+}
+
 // buildAgentStatus creates an AgentStatus proto from a RunningAgent.
 func buildAgentStatus(running *agent.RunningAgent) *pb.AgentStatus {
 	status := &pb.AgentStatus{
@@ -316,6 +413,9 @@ func buildAgentStatus(running *agent.RunningAgent) *pb.AgentStatus {
 		TaskTitle:     running.TaskTitle,
 		IsRunning:     true,
 		WildfirePhase: string(running.WildfirePhase),
+		SessionId:     running.SessionID,
+		Slot:          int32(running.Slot),
+		Agent:         running.BackendName,
 	}
 
 	if !running.StartedAt.IsZero() {
@@ -352,9 +452,9 @@ func issueToProto(issue *agent.AgentIssue) *pb.AgentIssue {
 }
 
 func (s *agentService) SubscribeRawOutput(req *pb.SubscribeRawOutputRequest, stream grpc.ServerStreamingServer[pb.RawOutputChunk]) error {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
-		return fmt.Errorf("no agent running for project: %s", req.ProjectId)
+		return noAgentError(req.ProjectId, req.SessionId)
 	}
 
 	subID := uuid.New().String()
@@ -398,9 +498,9 @@ func (s *agentService) SubscribeRawOutput(req *pb.SubscribeRawOutputRequest, str
 }
 
 func (s *agentService) SubscribeScreen(req *pb.SubscribeScreenRequest, stream grpc.ServerStreamingServer[pb.ScreenBuffer]) error {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
-		return fmt.Errorf("no agent running for project: %s", req.ProjectId)
+		return noAgentError(req.ProjectId, req.SessionId)
 	}
 
 	subID := uuid.New().String()
@@ -448,9 +548,9 @@ func (s *agentService) SubscribeScreen(req *pb.SubscribeScreenRequest, stream gr
 }
 
 func (s *agentService) SendInput(_ context.Context, req *pb.SendInputRequest) (*emptypb.Empty, error) {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
-		return nil, fmt.Errorf("no agent running for project: %s", req.ProjectId)
+		return nil, noAgentError(req.ProjectId, req.SessionId)
 	}
 
 	if err := running.Process.SendInput(req.Data); err != nil {
@@ -460,9 +560,9 @@ func (s *agentService) SendInput(_ context.Context, req *pb.SendInputRequest) (*
 }
 
 func (s *agentService) Resize(_ context.Context, req *pb.ResizeRequest) (*emptypb.Empty, error) {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
-		return nil, fmt.Errorf("no agent running for project: %s", req.ProjectId)
+		return nil, noAgentError(req.ProjectId, req.SessionId)
 	}
 
 	if err := running.Process.Resize(int(req.Rows), int(req.Cols)); err != nil {
@@ -472,9 +572,9 @@ func (s *agentService) Resize(_ context.Context, req *pb.ResizeRequest) (*emptyp
 }
 
 func (s *agentService) GetScrollback(_ context.Context, req *pb.ScrollbackRequest) (*pb.ScrollbackLines, error) {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
-		return nil, fmt.Errorf("no agent running for project: %s", req.ProjectId)
+		return nil, noAgentError(req.ProjectId, req.SessionId)
 	}
 
 	lines, total := running.Process.GetScrollback(int(req.Offset), int(req.Limit))
@@ -485,9 +585,9 @@ func (s *agentService) GetScrollback(_ context.Context, req *pb.ScrollbackReques
 }
 
 func (s *agentService) SubscribeAgentIssues(req *pb.SubscribeAgentIssuesRequest, stream grpc.ServerStreamingServer[pb.AgentIssue]) error {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
-		return fmt.Errorf("no agent running for project: %s", req.ProjectId)
+		return noAgentError(req.ProjectId, req.SessionId)
 	}
 
 	subID := uuid.New().String()
@@ -540,9 +640,9 @@ func resolveSandbox(cliOverride string, proj *models.Project) string {
 }
 
 func (s *agentService) ResumeAgent(_ context.Context, req *pb.ProjectId) (*pb.AgentStatus, error) {
-	running, ok := s.manager.GetAgent(req.ProjectId)
+	running, ok := s.manager.GetAgent(agentKey(req.ProjectId, req.SessionId))
 	if !ok {
-		return nil, fmt.Errorf("no agent running for project: %s", req.ProjectId)
+		return nil, noAgentError(req.ProjectId, req.SessionId)
 	}
 	running.Process.ClearIssue()
 	return buildAgentStatus(running), nil

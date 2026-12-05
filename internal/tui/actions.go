@@ -17,6 +17,9 @@ func (m *Model) openAddTaskForm() {
 	}
 	m.taskForm = NewTaskForm("add", formWidth)
 	m.taskForm.SetProjectDefaultAgent(m.projectDefaultAgent())
+	if m.v11() {
+		m.taskForm.EnableFinish(m.workflowFinishAction(), "")
+	}
 	m.activeOverlay = overlayAddTask
 }
 
@@ -54,6 +57,9 @@ func (m *Model) openEditTaskForm() {
 	m.taskForm = NewTaskForm("edit", formWidth)
 	m.taskForm.SetProjectDefaultAgent(m.projectDefaultAgent())
 	m.taskForm.PreFill(t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria, t.Status, t.Agent)
+	if m.v11() {
+		m.taskForm.EnableFinish(m.workflowFinishAction(), t.Finish)
+	}
 	m.activeOverlay = overlayEditTask
 }
 
@@ -83,6 +89,7 @@ func (m *Model) saveTaskForm() tea.Cmd {
 			m.taskForm.Criteria(),
 			m.taskForm.Status(),
 			m.taskForm.Agent(),
+			m.taskForm.Finish(),
 		)
 	}
 
@@ -96,6 +103,12 @@ func (m *Model) saveTaskForm() tea.Cmd {
 		"status":   m.taskForm.Status(),
 		"agent":    agent,
 	}
+	// v11 — like the agent, the finish override is always sent when the
+	// selector exists, so choosing "Project default" clears it. Against an
+	// older daemon the selector is absent and the request is the v10 one.
+	if m.taskForm.FinishEnabled() {
+		updates["finish"] = m.taskForm.Finish()
+	}
 	return updateTaskCmd(m.conn, m.projectID, m.taskForm.taskNumber, updates)
 }
 
@@ -105,7 +118,24 @@ func (m *Model) startSelectedTask() tea.Cmd {
 		return nil
 	}
 	rows, cols := m.ptyDimensions()
-	return startAgentCmd(m.conn, m.projectID, "task", t.TaskNumber, rows, cols)
+	return startAgentRequestCmd(m.conn,
+		buildStartAgentRequest(m.projectID, "task", t.TaskNumber, rows, cols, m.startTaskAlongside()))
+}
+
+// startTaskAlongside decides whether the task-start key runs the task in an
+// additional session next to what is already running (v11 new_session)
+// instead of replacing the running agent. That only ever happens for a
+// project that opted into the v11 workflow (a non-empty finish action) and
+// whose primary agent is working on something other than chat; a legacy project — and any project on an
+// older daemon — keeps the replace behavior exactly.
+func (m *Model) startTaskAlongside() bool {
+	if !m.v11() || m.workflowFinishAction() == "" {
+		return false
+	}
+	// Only when the primary agent is busy with real work. An idle chat —
+	// which the TUI auto-starts — is simply replaced, as it always was;
+	// otherwise every task start would pile up next to a chat nobody uses.
+	return m.agentStatus != nil && m.agentStatus.IsRunning && m.agentStatus.Mode != "chat"
 }
 
 func (m *Model) setSelectedTaskStatus(status string) tea.Cmd {
@@ -180,7 +210,7 @@ func (m *Model) confirmDeleteLog() tea.Cmd {
 }
 
 // moveTaskUp / moveTaskDown swap the focused active task with its
-// in-bounds same-status neighbour and dispatch a TaskService.ReorderTasks
+// in-bounds same-status neighbor and dispatch a TaskService.ReorderTasks
 // RPC with the full new ordering. Local state mutates optimistically so
 // the cursor stays glued to the moved row across repeated presses; on
 // RPC failure the previous order is restored from preReorderTasks and
@@ -259,7 +289,7 @@ func activeTasksInDisplayOrder(tasks []*pb.Task) []*pb.Task {
 }
 
 // reorderActiveTasks returns the active list with `idx` swapped against
-// its same-status neighbour in `direction`. Returns (nil, false) when
+// its same-status neighbor in `direction`. Returns (nil, false) when
 // the swap is out of bounds or would cross a status section — both
 // shapes need to be silent no-ops at the call site (no toast, no flash)
 // so the caller can hold Shift+↑/↓ at a boundary without churn.
@@ -267,16 +297,21 @@ func reorderActiveTasks(active []*pb.Task, idx, direction int) ([]*pb.Task, bool
 	if idx < 0 || idx >= len(active) {
 		return nil, false
 	}
-	neighbour := idx + direction
-	if neighbour < 0 || neighbour >= len(active) {
+	neighbor := idx + direction
+	// v11 — hand-started session tasks are not shown in the task groups,
+	// so a swap steps over them to the next visible row.
+	for neighbor >= 0 && neighbor < len(active) && isSessionTask(active[neighbor]) {
+		neighbor += direction
+	}
+	if neighbor < 0 || neighbor >= len(active) {
 		return nil, false
 	}
-	if active[idx].Status != active[neighbour].Status {
+	if active[idx].Status != active[neighbor].Status {
 		return nil, false
 	}
 	out := make([]*pb.Task, len(active))
 	copy(out, active)
-	out[idx], out[neighbour] = out[neighbour], out[idx]
+	out[idx], out[neighbor] = out[neighbor], out[idx]
 	return out, true
 }
 
