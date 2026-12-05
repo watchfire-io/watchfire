@@ -156,18 +156,20 @@ func (b *vtBuffer) ScrollbackLen() int {
 	return 0
 }
 
-// Clear drops scrollback and resets the underlying emulator. Called
-// when the agent stops so the next session starts fresh. The old
-// emulator is closed so its drain goroutine exits on EOF and a fresh
-// goroutine takes over the new one.
+// Clear resets the buffer — screen and scrollback — when the agent stops
+// or the terminal switches to another session, so the next one starts on
+// an empty screen.
+//
+// The emulator is reset in place (RIS, then the scrollback) rather than
+// replaced. Replacing it meant closing the old one, and the emulator's
+// Close is not safe against its own Read: the drain goroutine's Read and
+// Close race on an unguarded flag (the race detector flags it).
 func (b *vtBuffer) Clear() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.term != nil {
-		_ = b.term.Close()
+	if b.term == nil {
+		return
 	}
-	t := vt.NewEmulator(b.cols, b.rows)
-	t.SetScrollbackSize(vtScrollbackCap)
-	b.term = t
-	go b.drainResponses(t)
+	_, _ = b.term.WriteString("\x1bc") // RIS: full reset of both screens and modes
+	b.term.ClearScrollback()
 }

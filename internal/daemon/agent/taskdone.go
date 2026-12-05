@@ -150,6 +150,11 @@ func handleTaskDoneWith(fns taskDoneFns, projectPath string, taskNumber int, wor
 		return TaskDoneResult{Outcome: TaskDoneOK}
 	}
 	proj, err := fns.LoadProject(projectPath)
+	if err == nil && proj == nil {
+		// The project file is gone (the project was removed while its
+		// agent was still running). Same outcome as an unreadable one.
+		err = fmt.Errorf("project not found at %s", projectPath)
+	}
 	if err != nil {
 		// Pre-merge load failures keep the legacy halt-the-chain semantics
 		// (the old `false` return). Surface them as a merge failure so the

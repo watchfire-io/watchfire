@@ -224,23 +224,21 @@ func getKeyHints(m *Model, available int) string {
 			// keys trail the v10 ones (and are the first to be dropped
 			// on a narrow terminal). Hidden against an older daemon.
 			if m.v11() {
-				{
-					if m.attachedSessionID != "" {
-						context = append(context, hint{"Esc", "primary"})
-					}
-					context = append(context, hint{"n", "session"})
-					// "finish" only when the selected task has work waiting.
-					if t := m.taskList.SelectedTask(); t != nil && t.GetFinishState() == "pending" {
-						context = append(context, hint{"f", "finish"})
-					}
-					context = append(context, hint{"g", "issues"})
-					// Pull request keys, only where they apply.
-					if taskCanFollowUp(m.taskList.SelectedTask()) {
-						context = append(context, hint{"F", "follow up"})
-					}
-					if anyOpenPR(m.tasks) {
-						context = append(context, hint{"P", "refresh PRs"})
-					}
+				if m.attachedSessionID != "" {
+					context = append(context, hint{"Esc", "primary"})
+				}
+				context = append(context, hint{"n", "session"})
+				// "finish" only when the selected task has work waiting.
+				if t := m.taskList.SelectedTask(); t != nil && t.GetFinishState() == "pending" {
+					context = append(context, hint{"f", "finish"})
+				}
+				context = append(context, hint{"g", "issues"})
+				// Pull request keys, only where they apply.
+				if taskCanFollowUp(m.taskList.SelectedTask()) {
+					context = append(context, hint{"F", "follow up"})
+				}
+				if anyOpenPR(m.tasks) {
+					context = append(context, hint{"P", "refresh PRs"})
 				}
 			}
 		case tabDefinition:

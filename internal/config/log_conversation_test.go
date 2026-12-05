@@ -33,12 +33,12 @@ func TestLogsWithoutConversationIDGetOne(t *testing.T) {
 	silent, _ := WriteLog(project, 0, 0, "claude-code", "chat", "stopped", start.Add(2*time.Hour), nil)
 
 	src := filepath.Join(t.TempDir(), "t.jsonl")
-	if err := os.WriteFile(src, []byte(`{"type":"custom-title","sessionId":"abc-123"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if stepErr := os.WriteFile(src, []byte(`{"type":"custom-title","sessionId":"abc-123"}`+"\n"), 0o600); stepErr != nil {
+		t.Fatal(stepErr)
 	}
 	for _, id := range []string{first.LogID, second.LogID} {
-		if err := CopyTranscript(project, id, src); err != nil {
-			t.Fatal(err)
+		if stepErr := CopyTranscript(project, id, src); stepErr != nil {
+			t.Fatal(stepErr)
 		}
 	}
 

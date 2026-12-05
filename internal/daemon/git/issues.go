@@ -136,7 +136,8 @@ func ListIssues(ctx context.Context, projectPath string, opts ListIssuesOptions)
 		return nil, fmt.Errorf("parse issue search response: %w", err)
 	}
 	issues := make([]Issue, 0, len(resp.Items))
-	for _, it := range resp.Items {
+	for i := range resp.Items {
+		it := &resp.Items[i]
 		if it.PullRequest != nil {
 			continue
 		}

@@ -31,7 +31,7 @@ const (
 )
 
 // prBadgeParts is the PR badge broken into its plain-text pieces, so the
-// content can be tested apart from the colours.
+// content can be tested apart from the colors.
 type prBadgeParts struct {
 	Label  string // "PR#77", or "PR" when the number is unknown
 	State  string // "draft" | "merged" | "closed"; "" for an open PR
@@ -82,7 +82,7 @@ func prBadge(t *pb.Task) (parts prBadgeParts, ok bool) {
 	return parts, true
 }
 
-// Text is the badge without colours, e.g. "PR#77 ✗ ±" or "PR#12 merged".
+// Text is the badge without colors, e.g. "PR#77 ✗ ±" or "PR#12 merged".
 func (p prBadgeParts) Text() string {
 	out := []string{p.Label}
 	for _, s := range []string{p.State, p.Checks, p.Review} {
@@ -93,9 +93,9 @@ func (p prBadgeParts) Text() string {
 	return strings.Join(out, " ")
 }
 
-// Render is the coloured badge. The label carries the overall verdict —
+// Render is the colored badge. The label carries the overall verdict —
 // red and bold when the PR needs attention, green while open, cyan once
-// merged, dim for draft / closed — and each glyph its own colour.
+// merged, dim for draft / closed — and each glyph its own color.
 func (p prBadgeParts) Render() string {
 	labelStyle := lipgloss.NewStyle().Foreground(colorGreen)
 	switch {

@@ -79,14 +79,14 @@ func TaskWorktreePath(projectPath string, taskNumber int) string {
 }
 
 // DefaultBranchTemplate is used for managed workspaces when the project
-// sets no template. It carries the slug so a kept branch stays recognisable
+// sets no template. It carries the slug so a kept branch stays recognizable
 // and a reused task number cannot collide with it.
 const DefaultBranchTemplate = "watchfire/{number}-{slug}"
 
 // RenderBranchName expands a branch template for a task. Placeholders:
 // {number} (zero-padded task number), {slug} (from the title), {issue}
 // (source issue number, or the task number when there is none) and {id}
-// (the task's internal id). The result is sanitised into a valid ref name.
+// (the task's internal id). The result is sanitized into a valid ref name.
 func RenderBranchName(template string, t *models.Task) string {
 	if strings.TrimSpace(template) == "" {
 		template = DefaultBranchTemplate

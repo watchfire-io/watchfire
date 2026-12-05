@@ -137,10 +137,10 @@ func TestE2ESessionFromBranchAndResume(t *testing.T) {
 		t.Errorf("local branches = %q, want main and develop", got)
 	}
 
-	if _, err := e.sessions.StartSession(e.ctx(), &pb.StartSessionRequest{ProjectId: id, BaseRef: "no-such-branch"}); err == nil {
+	if _, stepErr := e.sessions.StartSession(e.ctx(), &pb.StartSessionRequest{ProjectId: id, BaseRef: "no-such-branch"}); stepErr == nil {
 		t.Errorf("an unknown base ref was accepted")
 	}
-	if _, err := e.sessions.StartSession(e.ctx(), &pb.StartSessionRequest{ProjectId: id, Workspace: "main", BaseRef: "develop"}); err == nil {
+	if _, stepErr := e.sessions.StartSession(e.ctx(), &pb.StartSessionRequest{ProjectId: id, Workspace: "main", BaseRef: "develop"}); stepErr == nil {
 		t.Errorf("a main-checkout session accepted a base ref")
 	}
 	if tasks, _ := config.LoadAllTasks(dir); len(tasks) != 0 {
@@ -165,8 +165,8 @@ func TestE2ESessionFromBranchAndResume(t *testing.T) {
 	// Stop it, leave a conversation behind, and resume: the agent is told
 	// to continue that conversation in the same worktree.
 	e.waitFor("the session to start", 20*time.Second, func() bool { return e.agentLogHas("session 0001") })
-	if _, err := e.sessions.StopSession(e.ctx(), &pb.SessionRef{ProjectId: id, SessionId: sess.SessionId}); err != nil {
-		t.Fatalf("StopSession: %v", err)
+	if _, stepErr := e.sessions.StopSession(e.ctx(), &pb.SessionRef{ProjectId: id, SessionId: sess.SessionId}); stepErr != nil {
+		t.Fatalf("StopSession: %v", stepErr)
 	}
 	e.waitFor("the session to stop", 20*time.Second, func() bool {
 		for _, s := range e.sessionsOf(id) {

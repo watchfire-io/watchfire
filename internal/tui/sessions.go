@@ -60,7 +60,7 @@ func isPrimaryChat(s *pb.Session) bool {
 // sessionRows returns the sessions that get a row in the Sessions group,
 // in the daemon's order (needs-you first, then running, then waiting).
 func sessionRows(sessions []*pb.Session) []*pb.Session {
-	var out []*pb.Session
+	var out []*pb.Session //nolint:prealloc // nil when there are no rows
 	for _, s := range sessions {
 		if s == nil || isPrimaryChat(s) {
 			continue
@@ -361,7 +361,7 @@ func (m *Model) applyDaemonStatus(st *pb.DaemonStatus) tea.Cmd {
 }
 
 // workflowFinishAction returns the project's configured finish action;
-// "" is a legacy (v10-behaviour) project.
+// "" is a legacy (v10-behavior) project.
 func (m *Model) workflowFinishAction() string {
 	return m.project.GetWorkflow().GetFinishAction()
 }
@@ -550,7 +550,7 @@ func (m *Model) installInputForwarder() {
 
 // switchTerminal points the right-panel terminal at another agent of this
 // project: a session id attaches to that session, "" returns to the
-// primary agent. The old streams are cancelled, the stream generation is
+// primary agent. The old streams are canceled, the stream generation is
 // bumped so their in-flight output is dropped, and the pane is repainted
 // from the new target's buffer.
 //
@@ -790,8 +790,9 @@ func (f *NewSessionForm) View() string {
 	case f.busy:
 		parts = append(parts, lipgloss.NewStyle().Foreground(colorCyan).Render("Starting session…"))
 	case f.err != "":
-		parts = append(parts, lipgloss.NewStyle().Foreground(colorRed).Width(f.width-6).Render("✗ "+f.err), "")
-		parts = append(parts, dim.Render("Enter start  |  Esc cancel"))
+		parts = append(parts,
+			lipgloss.NewStyle().Foreground(colorRed).Width(f.width-6).Render("✗ "+f.err), "",
+			dim.Render("Enter start  |  Esc cancel"))
 	default:
 		parts = append(parts, dim.Render("Enter start  |  Esc cancel"))
 	}

@@ -10,7 +10,7 @@ import (
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
-func renderHeader(project *pb.Project, leftTab int, agentStatus *pb.AgentStatus, gitInfo *pb.GitInfo, width int, textSelectMode bool, trashMode bool) string {
+func renderHeader(project *pb.Project, leftTab int, agentStatus *pb.AgentStatus, gitInfo *pb.GitInfo, width int, textSelectMode, trashMode bool) string {
 	// Project dot and name
 	projectName := "Watchfire"
 	projectColor := "#888888"

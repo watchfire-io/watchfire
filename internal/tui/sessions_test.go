@@ -14,7 +14,7 @@ import (
 
 // v11TestModel returns a Model as it stands once a daemon with the given
 // api level has answered GetStatus. The conn is a lazy gRPC client that is
-// never dialled — the tests only inspect state and whether a cmd came back.
+// never dialed — the tests only inspect state and whether a cmd came back.
 func v11TestModel(t *testing.T, apiLevel int32) *Model {
 	t.Helper()
 	conn, err := grpc.NewClient("127.0.0.1:0",
@@ -178,7 +178,7 @@ func TestSetSessionsKeepsSelectionOnTheSameRow(t *testing.T) {
 
 	// The sessions going away leaves the cursor on a real row.
 	sl.SetSessions(nil)
-	if sl.SelectedConversation() == nil {
+	if sl.selectedConversation() == nil {
 		t.Fatalf("with no sessions left the cursor should rest on a History row")
 	}
 }
@@ -479,7 +479,7 @@ func TestStartTaskAlongsideOnlyForWorkflowProjects(t *testing.T) {
 	m := v11TestModel(t, 11)
 	m.agentStatus = running
 	if m.startTaskAlongside() {
-		t.Fatalf("legacy project must keep the replace behaviour")
+		t.Fatalf("legacy project must keep the replace behavior")
 	}
 
 	// Workflow project with the primary agent working: run alongside.
@@ -802,7 +802,7 @@ func TestHistoryListsConversationsNotRuns(t *testing.T) {
 	}
 	live := []*pb.Session{{SessionId: "s1", IsRunning: true, Mode: "session", ConversationId: "c4"}}
 	got := groupConversations(logs, live)
-	var ids []string
+	ids := make([]string, 0, len(got))
 	for _, c := range got {
 		ids = append(ids, c.ID)
 	}
@@ -835,10 +835,10 @@ func TestSessionsTabHistoryKeys(t *testing.T) {
 	}
 
 	// Walk down to the History row.
-	for i := 0; i < 10 && m.sessList().SelectedConversation() == nil; i++ {
+	for i := 0; i < 10 && m.sessList().selectedConversation() == nil; i++ {
 		m.handleLeftPanelKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
-	if m.sessList().SelectedConversation() == nil {
+	if m.sessList().selectedConversation() == nil {
 		t.Fatalf("could not reach the History row")
 	}
 	bar := stripANSI(renderStatusBar(m, 220))

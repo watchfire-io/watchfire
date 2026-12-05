@@ -152,7 +152,7 @@ var ErrSessionRunning = errors.New("session is already running")
 // StartOptions contains options for starting an agent.
 type StartOptions struct {
 	// SessionID (v11) starts the agent as an additional session alongside
-	// the project's primary agent. Empty = the primary agent (v10 behaviour).
+	// the project's primary agent. Empty = the primary agent (v10 behavior).
 	SessionID     string
 	ProjectID     string
 	ProjectName   string
@@ -225,7 +225,7 @@ type Manager struct {
 	taskRestarts   map[string]int           // keyed by ProjectID — consecutive restarts of the same task
 	chaining       map[string]bool          // keyed by ProjectID — true between "finished agent removed" and "next chained agent registered"
 	chainProject   map[string]string        // slot key → ProjectID for slots mid-chain (v11; lets a lane see that sibling lanes are still running)
-	laneMu         map[string]*sync.Mutex   // ProjectID → mutex serialising "pick next task + start it" across parallel run-all lanes (v11)
+	laneMu         map[string]*sync.Mutex   // ProjectID → mutex serializing "pick next task + start it" across parallel run-all lanes (v11)
 	replacing      map[string]bool          // keyed by ProjectID — true while StartAgent is killing a running agent to replace it (v10.0.4)
 	onChangeFn     func()                   // called when agent state changes (for tray updates)
 	nextTaskFn     func(projectID, projectPath string, mode Mode, phase WildfirePhase, rows, cols int) (*StartOptions, error)
@@ -264,7 +264,7 @@ func (m *Manager) setChaining(projectID string, v bool) {
 	}
 }
 
-// laneLock returns the mutex that serialises next-task selection for a
+// laneLock returns the mutex that serializes next-task selection for a
 // project's run-all lanes.
 func (m *Manager) laneLock(projectID string) *sync.Mutex {
 	m.mu.Lock()
@@ -584,8 +584,8 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		//    none of Watchfire's business and are never touched.
 		managed := taskModel != nil && models.UsesManagedWorkspace(project, taskModel)
 		if !managed || models.ResolveFinishAction(project, taskModel) == models.FinishMerge {
-			if err := CommitDirtyMain(opts.ProjectPath); err != nil {
-				config.ProjectLogf(opts.ProjectID, "[agent] Warning: pre-run auto-commit of main failed: %v", err)
+			if stepErr := CommitDirtyMain(opts.ProjectPath); stepErr != nil {
+				config.ProjectLogf(opts.ProjectID, "[agent] Warning: pre-run auto-commit of main failed: %v", stepErr)
 			}
 		}
 

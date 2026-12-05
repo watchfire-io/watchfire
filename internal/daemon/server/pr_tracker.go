@@ -98,7 +98,7 @@ func refreshProjectPRs(ctx context.Context, projectID, projectPath string, agent
 	if err != nil {
 		return nil, err
 	}
-	var withPR []*models.Task
+	var withPR []*models.Task //nolint:prealloc // most tasks have no pull request
 	var firstErr error
 	for _, t := range tasks {
 		if t.PRURL == "" {
@@ -322,8 +322,8 @@ func (s *sessionService) StartFollowUp(ctx context.Context, req *pb.StartFollowU
 	}
 	// The local branch is normally still there (the PR finish keeps it).
 	// If it was deleted, bring it back from the remote it was pushed to.
-	if err := fetchBranchFn(entry.Path, proj.PushRemote, branch); err != nil {
-		return nil, err
+	if stepErr := fetchBranchFn(entry.Path, proj.PushRemote, branch); stepErr != nil {
+		return nil, stepErr
 	}
 
 	prompt := gitpkg.FollowUpPrompt(orig.PRURL, req.Prompt, st, inline)

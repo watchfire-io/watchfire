@@ -128,8 +128,8 @@ func (s *taskService) ImportGitHubIssues(ctx context.Context, req *pb.ImportGitH
 	if status != string(models.TaskStatusDraft) && status != string(models.TaskStatusReady) {
 		return nil, fmt.Errorf("invalid status: %s", status)
 	}
-	if err := models.ValidateFinishAction(req.Finish, true); err != nil {
-		return nil, err
+	if stepErr := models.ValidateFinishAction(req.Finish, true); stepErr != nil {
+		return nil, stepErr
 	}
 	proj, _ := config.LoadProject(projectPath)
 	hostname := enterpriseHostname()

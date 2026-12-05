@@ -116,6 +116,7 @@ func (ii *IssueImport) MoveUp() {
 	ii.ensureVisible()
 }
 
+// MoveDown moves the cursor one issue down.
 func (ii *IssueImport) MoveDown() {
 	if ii.cursor < len(ii.issues)-1 {
 		ii.cursor++

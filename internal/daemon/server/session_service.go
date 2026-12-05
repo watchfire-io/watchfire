@@ -94,7 +94,7 @@ func (s *sessionService) projectSessions(projectID, projectPath string) []*pb.Se
 		name, color = proj.Name, proj.Color
 	}
 
-	var sessions []*pb.Session
+	var sessions []*pb.Session //nolint:prealloc // nil for a project with nothing running
 	busy := map[int]bool{}
 	for _, ra := range s.manager.ListProjectAgents(projectID) {
 		var t *models.Task
@@ -109,7 +109,7 @@ func (s *sessionService) projectSessions(projectID, projectPath string) []*pb.Se
 	if err != nil {
 		return sessions
 	}
-	var waiting []*pb.Session
+	var waiting []*pb.Session //nolint:prealloc // few tasks are waiting for a finish choice
 	for _, t := range tasks {
 		if busy[t.TaskNumber] || !awaitingFinish(t) {
 			continue
@@ -253,8 +253,8 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 	if err != nil || proj == nil {
 		return nil, fmt.Errorf("failed to load project: %v", err)
 	}
-	if err := models.ValidateFinishAction(req.Finish, true); err != nil {
-		return nil, err
+	if stepErr := models.ValidateFinishAction(req.Finish, true); stepErr != nil {
+		return nil, stepErr
 	}
 	if n := len(s.manager.ListProjectAgents(req.ProjectId)); n >= MaxSessionsPerProject {
 		return nil, fmt.Errorf("project already has %d sessions running (limit %d)", n, MaxSessionsPerProject)
@@ -286,8 +286,8 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 			if req.Finish != "" {
 				return nil, fmt.Errorf("this session ran in the main checkout, which has no branch to finish — leave the finish action empty")
 			}
-			if err := resume.prepare(); err != nil {
-				return nil, err
+			if stepErr := resume.prepare(); stepErr != nil {
+				return nil, stepErr
 			}
 			return s.startMainSession(req, entry.Path, proj, prompt, resume)
 		}

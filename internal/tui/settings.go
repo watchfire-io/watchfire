@@ -1656,7 +1656,8 @@ func (s *SettingsForm) CurrentWorkflowConfig() *pb.ProjectWorkflow {
 	if s.project != nil && s.project.Workflow != nil {
 		out = proto.Clone(s.project.Workflow).(*pb.ProjectWorkflow)
 	}
-	for _, r := range s.rows {
+	for i := range s.rows {
+		r := &s.rows[i]
 		if r.Kind != rowKindWorkflow {
 			continue
 		}

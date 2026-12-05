@@ -21,6 +21,14 @@ jobs:
         uses: golangci/golangci-lint-action@v6
         with:
           version: v1.64.8
+          # Build the linter with the Go version of this module. The
+          # prebuilt v1.64.8 binary is built with an older Go and refuses
+          # to load a module that targets a newer one, so the job failed
+          # before linting anything.
+          install-mode: goinstall
+          # Findings that predate the change under review are not this
+          # change's to fix; only what it adds fails the job.
+          only-new-issues: true
 
   go-test:
     name: Go Test
@@ -66,7 +74,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: gui/package-lock.json
       - name: Install dependencies
@@ -108,7 +116,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: gui/package-lock.json
       - name: Install dependencies

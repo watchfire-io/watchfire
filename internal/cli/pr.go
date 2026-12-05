@@ -134,8 +134,8 @@ func formatPRRows(tasks []*pb.Task) []string {
 		}
 		rows = append(rows, fmt.Sprintf("#%04d   %-7s  %-7s  %-9s  %-17s  %s",
 			t.TaskNumber, pr, dashIfEmpty(t.PrState), dashIfEmpty(t.PrChecks),
-			dashIfEmpty(strings.ReplaceAll(t.PrReview, "_", " ")), t.Title))
-		rows = append(rows, "        "+t.PrUrl)
+			dashIfEmpty(strings.ReplaceAll(t.PrReview, "_", " ")), t.Title),
+			"        "+t.PrUrl)
 	}
 	return rows
 }

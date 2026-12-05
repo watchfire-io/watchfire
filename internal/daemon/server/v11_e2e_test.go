@@ -519,16 +519,16 @@ func TestE2EHandStartedSessionLifecycle(t *testing.T) {
 		data, _ := os.ReadFile(e.agentLog)
 		return strings.Contains(string(data), "session 0001")
 	})
-	if _, err := e.agents.SendInput(e.ctx(), &pb.SendInputRequest{ProjectId: id, SessionId: sess.SessionId, Data: []byte("hello-session\n")}); err != nil {
-		t.Fatalf("SendInput: %v", err)
+	if _, stepErr := e.agents.SendInput(e.ctx(), &pb.SendInputRequest{ProjectId: id, SessionId: sess.SessionId, Data: []byte("hello-session\n")}); stepErr != nil {
+		t.Fatalf("SendInput: %v", stepErr)
 	}
 	e.waitFor("input to reach the session", 15*time.Second, func() bool {
 		data, _ := os.ReadFile(e.agentLog)
 		return strings.Contains(string(data), "input 0001 hello-session")
 	})
 	e.waitFor("the session's own scrollback", 15*time.Second, func() bool {
-		sb, err := e.agents.GetScrollback(e.ctx(), &pb.ScrollbackRequest{ProjectId: id, SessionId: sess.SessionId, Limit: 200})
-		return err == nil && strings.Contains(strings.Join(sb.Lines, "\n"), "SESSION-READY")
+		sb, stepErr := e.agents.GetScrollback(e.ctx(), &pb.ScrollbackRequest{ProjectId: id, SessionId: sess.SessionId, Limit: 200})
+		return stepErr == nil && strings.Contains(strings.Join(sb.Lines, "\n"), "SESSION-READY")
 	})
 	chatSB, _ := e.agents.GetScrollback(e.ctx(), &pb.ScrollbackRequest{ProjectId: id, Limit: 200})
 	if strings.Contains(strings.Join(chatSB.GetLines(), "\n"), "SESSION-READY") {
@@ -536,17 +536,17 @@ func TestE2EHandStartedSessionLifecycle(t *testing.T) {
 	}
 
 	// A session task is not queue work: run-all must not pick it up.
-	if _, err := e.agents.StartAgent(e.ctx(), &pb.StartAgentRequest{ProjectId: id, Mode: "start-all"}); err == nil ||
-		!strings.Contains(err.Error(), "no ready tasks") {
-		t.Errorf("run-all treated the session as queue work: err=%v", err)
+	if _, stepErr := e.agents.StartAgent(e.ctx(), &pb.StartAgentRequest{ProjectId: id, Mode: "start-all"}); stepErr == nil ||
+		!strings.Contains(stepErr.Error(), "no ready tasks") {
+		t.Errorf("run-all treated the session as queue work: err=%v", stepErr)
 	}
-	if _, err := e.agents.StartAgent(e.ctx(), &pb.StartAgentRequest{ProjectId: id, Mode: "task", TaskNumber: sess.TaskNumber}); err == nil {
+	if _, stepErr := e.agents.StartAgent(e.ctx(), &pb.StartAgentRequest{ProjectId: id, Mode: "task", TaskNumber: sess.TaskNumber}); stepErr == nil {
 		t.Errorf("running a session through task mode was allowed")
 	}
 
 	// Stop: the work is kept and the session waits for a finish choice.
-	if _, err := e.sessions.StopSession(e.ctx(), &pb.SessionRef{ProjectId: id, SessionId: sess.SessionId}); err != nil {
-		t.Fatalf("StopSession: %v", err)
+	if _, stepErr := e.sessions.StopSession(e.ctx(), &pb.SessionRef{ProjectId: id, SessionId: sess.SessionId}); stepErr != nil {
+		t.Fatalf("StopSession: %v", stepErr)
 	}
 	e.waitFor("session to be ready to finish", 20*time.Second, func() bool {
 		for _, s := range e.sessionsOf(id) {

@@ -187,8 +187,8 @@ func TestManagedWorkspaceIsRecordedAndStable(t *testing.T) {
 
 	// Renaming the task later must not move its branch.
 	fresh.Title = "Something else entirely"
-	if err := config.SaveTask(dir, fresh); err != nil {
-		t.Fatal(err)
+	if stepErr := config.SaveTask(dir, fresh); stepErr != nil {
+		t.Fatal(stepErr)
 	}
 	again, created2, err := PrepareWorkspace(dir, p, fresh)
 	if err != nil || created2 {
@@ -465,7 +465,7 @@ func TestFinishPRUsesForkAndUpstreamSettings(t *testing.T) {
 		t.Errorf("PR options = %+v", o)
 	}
 	if !o.DraftDefault {
-		t.Errorf("pr_draft not honoured")
+		t.Errorf("pr_draft not honored")
 	}
 	if o.Title != "Add login" {
 		t.Errorf("title = %q, want the plain task title", o.Title)

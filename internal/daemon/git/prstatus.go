@@ -102,7 +102,7 @@ type ghCheckRuns struct {
 	CheckRuns []struct {
 		Name       string `json:"name"`
 		Status     string `json:"status"`     // queued | in_progress | completed
-		Conclusion string `json:"conclusion"` // success | failure | neutral | cancelled | skipped | timed_out | action_required
+		Conclusion string `json:"conclusion"` // success | failure | neutral | canceled | skipped | timed_out | action_required
 		HTMLURL    string `json:"html_url"`
 		Output     struct {
 			Title   string `json:"title"`
@@ -178,7 +178,7 @@ func GetPRStatus(ctx context.Context, projectPath string, ref PRRef) (*PRStatus,
 					continue
 				}
 				switch r.Conclusion {
-				case "failure", "timed_out", "cancelled", "action_required", "startup_failure":
+				case "failure", "timed_out", "canceled", "action_required", "startup_failure":
 					st.FailedChecks = append(st.FailedChecks, FailedCheck{
 						Name: r.Name, Summary: firstNonEmpty(r.Output.Title, r.Output.Summary, r.Conclusion), URL: r.HTMLURL,
 					})
@@ -268,7 +268,7 @@ func summariseReviews(reviews []ghReview) (string, []ReviewNote) {
 	if summary == PRReviewNone && approved {
 		summary = PRReviewApproved
 	}
-	var notes []ReviewNote
+	var notes []ReviewNote //nolint:prealloc // stays nil when no review left a note
 	for _, login := range order {
 		r := latest[login]
 		if r.State == "DISMISSED" || (strings.TrimSpace(r.Body) == "" && r.State != "CHANGES_REQUESTED") {

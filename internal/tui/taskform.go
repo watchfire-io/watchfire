@@ -150,7 +150,7 @@ func (tf *TaskForm) PreFill(taskNumber int32, title, prompt, criteria, status, a
 }
 
 // EnableFinish turns on the v11 "Finish" selector. projectFinish is the
-// project's configured finish action ("" = legacy behaviour), shown in the
+// project's configured finish action ("" = legacy behavior), shown in the
 // "Project default (…)" entry; current is the task's own override.
 func (tf *TaskForm) EnableFinish(projectFinish, current string) {
 	tf.finishEnabled = true

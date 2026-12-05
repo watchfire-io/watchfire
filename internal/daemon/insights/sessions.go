@@ -160,7 +160,8 @@ func newSessionTally() *sessionTally {
 // per-project figure.
 func (t *sessionTally) add(runs []SessionRun, windowStart, windowEnd time.Time) SessionTotals {
 	var own SessionTotals
-	for _, r := range runs {
+	for i := range runs {
+		r := &runs[i]
 		at := r.when()
 		if !inWindow(at, windowStart, windowEnd) {
 			continue

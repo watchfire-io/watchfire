@@ -7,6 +7,7 @@
 // /screen and the approval prompts still follow the project's MAIN agent
 // (the primary slot) only, so a session started here is driven from the
 // GUI, TUI or CLI.
+
 package telegram
 
 import (
@@ -87,11 +88,11 @@ func (b *Bridge) cmdSessions(ctx context.Context, chatID int64) {
 // automated, each row with its state, workspace and agent.
 func sessionsHTML(sessions []SessionInfo) string {
 	var interactive, automated []SessionInfo
-	for _, s := range sessions {
-		if s.Interactive {
-			interactive = append(interactive, s)
+	for i := range sessions {
+		if sessions[i].Interactive {
+			interactive = append(interactive, sessions[i])
 		} else {
-			automated = append(automated, s)
+			automated = append(automated, sessions[i])
 		}
 	}
 	lines := []string{"<b>Sessions</b>"}
@@ -101,8 +102,8 @@ func sessionsHTML(sessions []SessionInfo) string {
 			lines = append(lines, "<i>"+empty+"</i>")
 			return
 		}
-		for _, s := range rows {
-			lines = append(lines, sessionRowHTML(s))
+		for i := range rows {
+			lines = append(lines, sessionRowHTML(rows[i]))
 		}
 	}
 	group("Interactive", "None — /session &lt;prompt&gt; starts one.", interactive)

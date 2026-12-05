@@ -127,7 +127,7 @@ func (m *Model) startSelectedTask() tea.Cmd {
 // instead of replacing the running agent. That only ever happens for a
 // project that opted into the v11 workflow (a non-empty finish action) and
 // whose primary agent is working on something other than chat; a legacy project — and any project on an
-// older daemon — keeps the replace behaviour exactly.
+// older daemon — keeps the replace behavior exactly.
 func (m *Model) startTaskAlongside() bool {
 	if !m.v11() || m.workflowFinishAction() == "" {
 		return false
@@ -210,7 +210,7 @@ func (m *Model) confirmDeleteLog() tea.Cmd {
 }
 
 // moveTaskUp / moveTaskDown swap the focused active task with its
-// in-bounds same-status neighbour and dispatch a TaskService.ReorderTasks
+// in-bounds same-status neighbor and dispatch a TaskService.ReorderTasks
 // RPC with the full new ordering. Local state mutates optimistically so
 // the cursor stays glued to the moved row across repeated presses; on
 // RPC failure the previous order is restored from preReorderTasks and
@@ -289,7 +289,7 @@ func activeTasksInDisplayOrder(tasks []*pb.Task) []*pb.Task {
 }
 
 // reorderActiveTasks returns the active list with `idx` swapped against
-// its same-status neighbour in `direction`. Returns (nil, false) when
+// its same-status neighbor in `direction`. Returns (nil, false) when
 // the swap is out of bounds or would cross a status section — both
 // shapes need to be silent no-ops at the call site (no toast, no flash)
 // so the caller can hold Shift+↑/↓ at a boundary without churn.
@@ -297,21 +297,21 @@ func reorderActiveTasks(active []*pb.Task, idx, direction int) ([]*pb.Task, bool
 	if idx < 0 || idx >= len(active) {
 		return nil, false
 	}
-	neighbour := idx + direction
+	neighbor := idx + direction
 	// v11 — hand-started session tasks are not shown in the task groups,
 	// so a swap steps over them to the next visible row.
-	for neighbour >= 0 && neighbour < len(active) && isSessionTask(active[neighbour]) {
-		neighbour += direction
+	for neighbor >= 0 && neighbor < len(active) && isSessionTask(active[neighbor]) {
+		neighbor += direction
 	}
-	if neighbour < 0 || neighbour >= len(active) {
+	if neighbor < 0 || neighbor >= len(active) {
 		return nil, false
 	}
-	if active[idx].Status != active[neighbour].Status {
+	if active[idx].Status != active[neighbor].Status {
 		return nil, false
 	}
 	out := make([]*pb.Task, len(active))
 	copy(out, active)
-	out[idx], out[neighbour] = out[neighbour], out[idx]
+	out[idx], out[neighbor] = out[neighbor], out[idx]
 	return out, true
 }
 

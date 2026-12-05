@@ -94,7 +94,7 @@ type CommandOpts struct {
 	InitialPrompt string
 	ExtraArgs     []string
 	// ResumeSessionID continues an earlier conversation instead of starting
-	// a new one. Only backends that implement Resumer honour it.
+	// a new one. Only backends that implement Resumer honor it.
 	ResumeSessionID string
 }
 

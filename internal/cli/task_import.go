@@ -77,8 +77,8 @@ func runTaskImport(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := models.ValidateFinishAction(importFinish, true); err != nil {
-		return err
+	if stepErr := models.ValidateFinishAction(importFinish, true); stepErr != nil {
+		return stepErr
 	}
 	numbers, err := parseIssueNumbers(args)
 	if err != nil {
@@ -89,16 +89,16 @@ func runTaskImport(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to load project configuration")
 	}
 
-	if err := EnsureDaemon(); err != nil {
-		return err
+	if stepErr := EnsureDaemon(); stepErr != nil {
+		return stepErr
 	}
 	conn, err := ConnectDaemon()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	if err := requireAPILevel(conn, minSessionAPILevel); err != nil {
-		return err
+	if stepErr := requireAPILevel(conn, minSessionAPILevel); stepErr != nil {
+		return stepErr
 	}
 	client := pb.NewTaskServiceClient(conn)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -192,7 +192,7 @@ func runTaskImport(cmd *cobra.Command, args []string) error {
 
 // parseIssueNumbers accepts "412", "#412" and full issue URLs.
 func parseIssueNumbers(args []string) ([]int32, error) {
-	var out []int32
+	out := make([]int32, 0, len(args))
 	for _, a := range args {
 		raw := strings.TrimSpace(a)
 		if i := strings.LastIndex(raw, "/issues/"); i >= 0 {

@@ -306,7 +306,7 @@ func NewSessionList() *TaskList {
 // SetHistory replaces the History rows, keeping the selection on its row.
 func (tl *TaskList) SetHistory(history []*conversation) {
 	selSession := tl.SelectedSession()
-	selHistory := tl.SelectedConversation()
+	selHistory := tl.selectedConversation()
 	tl.history = history
 	tl.rebuild()
 	switch {
@@ -331,8 +331,8 @@ func (tl *TaskList) SetHistory(history []*conversation) {
 	tl.ensureVisible()
 }
 
-// SelectedConversation returns the History row under the cursor, or nil.
-func (tl *TaskList) SelectedConversation() *conversation {
+// selectedConversation returns the History row under the cursor, or nil.
+func (tl *TaskList) selectedConversation() *conversation {
 	items := tl.activeItems()
 	if tl.cursor < 0 || tl.cursor >= len(items) {
 		return nil
@@ -453,7 +453,7 @@ func (m *Model) handleSessionListKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
-	if c := m.sessList().SelectedConversation(); c != nil {
+	if c := m.sessList().selectedConversation(); c != nil {
 		switch {
 		case key.Matches(msg, taskListKeys.Enter):
 			// Read it in the right panel; Esc there comes back.
@@ -518,7 +518,7 @@ func (m *Model) sessionTabHints() []hint {
 	if s := m.sessList().SelectedSession(); s != nil && m.v11() {
 		return sessionRowHints(s, m.attachedSessionID != "")
 	}
-	if c := m.sessList().SelectedConversation(); c != nil {
+	if c := m.sessList().selectedConversation(); c != nil {
 		hints := []hint{{"Enter", "read"}}
 		if m.v11() && conversationCanResume(c) {
 			hints = append(hints, hint{"r", "resume"})

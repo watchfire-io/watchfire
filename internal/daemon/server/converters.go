@@ -1,8 +1,9 @@
 package server
 
 import (
-	gitpkg "github.com/watchfire-io/watchfire/internal/daemon/git"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	gitpkg "github.com/watchfire-io/watchfire/internal/daemon/git"
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/project"

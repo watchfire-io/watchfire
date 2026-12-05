@@ -43,7 +43,7 @@ type CreateOptions struct {
 }
 
 // Workflow carries the v11 workflow settings of a project (finish action,
-// branch and worktree naming, PR target). The zero value is "v10 behaviour".
+// branch and worktree naming, PR target). The zero value is "v10 behavior".
 type Workflow struct {
 	FinishAction   string
 	PRDraft        bool
@@ -628,8 +628,8 @@ func addToGitExclude(projectPath string) error {
 		gitDir = filepath.Join(projectPath, gitDir)
 	}
 	infoDir := filepath.Join(gitDir, "info")
-	if err := os.MkdirAll(infoDir, 0o755); err != nil {
-		return fmt.Errorf("failed to create %s: %w", infoDir, err)
+	if stepErr := os.MkdirAll(infoDir, 0o755); stepErr != nil {
+		return fmt.Errorf("failed to create %s: %w", infoDir, stepErr)
 	}
 	excludePath := filepath.Join(infoDir, "exclude")
 	content, _ := os.ReadFile(excludePath)

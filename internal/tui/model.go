@@ -169,7 +169,7 @@ type Model struct {
 	attachSeq       int
 
 	// attachedSessionID is the session the right-panel terminal follows;
-	// "" is the project's primary agent (the v10 behaviour). agentStatus
+	// "" is the project's primary agent (the v10 behavior). agentStatus
 	// above always describes the PRIMARY agent, whatever is attached.
 	attachedSessionID string
 	// streamGen is bumped whenever the terminal switches target; output

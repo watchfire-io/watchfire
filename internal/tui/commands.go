@@ -186,7 +186,7 @@ func subscribeRawOutputCmd(ctx context.Context, conn *grpc.ClientConn, projectID
 			for {
 				chunk, err := stream.Recv()
 				if err != nil {
-					// A stream this client cancelled on purpose (session
+					// A stream this client canceled on purpose (session
 					// switch, reconnect, quit) also ends with Canceled —
 					// that is not a lost daemon.
 					if ctx.Err() != nil {

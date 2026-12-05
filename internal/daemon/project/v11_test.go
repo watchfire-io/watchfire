@@ -142,7 +142,7 @@ func TestUpdateProjectWorkflowValidation(t *testing.T) {
 	if p.FinishAction != models.FinishPR || p.MaxParallel != 3 {
 		t.Errorf("unrelated update cleared the workflow: %+v", p)
 	}
-	// …and an empty block returns the project to v10 behaviour.
+	// …and an empty block returns the project to v10 behavior.
 	if _, err := mgr.UpdateProject(UpdateOptions{ProjectID: id, Workflow: &Workflow{}}); err != nil {
 		t.Fatal(err)
 	}

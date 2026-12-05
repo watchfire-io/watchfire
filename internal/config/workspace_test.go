@@ -91,8 +91,8 @@ func TestTaskWorkspaceFallsBackToLegacy(t *testing.T) {
 	if err := SaveTask(dir, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if ws := TaskWorkspace(dir, 5); ws.Branch != "watchfire/0005" || ws.Managed {
-		t.Errorf("legacy task → %+v", ws)
+	if legacy := TaskWorkspace(dir, 5); legacy.Branch != "watchfire/0005" || legacy.Managed {
+		t.Errorf("legacy task → %+v", legacy)
 	}
 
 	managed := models.NewTask("bbbbbbbb", 6, "t", "p")

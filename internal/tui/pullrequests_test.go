@@ -47,7 +47,7 @@ func TestPRBadgeText(t *testing.T) {
 		if badge.Attention != c.attn {
 			t.Errorf("%s: attention = %v, want %v", c.name, badge.Attention, c.attn)
 		}
-		// Colours add nothing to, and take nothing from, the text.
+		// Colors add nothing to, and take nothing from, the text.
 		if got := stripANSI(badge.Render()); got != c.want {
 			t.Errorf("%s: rendered text = %q, want %q", c.name, got, c.want)
 		}

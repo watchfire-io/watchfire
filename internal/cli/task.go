@@ -404,7 +404,7 @@ func taskAnnotations(t *models.Task) string {
 	return styleHint.Render("  (" + strings.Join(parts, "; ") + ")")
 }
 
-// prStatusWords summarises a tracked pull request: "open, checks failing,
+// prStatusWords summarizes a tracked pull request: "open, checks failing,
 // changes requested". Empty until the daemon has read the PR once.
 func prStatusWords(t *models.Task) string {
 	var w []string

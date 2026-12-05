@@ -75,7 +75,7 @@ settings named and leaves the rest alone:
   watchfire workflow --setup "yarn kbn bootstrap" --max-parallel 3
 
 --reset clears every workflow setting, returning the project to the
-auto-merge / auto-delete behaviour configured with 'watchfire configure'.
+auto-merge / auto-delete behavior configured with 'watchfire configure'.
 
 Finish actions:
   ask            keep branch and worktree and wait for 'watchfire session finish'
@@ -89,7 +89,7 @@ Finish actions:
 
 func init() {
 	workflowCmdFlags.register(workflowCmd)
-	workflowCmd.Flags().BoolVar(&workflowReset, "reset", false, "Clear every workflow setting (back to v10 behaviour)")
+	workflowCmd.Flags().BoolVar(&workflowReset, "reset", false, "Clear every workflow setting (back to v10 behavior)")
 	workflowCmd.SilenceUsage = true
 	rootCmd.AddCommand(workflowCmd)
 }

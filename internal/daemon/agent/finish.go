@@ -15,7 +15,7 @@ import (
 	"github.com/watchfire-io/watchfire/internal/models"
 )
 
-// projectLocks serialises completion work (merge, push, PR, worktree
+// projectLocks serializes completion work (merge, push, PR, worktree
 // removal) per project. v10 never needed it — one agent per project meant
 // one completion at a time. With several sessions per project two can
 // finish together, and two concurrent `git merge` runs in one checkout

@@ -66,14 +66,14 @@ func PrepareWorkspace(projectPath string, proj *models.Project, t *models.Task) 
 	if !ws.Managed {
 		// v10 path, untouched: stale watchfire/<n> branch is deleted and
 		// recreated from HEAD.
-		if _, err := EnsureWorktree(projectPath, t.TaskNumber); err != nil {
-			return ws, false, err
+		if _, stepErr := EnsureWorktree(projectPath, t.TaskNumber); stepErr != nil {
+			return ws, false, stepErr
 		}
 		return ws, true, nil
 	}
 
-	if err := os.MkdirAll(filepath.Dir(ws.Path), 0o755); err != nil {
-		return ws, false, fmt.Errorf("failed to create worktrees directory: %w", err)
+	if stepErr := os.MkdirAll(filepath.Dir(ws.Path), 0o755); stepErr != nil {
+		return ws, false, fmt.Errorf("failed to create worktrees directory: %w", stepErr)
 	}
 	_ = gitRun(projectPath, "worktree", "prune")
 
@@ -132,7 +132,7 @@ func taskBaseRef(proj *models.Project, t *models.Task) string {
 
 // resolveBaseRef returns the ref new branches start from, fetching it first
 // when it names a remote branch ("upstream/main"). An empty result means
-// "whatever is checked out", the v10 behaviour.
+// "whatever is checked out", the v10 behavior.
 func resolveBaseRef(projectPath, base string) (string, error) {
 	if base == "" {
 		return "", nil
@@ -228,7 +228,7 @@ const setupMarkerName = "watchfire-setup-done"
 // PTY (and the sandbox), so a slow bootstrap is visible in the session's
 // terminal and never holds a daemon lock. A failing setup exits non-zero
 // before the agent starts; the worktree is kept so the next start retries.
-func wrapWithSetup(setupCommand, worktreePath, agentPath string, agentArgs []string) (string, []string) {
+func wrapWithSetup(setupCommand, worktreePath, agentPath string, agentArgs []string) (shell string, shellArgs []string) {
 	gitDir, err := gitOutputErr(worktreePath, "rev-parse", "--absolute-git-dir")
 	if err != nil || gitDir == "" {
 		gitDir = worktreePath

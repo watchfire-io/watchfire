@@ -64,7 +64,7 @@ type OpenPROptions struct {
 	CompletedAt        time.Time
 	GitHubHostname     string
 
-	// v11 — all optional; zero values reproduce the v7.0 behaviour above.
+	// v11 — all optional; zero values reproduce the v7.0 behavior above.
 	Branch      string // Branch to push; empty = watchfire/<n>
 	PushRemote  string // Remote to push to; empty = origin
 	BaseRepo    string // "owner/name" the PR targets; empty = the push remote's repo
@@ -133,8 +133,8 @@ func OpenPR(ctx context.Context, opts OpenPROptions) (*PRResult, error) {
 	if branch == "" {
 		branch = fmt.Sprintf("watchfire/%04d", opts.TaskNumber)
 	}
-	if err := PushBranch(ctx, opts.ProjectPath, remote, branch); err != nil {
-		return nil, fmt.Errorf("git push %s: %w", branch, err)
+	if stepErr := PushBranch(ctx, opts.ProjectPath, remote, branch); stepErr != nil {
+		return nil, fmt.Errorf("git push %s: %w", branch, stepErr)
 	}
 
 	body, err := RenderPRBody(opts)
