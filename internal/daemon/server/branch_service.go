@@ -66,6 +66,7 @@ func (s *branchService) MergeBranch(_ context.Context, req *pb.MergeBranchReques
 
 	if req.DeleteAfterMerge && merged {
 		_ = agent.RemoveWorkspace(projectPath, ws.Branch, ws.Path, agent.BranchDeleteForce)
+		agent.SettleRemovedWorkspace(projectPath, taskNum)
 	}
 
 	status := "unmerged"
@@ -86,7 +87,7 @@ func (s *branchService) DeleteBranch(_ context.Context, req *pb.BranchId) (*empt
 		return nil, err
 	}
 
-	_, ws := branchWorkspace(projectPath, req.BranchName)
+	taskNum, ws := branchWorkspace(projectPath, req.BranchName)
 	// `force=true` maps to `git branch -D` so unmerged branches still get
 	// removed; default is the safe `-d` which preserves work.
 	mode := agent.BranchDeleteSafe
@@ -96,6 +97,9 @@ func (s *branchService) DeleteBranch(_ context.Context, req *pb.BranchId) (*empt
 	if err := agent.RemoveWorkspace(projectPath, ws.Branch, ws.Path, mode); err != nil {
 		return nil, fmt.Errorf("failed to delete branch: %w", err)
 	}
+	// A task waiting for a finish choice on this branch has nothing left
+	// to finish — close it instead of stranding it in the Sessions list.
+	agent.SettleRemovedWorkspace(projectPath, taskNum)
 	return &emptypb.Empty{}, nil
 }
 
@@ -149,8 +153,9 @@ func (s *branchService) BulkDelete(_ context.Context, req *pb.BulkBranchRequest)
 	}
 
 	for _, branchName := range req.BranchNames {
-		_, ws := branchWorkspace(projectPath, branchName)
+		taskNum, ws := branchWorkspace(projectPath, branchName)
 		_ = agent.RemoveWorkspace(projectPath, ws.Branch, ws.Path, agent.BranchDeleteSafe)
+		agent.SettleRemovedWorkspace(projectPath, taskNum)
 	}
 	return &emptypb.Empty{}, nil
 }

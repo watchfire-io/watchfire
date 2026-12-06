@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -312,6 +313,50 @@ func emitFinishFailed(fns taskDoneFns, bus *notify.Bus, proj *models.Project, ta
 	}
 }
 
+// closeWorkspaceGone marks a task whose branch and worktree no longer
+// exist as done and finished with "discard" — what happened to its work.
+func closeWorkspaceGone(fns taskDoneFns, projectPath string, t *models.Task) {
+	if t.Status != models.TaskStatusDone {
+		t.MarkDone(true, "")
+	}
+	t.FinishState = models.FinishStateFinished
+	t.FinishedWith = models.FinishDiscard
+	t.FinishError = ""
+	t.MergeFailureReason = ""
+	t.UpdatedAt = time.Now().UTC()
+	if fns.SaveTask != nil {
+		if err := fns.SaveTask(projectPath, t); err != nil {
+			log.Printf("[finish] Failed to save task #%04d: %v", t.TaskNumber, err)
+		}
+	}
+}
+
+// SettleRemovedWorkspace closes a task that was waiting for a finish
+// choice once its branch and worktree have both been removed outside the
+// finish flow (the Worktrees tab). Without it the session would sit in
+// "waiting for your finish choice" with nothing left to finish. A task
+// that still has either is left alone.
+func SettleRemovedWorkspace(projectPath string, taskNumber int) {
+	if taskNumber <= 0 {
+		return
+	}
+	fns := defaultTaskDoneFns
+	unlock := lockProject(projectPath)
+	defer unlock()
+	t, err := fns.LoadTask(projectPath, taskNumber)
+	if err != nil || t == nil || t.FinishState == models.FinishStateFinished {
+		return
+	}
+	if t.FinishState != models.FinishStatePending && !(t.IsSession() && t.Status != models.TaskStatusDone) {
+		return
+	}
+	ws := config.WorkspaceOf(projectPath, t)
+	if _, statErr := os.Stat(ws.Path); statErr == nil || branchExists(projectPath, ws.Branch) {
+		return
+	}
+	closeWorkspaceGone(fns, projectPath, t)
+}
+
 // FinishTask applies a finish action a person chose for a task whose work
 // is waiting (finish action "ask", a hand-started session, or an earlier
 // finish that fell back). It marks an unfinished session done first.
@@ -343,7 +388,14 @@ func finishTaskWith(fns taskDoneFns, projectPath string, taskNumber int, action 
 	}
 	ws := config.WorkspaceOf(projectPath, t)
 	if _, statErr := os.Stat(ws.Path); statErr != nil && !branchExists(projectPath, ws.Branch) {
-		return nil, fmt.Errorf("task #%04d has no branch or worktree left to finish", taskNumber)
+		// The work was removed outside the finish flow (the Worktrees tab,
+		// `git branch -D`, …). Nothing is left to publish or merge, but the
+		// task must still be closable: Discard is always a way out.
+		if action != models.FinishDiscard {
+			return nil, fmt.Errorf("task #%04d has no branch or worktree left (it was deleted) — choose Discard to close it", taskNumber)
+		}
+		closeWorkspaceGone(fns, projectPath, t)
+		return t, nil
 	}
 
 	if t.Status != models.TaskStatusDone {

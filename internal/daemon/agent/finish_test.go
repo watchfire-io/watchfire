@@ -855,3 +855,56 @@ func TestRestoreTaskBookkeepingAfterAgentRewritesTaskFile(t *testing.T) {
 		t.Errorf("nil guard restored something")
 	}
 }
+
+// A pending task whose branch and worktree were deleted outside the finish
+// flow (the Worktrees tab) must still be closable: Discard closes it, and
+// every other action explains why it cannot run.
+func TestFinishTaskWithDeletedWorkspaceCanBeDiscarded(t *testing.T) {
+	dir, _, _, ws := prepared(t, models.FinishAsk, nil)
+	rec := &recorder{}
+	handleTaskDoneWith(rec.fns(), dir, 1, ws.Path, nil) // → pending
+	if err := RemoveWorkspace(dir, ws.Branch, ws.Path, BranchDeleteForce); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := finishTaskWith(rec.fns(), dir, 1, models.FinishMerge, nil); err == nil ||
+		!strings.Contains(err.Error(), "Discard") {
+		t.Errorf("merge on a deleted workspace: err = %v, want a pointer to Discard", err)
+	}
+	got, err := finishTaskWith(rec.fns(), dir, 1, models.FinishDiscard, nil)
+	if err != nil {
+		t.Fatalf("discard: %v", err)
+	}
+	if got.FinishState != models.FinishStateFinished || got.FinishedWith != models.FinishDiscard ||
+		got.Status != models.TaskStatusDone {
+		t.Errorf("task not closed: %+v", got)
+	}
+}
+
+func TestSettleRemovedWorkspaceClosesAnUnfinishedSession(t *testing.T) {
+	dir, p := newRepo(t, nil)
+	task := newTask(t, dir, 1, "Poke at the parser", func(tk *models.Task) { tk.Kind = models.TaskKindSession })
+	ws, _, err := PrepareWorkspace(dir, p, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitIn(t, ws.Path, "p.txt", "p\n")
+
+	// Only the worktree gone: the branch still holds work, nothing changes.
+	if err := RemoveWorkspace(dir, ws.Branch, ws.Path, BranchKeep); err != nil {
+		t.Fatal(err)
+	}
+	SettleRemovedWorkspace(dir, 1)
+	if got, _ := config.LoadTask(dir, 1); got.FinishState == models.FinishStateFinished {
+		t.Fatalf("closed a task whose branch still exists")
+	}
+
+	if err := RemoveWorkspace(dir, ws.Branch, ws.Path, BranchDeleteForce); err != nil {
+		t.Fatal(err)
+	}
+	SettleRemovedWorkspace(dir, 1)
+	got, _ := config.LoadTask(dir, 1)
+	if got.FinishState != models.FinishStateFinished || got.Status != models.TaskStatusDone {
+		t.Errorf("session not closed after its workspace was deleted: %+v", got)
+	}
+}
