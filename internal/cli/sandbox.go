@@ -53,12 +53,12 @@ func runSandbox(_ *cobra.Command, args []string) error {
 			if v == "global" || v == "inherit" {
 				return fmt.Errorf("the global setting is on or off")
 			}
-			if err := models.ValidateGlobalSandbox(v); err != nil {
-				return err
+			if verr := models.ValidateGlobalSandbox(v); verr != nil {
+				return verr
 			}
 			settings.Defaults.DefaultSandbox = models.NormalizeGlobalSandbox(v)
-			if err := config.SaveSettings(settings); err != nil {
-				return fmt.Errorf("failed to save settings: %w", err)
+			if serr := config.SaveSettings(settings); serr != nil {
+				return fmt.Errorf("failed to save settings: %w", serr)
 			}
 			global = settings.Defaults.DefaultSandbox
 			fmt.Println(styleSuccess.Render("Global sandbox setting updated."))
@@ -79,9 +79,9 @@ func runSandbox(_ *cobra.Command, args []string) error {
 	if len(args) == 1 {
 		v := args[0]
 		mgr := project.NewManager()
-		pwe, err := mgr.UpdateProject(project.UpdateOptions{ProjectID: p.ProjectID, Sandbox: &v})
-		if err != nil {
-			return err
+		pwe, uerr := mgr.UpdateProject(project.UpdateOptions{ProjectID: p.ProjectID, Sandbox: &v})
+		if uerr != nil {
+			return uerr
 		}
 		p = pwe.Project
 		fmt.Println(styleSuccess.Render("Project sandbox setting updated."))

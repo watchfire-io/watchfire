@@ -20,8 +20,8 @@ import (
 //   - "none"          — never sandboxed.
 //   - a backend name  — always sandboxed with that backend.
 //
-// Legacy spellings are normalised: "off" → "none" (the TUI wrote it before
-// v11.1, and the daemon did not recognise it), "sandbox-exec" → follow the
+// Legacy spellings are normalized: "off" → "none" (the TUI wrote it before
+// v11.1, and the daemon did not recognize it), "sandbox-exec" → follow the
 // global default (it was skipped the same way before v11.1).
 const (
 	SandboxSettingAuto = "auto" // project: follow global; global: sandboxed
@@ -81,7 +81,7 @@ func SandboxEnabled(resolved string) bool {
 	return NormalizeGlobalSandbox(resolved) != SandboxSettingNone
 }
 
-// ValidateGlobalSandbox rejects a global default the daemon cannot honour.
+// ValidateGlobalSandbox rejects a global default the daemon cannot honor.
 func ValidateGlobalSandbox(v string) error {
 	s := NormalizeGlobalSandbox(v)
 	if s == "" || s == SandboxSettingAuto || s == SandboxSettingNone || sandboxBackends[s] {
@@ -90,7 +90,7 @@ func ValidateGlobalSandbox(v string) error {
 	return fmt.Errorf("invalid sandbox %q (want auto, none, seatbelt, landlock or bwrap)", v)
 }
 
-// ValidateProjectSandbox rejects a project value the daemon cannot honour.
+// ValidateProjectSandbox rejects a project value the daemon cannot honor.
 func ValidateProjectSandbox(v string) error {
 	if NormalizeProjectSandbox(v) == "" {
 		return nil
