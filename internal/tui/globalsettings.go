@@ -175,6 +175,11 @@ type GlobalSettingsForm struct {
 	// settings.yaml under defaults.terminal_shell.
 	terminalShell string
 
+	// sandboxOn is the global sandbox default (v11.1): on = agents run
+	// sandboxed unless their project turns it off; off = no sandbox unless
+	// the project turns it on. Persisted under defaults.default_sandbox.
+	sandboxOn bool
+
 	notify notifyState
 
 	// cursor is the row index in the global row table (the same indexing
@@ -275,7 +280,9 @@ func (g *GlobalSettingsForm) Load(s *pb.Settings) {
 	}
 	g.defaultIndex = 0
 	g.terminalShell = ""
+	g.sandboxOn = true
 	if s != nil && s.Defaults != nil {
+		g.sandboxOn = models.SandboxEnabled(models.ResolveSandbox("", "", s.Defaults.DefaultSandbox))
 		for i, o := range g.defaultOptions {
 			if o.Value == s.Defaults.DefaultAgent {
 				g.defaultIndex = i
@@ -386,7 +393,7 @@ func (g *GlobalSettingsForm) rowsForCategory(c settingsCategoryID) []int {
 		}
 		return out
 	case catDefaults:
-		return []int{g.defaultCursor(), g.terminalCursor()}
+		return []int{g.defaultCursor(), g.terminalCursor(), g.sandboxCursor()}
 	case catNotifications:
 		out := make([]int, int(notifyRowCount))
 		base := g.notifyCursorBase()
@@ -405,7 +412,7 @@ func (g *GlobalSettingsForm) categoryForRow(row int) settingsCategoryID {
 	if row >= 0 && row < len(g.agentRows) {
 		return catAgentPaths
 	}
-	if row == g.defaultCursor() || row == g.terminalCursor() {
+	if row == g.defaultCursor() || row == g.terminalCursor() || row == g.sandboxCursor() {
 		return catDefaults
 	}
 	if row >= g.notifyCursorBase() && row < g.notifyCursorBase()+int(notifyRowCount) {
@@ -443,7 +450,7 @@ func (g *GlobalSettingsForm) categoryListCursor(c settingsCategoryID) int {
 }
 
 func (g *GlobalSettingsForm) rowCount() int {
-	return len(g.agentRows) + 2 + int(notifyRowCount)
+	return len(g.agentRows) + 3 + int(notifyRowCount)
 }
 
 // defaultCursor is the index of the global-default row.
@@ -452,8 +459,11 @@ func (g *GlobalSettingsForm) defaultCursor() int { return len(g.agentRows) }
 // terminalCursor is the index of the terminal-shell row.
 func (g *GlobalSettingsForm) terminalCursor() int { return len(g.agentRows) + 1 }
 
+// sandboxCursor is the index of the global sandbox row (v11.1).
+func (g *GlobalSettingsForm) sandboxCursor() int { return len(g.agentRows) + 2 }
+
 // notifyCursorBase is the index of the first notification row.
-func (g *GlobalSettingsForm) notifyCursorBase() int { return len(g.agentRows) + 2 }
+func (g *GlobalSettingsForm) notifyCursorBase() int { return len(g.agentRows) + 3 }
 
 // notifyRowAtCursor returns which notification row the cursor is on, or -1
 // if the cursor is not on a notification row.
@@ -733,6 +743,19 @@ func (g *GlobalSettingsForm) CycleDefault() (changed bool, newValue string) {
 	return true, g.defaultOptions[g.defaultIndex].Value
 }
 
+// ToggleSandbox flips the global sandbox default when the cursor is on its
+// row. Returns (changed, newValue) with newValue "auto" or "none".
+func (g *GlobalSettingsForm) ToggleSandbox() (changed bool, newValue string) {
+	if g.editing || g.searchOpen || g.pane != paneFields || g.cursor != g.sandboxCursor() {
+		return false, ""
+	}
+	g.sandboxOn = !g.sandboxOn
+	if g.sandboxOn {
+		return true, models.SandboxSettingAuto
+	}
+	return true, models.SandboxSettingNone
+}
+
 // ToggleNotify flips the boolean notify row under the cursor (master toggle,
 // per-event, sound master, per-sound-event, quiet-hours-enabled). Returns
 // true when the cursor was on a toggle-able row and the state changed.
@@ -893,6 +916,11 @@ func (g *GlobalSettingsForm) searchIndex() []settingsSearchEntry {
 		Category: catDefaults, FieldID: "terminal-shell", Label: "Terminal shell",
 		Keywords: []string{"shell", "bash", "zsh", "fish"},
 		rowIndex: g.terminalCursor(),
+	})
+	out = append(out, settingsSearchEntry{
+		Category: catDefaults, FieldID: "sandbox", Label: "Sandbox agents",
+		Keywords: []string{"sandbox", "seatbelt", "landlock", "bwrap", "isolation", "security"},
+		rowIndex: g.sandboxCursor(),
 	})
 
 	// Agent Paths — one entry per backend.
@@ -1196,7 +1224,17 @@ func (g *GlobalSettingsForm) renderDefaultsRows() []string {
 	if g.cursor == g.terminalCursor() && g.pane == paneFields && !g.searchOpen {
 		tline = settingsCursorStyle.Render(tline)
 	}
-	return []string{dline, tline}
+	// Global sandbox default (v11.1).
+	slabel := labelStyle.Render("Sandbox:")
+	sval := "On — projects set to Global default run sandboxed"
+	if !g.sandboxOn {
+		sval = "Off — projects set to Global default run unsandboxed"
+	}
+	sline := "  " + slabel + " " + settingsValueStyle.Render(sval)
+	if g.cursor == g.sandboxCursor() && g.pane == paneFields && !g.searchOpen {
+		sline = settingsCursorStyle.Render(sline)
+	}
+	return []string{dline, tline, sline}
 }
 
 func (g *GlobalSettingsForm) renderNotificationsRows() []string {

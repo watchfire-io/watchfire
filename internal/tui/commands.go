@@ -804,6 +804,30 @@ func updateGlobalSettingsCmd(conn *grpc.ClientConn, defaultAgent *string, agents
 	}
 }
 
+// updateGlobalSandboxCmd sets the global sandbox default (v11.1): "auto"
+// (sandboxed) or "none". The other defaults are re-sent unchanged.
+func updateGlobalSandboxCmd(conn *grpc.ClientConn, value string) tea.Cmd {
+	return func() tea.Msg {
+		client := pb.NewSettingsServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cur, err := client.GetSettings(ctx, &emptypb.Empty{})
+		if err != nil {
+			return ErrorMsg{Err: fmt.Errorf("failed to load settings: %w", err)}
+		}
+		d := cur.Defaults
+		if d == nil {
+			d = &pb.DefaultsConfig{}
+		}
+		d.DefaultSandbox = value
+		settings, err := client.UpdateSettings(ctx, &pb.UpdateSettingsRequest{Defaults: d})
+		if err != nil {
+			return ErrorMsg{Err: fmt.Errorf("failed to save settings: %w", err)}
+		}
+		return SettingsSavedMsg{Settings: settings}
+	}
+}
+
 // getMcpClientStatusCmd fetches the MCP onboarding state of every known coding
 // agent harness plus the generic Custom snippet (v9.0 Firestorm). Errors are
 // carried on the message rather than routed through ErrorMsg so the MCP section

@@ -10,6 +10,8 @@ import { useProjectsStore } from '../../stores/projects-store'
 import { useAppStore } from '../../stores/app-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useSessionsSupported } from '../../stores/daemon-store'
+import { useSettingsStore } from '../../stores/settings-store'
+import { projectSandboxChoice, projectSandboxOptions } from '../../lib/sandbox'
 import { daemonErrorText, workflowFinishOptions } from '../../lib/finish-actions'
 import {
   BRANCH_TEMPLATE_HINT,
@@ -42,6 +44,13 @@ export function SettingsTab({ projectId, project }: Props) {
   const [autoStart, setAutoStart] = useState(project.autoStartTasks)
   const [muted, setMuted] = useState(project.notifications?.muted ?? false)
   const [defaultAgent, setDefaultAgent] = useState(project.defaultAgent)
+  const [sandbox, setSandbox] = useState(projectSandboxChoice(project.sandbox))
+  const globalSandbox = useSettingsStore((s) => s.settings?.defaults?.defaultSandbox)
+  const fetchSettings = useSettingsStore((s) => s.fetchSettings)
+  const settingsLoaded = useSettingsStore((s) => s.settings !== null)
+  useEffect(() => {
+    if (!settingsLoaded) void fetchSettings()
+  }, [settingsLoaded, fetchSettings])
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [agentsLoaded, setAgentsLoaded] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -80,6 +89,7 @@ export function SettingsTab({ projectId, project }: Props) {
     setAutoStart(project.autoStartTasks)
     setMuted(project.notifications?.muted ?? false)
     setDefaultAgent(project.defaultAgent)
+    setSandbox(projectSandboxChoice(project.sandbox))
   }, [project])
 
   useEffect(() => {
@@ -239,6 +249,23 @@ export function SettingsTab({ projectId, project }: Props) {
           }}
         />
       )}
+
+      <div>
+        <Select
+          label="Sandbox"
+          id="project-sandbox"
+          value={sandbox}
+          options={projectSandboxOptions(globalSandbox)}
+          onChange={(v) => {
+            setSandbox(v as typeof sandbox)
+            void save({ sandbox: v })
+          }}
+        />
+        <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
+          Whether this project&apos;s agents run inside the OS sandbox. The global
+          setting is in Settings → Defaults. Applies the next time an agent starts.
+        </p>
+      </div>
 
       <div className="space-y-4 pt-2">
         {/* v11 — a Workflow "When done" action overrides these two. They stay

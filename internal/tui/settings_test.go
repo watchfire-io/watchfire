@@ -167,8 +167,22 @@ func TestSandboxCycleRoundtrip(t *testing.T) {
 		}
 	}
 	f.pane = settingsPaneFields
-	if changed, _, val, _ := f.Toggle(); !changed || val != "sandbox-exec" {
-		t.Fatalf("expected sandbox cycle to advance to sandbox-exec, got changed=%v val=%v", changed, val)
+	// v11.1 — Global default → On → Off → Global default.
+	for _, want := range []string{"on", "none", "auto"} {
+		if changed, _, val, _ := f.Toggle(); !changed || val != want {
+			t.Fatalf("expected sandbox cycle to advance to %s, got changed=%v val=%v", want, changed, val)
+		}
+	}
+}
+
+// TestSandboxCycleIndexLegacy maps values written before v11.1 onto the
+// v11.1 options: "off" reads as Off, "sandbox-exec" as Global default.
+func TestSandboxCycleIndexLegacy(t *testing.T) {
+	opts := sandboxCycleOptions()
+	for in, want := range map[string]string{"off": "none", "none": "none", "sandbox-exec": "auto", "": "auto", "on": "on", "bwrap": "on"} {
+		if got := opts[sandboxCycleIndex(in)].Value; got != want {
+			t.Errorf("sandboxCycleIndex(%q) → %q, want %q", in, got, want)
+		}
 	}
 }
 

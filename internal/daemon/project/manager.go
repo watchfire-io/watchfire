@@ -345,7 +345,11 @@ func (m *Manager) UpdateProject(opts UpdateOptions) (ProjectWithEntry, error) {
 		p.Notifications = *opts.Notifications
 	}
 	if opts.Sandbox != nil {
-		p.Sandbox = *opts.Sandbox
+		// v11.1 — "auto" follows the global default; "on" / "none" override it.
+		if err := models.ValidateProjectSandbox(*opts.Sandbox); err != nil {
+			return ProjectWithEntry{}, err
+		}
+		p.Sandbox = models.CanonicalProjectSandbox(*opts.Sandbox)
 	}
 	if opts.Status != nil {
 		p.Status = *opts.Status

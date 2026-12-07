@@ -1,5 +1,23 @@
 # Changelog
 
+## [11.1.0] Hearth
+
+Turn the sandbox off — for every project, or just for one. Until now the only way to run an agent unsandboxed was `--no-sandbox` on each run.
+
+### Added
+
+- **A global sandbox switch with per-project overrides.** Settings → Defaults → **Sandbox agents** (GUI), the Defaults page of the TUI's global settings, or `watchfire sandbox --global on|off` sets whether agents run sandboxed. Each project follows that setting unless its own **Sandbox** setting says otherwise: *Global setting* (the default), *On* (always sandboxed) or *Off* (never). Set it in the project's Settings tab, the TUI project settings, or with `watchfire sandbox on|off|global`. `--sandbox` / `--no-sandbox` still override a single run. Changes apply the next time an agent starts; a running agent keeps its sandbox.
+- **`watchfire sandbox`.** With no argument it prints the project's setting and what it resolves to.
+
+### Changed
+
+- **Existing projects now follow the global setting.** Every project stores `sandbox: auto`, which used to shadow the global default; it now means "follow the global setting". Nothing changes unless you turn the global setting off.
+- **Sandbox values are validated.** The daemon refuses a project or global sandbox value it does not know, instead of quietly falling back to the platform sandbox.
+
+### Fixed
+
+- **"Off" in the TUI's project settings now turns the sandbox off.** It stored `off`, which the daemon did not recognise, so the agent still ran sandboxed. `off` is now read as `none`; the setting cycles through Global default, On and Off.
+
 ## [11.0.0] Hearth
 
 Major release: **sessions**. A project is no longer limited to one agent at a time — several can work side by side, each in its own worktree or in the project checkout, and you choose what happens to the work when it ends (open a pull request, push, merge, keep, discard). Watchfire then follows the pull requests it opened. Everything is additive: a project that sets none of the new workflow options behaves exactly as in v10.

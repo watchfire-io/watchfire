@@ -623,20 +623,18 @@ func (s *agentService) SubscribeAgentIssues(req *pb.SubscribeAgentIssuesRequest,
 }
 
 // resolveSandbox determines the sandbox backend to use.
-// Priority: CLI override > project setting > global default.
+// Priority: CLI override > project override > global default
+// (see models.ResolveSandbox; a project set to "auto" follows the global).
 func resolveSandbox(cliOverride string, proj *models.Project) string {
-	if cliOverride != "" {
-		return cliOverride
+	projectValue := ""
+	if proj != nil {
+		projectValue = proj.Sandbox
 	}
-	if proj != nil && proj.Sandbox != "" && proj.Sandbox != "sandbox-exec" {
-		return proj.Sandbox
+	global := ""
+	if settings, err := config.LoadSettings(); err == nil && settings != nil {
+		global = settings.Defaults.DefaultSandbox
 	}
-	// Load global settings for default
-	settings, err := config.LoadSettings()
-	if err == nil && settings != nil && settings.Defaults.DefaultSandbox != "" && settings.Defaults.DefaultSandbox != "sandbox-exec" {
-		return settings.Defaults.DefaultSandbox
-	}
-	return "auto"
+	return models.ResolveSandbox(cliOverride, projectValue, global)
 }
 
 func (s *agentService) ResumeAgent(_ context.Context, req *pb.ProjectId) (*pb.AgentStatus, error) {

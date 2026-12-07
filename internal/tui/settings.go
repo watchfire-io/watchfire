@@ -36,6 +36,7 @@ import (
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
+	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
@@ -1063,17 +1064,25 @@ func sectionLabel(id settingsSectionID) string {
 	return ""
 }
 
+// sandboxCycleOptions are the project-level sandbox choices (v11.1):
+// follow the global default, force it on, or turn it off for this project.
 func sandboxCycleOptions() []CycleOption {
 	return []CycleOption{
-		{Value: "auto", Display: "Auto"},
-		{Value: "sandbox-exec", Display: "sandbox-exec (macOS)"},
-		{Value: "off", Display: "Off"},
+		{Value: models.SandboxSettingAuto, Display: "Global default"},
+		{Value: models.SandboxSettingOn, Display: "On"},
+		{Value: models.SandboxSettingNone, Display: "Off"},
 	}
 }
 
+// sandboxCycleIndex maps a stored value (including legacy "off" and
+// "sandbox-exec", and backend names, which read as "On") onto an option.
 func sandboxCycleIndex(v string) int {
+	want := models.CanonicalProjectSandbox(v)
+	if want != models.SandboxSettingAuto && want != models.SandboxSettingNone {
+		want = models.SandboxSettingOn
+	}
 	for i, o := range sandboxCycleOptions() {
-		if o.Value == v {
+		if o.Value == want {
 			return i
 		}
 	}

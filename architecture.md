@@ -134,7 +134,7 @@ The `Backend` interface methods:
 | Aspect | Behavior |
 |--------|----------|
 | **Sandbox** | Cross-platform: macOS Seatbelt, Linux Landlock/bubblewrap |
-| **Backend selection** | `auto` (default): platform picks best. Configurable per-project or globally. CLI flag `--sandbox`/`--no-sandbox` |
+| **Backend selection** | `auto` (default): platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
 | **macOS backend** | `sandbox-exec -f <profile>` (Seatbelt) |
 | **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed |
 | **Profile storage** | Generated at runtime from `SandboxPolicy` struct |
@@ -143,8 +143,30 @@ The `Backend` interface methods:
 | **Security model** | Agent has free reign inside sandbox; sandbox limits blast radius |
 | **Write-allowed paths** | Base policy: project dir, temp dirs, package manager caches (`~/.npm`, `~/.yarn`, `~/.pnpm-store`, `~/.cache`), dev tool caches (`~/.cargo`, `~/go`, `~/.rustup`). macOS also: `~/Library/Caches/*`, `~/Library/Application Support`. Backend-contributed extras (e.g. `~/.claude` for Claude Code, per-session `CODEX_HOME` for Codex) are merged in via `Backend.SandboxExtras()` — they are **not** hardcoded in the sandbox layer |
 | **Denied paths (read+write)** | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.npmrc`. macOS also: `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Music`, `~/Movies`, `~/Pictures`. `.env` files, `.git/hooks` (Seatbelt only — regex patterns) |
-| **Settings** | Global: `settings.yaml` → `defaults.default_sandbox`. Per-project: `project.yaml` → `sandbox`. CLI: `--sandbox <backend>` / `--no-sandbox` |
+| **Settings** | Global: `settings.yaml` → `defaults.default_sandbox`. Per-project: `project.yaml` → `sandbox`. CLI: `--sandbox <backend>` / `--no-sandbox` per run, `watchfire sandbox` for the stored settings. See "Sandbox on/off: global default + project override (v11.1)" |
 | **Path preflight (v10, #17)** | `agent.CheckProjectPath(homeDir, path)` (`internal/daemon/agent/sandbox_preflight.go`) refuses project paths under a denied root with a typed, actionable `*PathDenial` message — per-platform `deniedProjectRoots()` is derived from the same slices the profiles render (`protectedUserDirs`, `credentialDenyDirs`) so preflight and policy cannot drift. Enforced at project registration (`project.Manager.CreateProject` — covers gRPC CreateProject/GUI wizard and `watchfire init`, which also fail-fasts before prompting) and at `agent.Manager.StartAgent` for pre-existing projects, where the refusal is recorded as a `sandbox_denied` preflight issue that rides `AgentStatus.issue` while no agent runs (no Process exists to stream it). Symlinks are resolved best-effort; policy itself is unchanged |
+
+#### Sandbox on/off: global default + project override (v11.1)
+
+The sandbox can be turned off — globally, or for one project — without passing `--no-sandbox` on every run. Resolution lives in one function, `models.ResolveSandbox(override, project, global)` (`internal/models/sandbox.go`), called by the daemon's `resolveSandbox` for every agent start (chat, task, Run All, wildfire, sessions, PR follow-ups). Chained and parallel tasks keep the backend their run was started with.
+
+| Layer | Field | Values | Meaning |
+|-------|-------|--------|---------|
+| Per run | `StartAgentRequest.sandbox` (`--sandbox` / `--no-sandbox`) | backend name, `none` | Wins over everything |
+| Project | `project.yaml` → `sandbox` | `auto` (default) / empty | **Follow the global setting** |
+| | | `on` | Always sandboxed (platform backend), whatever the global says |
+| | | `none` | Never sandboxed |
+| | | `seatbelt` / `landlock` / `bwrap` | Always sandboxed with that backend |
+| Global | `settings.yaml` → `defaults.default_sandbox` | `auto` (default) | Sandboxed, platform picks the backend |
+| | | `none` | Not sandboxed |
+| | | backend name | Sandboxed with that backend |
+
+- **Every existing project follows the global.** Projects created before v11.1 store `sandbox: auto`, which before v11.1 meant "platform backend" and always shadowed the global default; it now means "follow the global setting". With the global left at `auto` the result is identical.
+- **Legacy spellings are normalised.** `off` (written by the TUI before v11.1, and silently treated as "sandboxed" by the daemon) means `none`; `sandbox-exec` follows the global, as it did before. `project.Manager.UpdateProject` validates the value (`models.ValidateProjectSandbox`) and stores the canonical form (`auto` / `on` / `none` / backend); `SettingsService.UpdateSettings` validates and normalises `default_sandbox` (`auto` / `none` / backend).
+- **Changes apply to the next agent start.** A running agent keeps its sandbox.
+- **Unsandboxed runs skip the path preflight** (an explicit `none` has nothing denied to it).
+- **Surfaces.** GUI: Settings → Defaults → "Sandbox agents" toggle (global); project Settings tab → "Sandbox" select (Global setting (on|off) / On / Off). TUI: global settings → Defaults → Sandbox (space/enter toggles); project settings → Sandbox cycles Global default → On → Off. CLI: `watchfire sandbox [global|on|off]` for the project, `watchfire sandbox --global [on|off]` for the default; with no argument it prints the setting and what it resolves to.
+- **Older daemons.** `on` is not a backend name before v11.1; an older daemon falls through to the platform sandbox for it, so writing `on` can never disable the sandbox by accident.
 
 ### PTY & Terminal Emulation
 
@@ -483,6 +505,7 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 |---------|-------|-------------|
 | `watchfire define` | `def` | Edit project definition in $EDITOR |
 | `watchfire configure` | `config` | Configure project settings (interactive) |
+| `watchfire sandbox` | | v11.1: show or change whether agents run sandboxed — `on` / `off` / `global` for the project, `--global on|off` for the default. No argument = print the setting and what it resolves to |
 | `watchfire workflow` | | v11: show or change workflow settings — `--finish`, `--pr-draft`, `--base`, `--branch-template`, `--push-remote`, `--pr-base`, `--pr-base-branch`, `--worktree-root`, `--setup`, `--max-parallel`; `--reset` returns to v10 behaviour. No flags = print current settings |
 
 #### Task
@@ -1745,7 +1768,7 @@ name: "my-project"
 status: "active"                      # active | archived (future)
 color: "#22c55e"                      # Project color for GUI (hex)
 default_agent: "claude-code"
-sandbox: "auto"                         # "auto" | "seatbelt" | "landlock" | "bwrap" | "none"
+sandbox: "auto"                         # v11.1: "auto" (follow global) | "on" | "none" | "seatbelt" | "landlock" | "bwrap"
 auto_merge: true
 auto_delete_branch: true
 auto_start_tasks: true
@@ -1799,7 +1822,7 @@ defaults:
   auto_merge: true
   auto_delete_branch: true
   auto_start_tasks: true
-  default_sandbox: "auto"
+  default_sandbox: "auto"             # v11.1: "auto" (sandboxed) | "none" | backend name; projects set to "auto" follow this
   default_agent: "claude-code"
 
 updates:

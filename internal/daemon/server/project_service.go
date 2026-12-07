@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/posthog/posthog-go"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/watchfire-io/watchfire/internal/analytics"
@@ -92,6 +94,9 @@ func (s *projectService) UpdateProject(_ context.Context, req *pb.UpdateProjectR
 		opts.NotificationsMuted = req.NotificationsMuted
 	}
 	if req.Sandbox != nil {
+		if err := models.ValidateProjectSandbox(*req.Sandbox); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 		opts.Sandbox = req.Sandbox
 	}
 	if req.Status != nil {

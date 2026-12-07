@@ -46,7 +46,10 @@ func (s *settingsService) UpdateSettings(_ context.Context, req *pb.UpdateSettin
 		settings.Defaults.AutoDeleteBranch = req.Defaults.AutoDeleteBranch
 		settings.Defaults.AutoStartTasks = req.Defaults.AutoStartTasks
 		if req.Defaults.DefaultSandbox != "" {
-			settings.Defaults.DefaultSandbox = req.Defaults.DefaultSandbox
+			if err := models.ValidateGlobalSandbox(req.Defaults.DefaultSandbox); err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+			settings.Defaults.DefaultSandbox = models.NormalizeGlobalSandbox(req.Defaults.DefaultSandbox)
 		}
 		// Empty string means "Ask per project" — always write through so
 		// the user can clear a previously-set global default.
