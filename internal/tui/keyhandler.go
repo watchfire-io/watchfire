@@ -1487,6 +1487,9 @@ func (m *Model) handleGlobalSettingsKey(msg tea.KeyMsg) tea.Cmd {
 		if g.ToggleNotify() && m.conn != nil {
 			return updateGlobalSettingsCmd(m.conn, nil, nil, g.NotificationsProto(), nil)
 		}
+		if changed, val := g.ToggleSandbox(); changed && m.conn != nil {
+			return updateGlobalSandboxCmd(m.conn, val)
+		}
 		return nil
 	case "enter":
 		// Categories pane: drill in.
@@ -1500,6 +1503,10 @@ func (m *Model) handleGlobalSettingsKey(msg tea.KeyMsg) tea.Cmd {
 		// Notify toggles also accept Enter for consistency.
 		if g.ToggleNotify() && m.conn != nil {
 			return updateGlobalSettingsCmd(m.conn, nil, nil, g.NotificationsProto(), nil)
+		}
+		// Global sandbox: toggle (v11.1).
+		if changed, val := g.ToggleSandbox(); changed && m.conn != nil {
+			return updateGlobalSandboxCmd(m.conn, val)
 		}
 		// Default selector: cycle.
 		changed, val := g.CycleDefault()

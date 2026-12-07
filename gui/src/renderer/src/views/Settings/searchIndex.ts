@@ -64,6 +64,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { category: 'defaults', fieldId: 'auto-merge', label: 'Auto-merge', keywords: ['merge', 'branch', 'task'] },
   { category: 'defaults', fieldId: 'auto-delete-branch', label: 'Auto-delete branches', keywords: ['delete', 'cleanup', 'branch', 'worktree'] },
   { category: 'defaults', fieldId: 'auto-start-tasks', label: 'Auto-start tasks', keywords: ['chain', 'queue', 'task'] },
+  { category: 'defaults', fieldId: 'sandbox', label: 'Sandbox agents', keywords: ['sandbox', 'seatbelt', 'landlock', 'bwrap', 'isolation', 'security'] },
   { category: 'defaults', fieldId: 'terminal-shell', label: 'Terminal shell', keywords: ['shell', 'bash', 'zsh', 'fish', 'terminal'] },
 
   { category: 'agent-paths', fieldId: 'agent-paths', label: 'Agent binary paths', keywords: ['path', 'binary', 'executable', 'claude', 'codex'] },

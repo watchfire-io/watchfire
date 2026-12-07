@@ -182,6 +182,22 @@ Imported tasks are drafts by default, so you can read them before an agent acts 
 
 ---
 
+## Sandbox
+
+Agents run inside the OS sandbox by default — Seatbelt on macOS, Landlock or bubblewrap on Linux — which keeps them out of your credentials (`~/.ssh`, `~/.aws`, …) and personal folders. You can turn it off for everything, or just for the projects that need it:
+
+```bash
+watchfire sandbox                 # this project's setting and what it resolves to
+watchfire sandbox off             # never sandbox this project
+watchfire sandbox on              # always sandbox it, whatever the global setting says
+watchfire sandbox global          # follow the global setting again (the default)
+watchfire sandbox --global off    # turn it off for every project that follows the global setting
+```
+
+The same switches are in the GUI (Settings → Defaults → *Sandbox agents*, and each project's Settings tab) and the TUI settings. `--sandbox` / `--no-sandbox` still override a single run. Changes apply the next time an agent starts.
+
+---
+
 ## Supervise from Telegram
 
 Watchfire ships a built-in Telegram bridge: pair your own bot with the daemon

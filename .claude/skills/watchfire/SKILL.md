@@ -208,10 +208,16 @@ are denied everywhere, and on **macOS only** the privacy folders (`~/Desktop`,
 `~/Documents`, `~/Downloads`, `~/Music`, `~/Movies`, `~/Pictures`) too. The agent
 does get keychain write access, so it can persist a refreshed OAuth token.
 
-The `sandbox` value is messier than it looks: the daemon understands
-`auto` (default) | `seatbelt` | `landlock` | `bwrap` | `none`, while the GUI/TUI
-also write the legacy `sandbox-exec` (treated as `auto`) and `off`. **Only `none`
-actually disables sandboxing** — `off` is not recognised and still runs sandboxed.
+Since v11.1 there is a global switch plus a per-project override.
+`settings.yaml` → `defaults.default_sandbox` is `auto` (sandboxed, default) or
+`none`. A project's `sandbox` is `auto` (follow the global — what every project
+stores by default), `on` (always sandboxed), `none` (never), or a backend name
+(`seatbelt` | `landlock` | `bwrap`). Legacy `off` means `none`; legacy
+`sandbox-exec` follows the global. Change them with `watchfire sandbox
+[on|off|global]` / `watchfire sandbox --global on|off`, the GUI (Settings →
+Defaults → Sandbox agents; project Settings tab) or the TUI — `watchfire sandbox`
+with no argument prints what a project resolves to. `--no-sandbox` still
+overrides one run. Changes apply on the next agent start.
 Disabling is a real reduction in isolation: suggest it only to diagnose a
 sandbox-specific failure, and say so plainly.
 

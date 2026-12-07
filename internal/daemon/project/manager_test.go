@@ -44,7 +44,7 @@ func setupTempProject(t *testing.T) (*Manager, string, string) {
 func TestUpdateProjectSandboxStatus(t *testing.T) {
 	mgr, id, path := setupTempProject(t)
 
-	sb := "sandbox-exec"
+	sb := "off" // legacy TUI spelling — stored as "none" (v11.1)
 	st := "archived"
 	if _, err := mgr.UpdateProject(UpdateOptions{
 		ProjectID: id,
@@ -57,8 +57,13 @@ func TestUpdateProjectSandboxStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadProject: %v", err)
 	}
-	if got.Sandbox != "sandbox-exec" {
-		t.Errorf("Sandbox: got %q want sandbox-exec", got.Sandbox)
+	if got.Sandbox != "none" {
+		t.Errorf("Sandbox: got %q want none", got.Sandbox)
+	}
+
+	bad := "docker"
+	if _, err := mgr.UpdateProject(UpdateOptions{ProjectID: id, Sandbox: &bad}); err == nil {
+		t.Errorf("UpdateProject accepted sandbox %q", bad)
 	}
 	if got.Status != "archived" {
 		t.Errorf("Status: got %q want archived", got.Status)

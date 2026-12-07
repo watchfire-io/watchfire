@@ -3,6 +3,7 @@ import type { AgentInfo, Settings } from '../../generated/watchfire_pb'
 import { useSettingsStore } from '../../stores/settings-store'
 import { Toggle } from '../../components/ui/Toggle'
 import { Select, type SelectOption } from '../../components/ui/Select'
+import { globalSandboxOn, globalSandboxValue } from '../../lib/sandbox'
 
 interface Props {
   settings: Settings
@@ -105,6 +106,14 @@ export function DefaultsSection({ settings, agents, agentsLoaded }: Props) {
             onChange={(v) => update({ autoStartTasks: v })}
             label="Auto-start tasks"
             description="Chain to the next ready task automatically"
+          />
+        </div>
+        <div data-setting-field-id="sandbox">
+          <Toggle
+            checked={globalSandboxOn(defaults?.defaultSandbox)}
+            onChange={(v) => update({ defaultSandbox: globalSandboxValue(v) })}
+            label="Sandbox agents"
+            description="Run agents inside the OS sandbox (Seatbelt on macOS, Landlock or bubblewrap on Linux). Applies to every project set to follow the global setting; a project can override it in its Settings tab. Takes effect the next time an agent starts."
           />
         </div>
         <div className="space-y-1.5" data-setting-field-id="terminal-shell">
