@@ -300,7 +300,11 @@ func (m *Manager) UpdateTask(projectPath string, opts UpdateOptions) (*models.Ta
 		task.Finish = *opts.Finish
 	}
 	if opts.Status != nil {
-		task.Status = models.TaskStatus(*opts.Status)
+		status := models.TaskStatus(*opts.Status)
+		if task.Status == models.TaskStatusDone && status != models.TaskStatusDone {
+			task.Reopen()
+		}
+		task.Status = status
 	}
 	if opts.Success != nil {
 		task.Success = opts.Success
@@ -391,9 +395,7 @@ func (m *Manager) BulkUpdateStatus(projectPath string, taskNumbers []int, newSta
 		} else {
 			// Moving back out of done: clear terminal-only fields so future
 			// rereads don't see a stale success/failure trace.
-			t.Success = nil
-			t.FailureReason = ""
-			t.CompletedAt = nil
+			t.Reopen()
 		}
 		if err := config.SaveTask(projectPath, t); err != nil {
 			return nil, err

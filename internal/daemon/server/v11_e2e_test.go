@@ -65,7 +65,7 @@ case "$name" in
   *)
     echo "start $n slot=$WATCHFIRE_SESSION_SLOT pwd=$PWD branch=$(git rev-parse --abbrev-ref HEAD)" >> "$log"
     sleep "${FAKE_AGENT_TASK_SECONDS:-2}"
-    echo "task $n" > "task-$n.txt"
+    echo "task $n" >> "task-$n.txt"
     git add -A && git commit -q -m "task $n"
     echo "end $n" >> "$log"
     f="$WATCHFIRE_PROJECT_ROOT/.watchfire/tasks/$n.yaml"
@@ -136,29 +136,44 @@ func newE2E(t *testing.T) *e2e {
 		t.Fatal(err)
 	}
 
+	e := &e2e{t: t, home: home, agentLog: agentLog}
+	e.startDaemon()
+	t.Cleanup(e.stopDaemon)
+	return e
+}
+
+// startDaemon brings up a daemon on the test's HOME and connects to it. With
+// stopDaemon it lets a test restart the daemon the way a user would.
+func (e *e2e) startDaemon() {
+	e.t.Helper()
 	srv, err := New(0)
 	if err != nil {
-		t.Fatalf("server.New: %v", err)
+		e.t.Fatalf("server.New: %v", err)
 	}
 	go func() { _ = srv.Serve() }()
-	t.Cleanup(srv.Stop)
 
 	info := models.NewDaemonInfo("127.0.0.1", srv.Port(), os.Getpid())
 	info.Token = srv.Token()
 	conn, err := daemonclient.Dial(info)
 	if err != nil {
-		t.Fatalf("dial: %v", err)
+		srv.Stop()
+		e.t.Fatalf("dial: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
+	e.srv, e.conn = srv, conn
+	e.agents = pb.NewAgentServiceClient(conn)
+	e.sessions = pb.NewSessionServiceClient(conn)
+	e.tasks = pb.NewTaskServiceClient(conn)
+	e.projects = pb.NewProjectServiceClient(conn)
+	e.daemon = pb.NewDaemonServiceClient(conn)
+}
 
-	return &e2e{
-		t: t, home: home, agentLog: agentLog, srv: srv, conn: conn,
-		agents:   pb.NewAgentServiceClient(conn),
-		sessions: pb.NewSessionServiceClient(conn),
-		tasks:    pb.NewTaskServiceClient(conn),
-		projects: pb.NewProjectServiceClient(conn),
-		daemon:   pb.NewDaemonServiceClient(conn),
+func (e *e2e) stopDaemon() {
+	if e.srv == nil {
+		return
 	}
+	_ = e.conn.Close()
+	e.srv.Stop()
+	e.srv = nil
 }
 
 func (e *e2e) ctx() context.Context {

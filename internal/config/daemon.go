@@ -85,19 +85,6 @@ func SaveAgentState(state *models.AgentState) error {
 	return SaveYAML(path, state)
 }
 
-// RemoveAgentState removes the agents.yaml file.
-func RemoveAgentState() error {
-	path, err := GlobalAgentsFile()
-	if err != nil {
-		return err
-	}
-
-	if !FileExists(path) {
-		return nil
-	}
-	return os.Remove(path)
-}
-
 // IsDaemonRunning checks if the daemon process is still running.
 // Returns true if daemon.yaml exists and the PID is alive.
 func IsDaemonRunning() (bool, *models.DaemonInfo, error) {

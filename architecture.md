@@ -41,7 +41,7 @@ The daemon is the backend brain of Watchfire. It manages multiple projects simul
 | **Development** | Run `watchfired --foreground` for hot reload (tray still active) |
 | **Production** | Runs in background, started automatically by CLI/TUI/GUI if not running |
 | **Persistence** | Stays running when thin clients close |
-| **Shutdown** | Ctrl+C (foreground), CLI command, or system tray quit. All thin clients close when daemon quits |
+| **Shutdown** | Ctrl+C (foreground), CLI command, or system tray quit. All thin clients close when daemon quits. Agents are stopped in parallel and a merge or pull request in progress gets up to 20 s to finish; clients wait up to 35 s for the process to exit |
 
 ### Network
 
@@ -50,6 +50,10 @@ The daemon is the backend brain of Watchfire. It manages multiple projects simul
 | **Protocol** | gRPC + gRPC-Web (multiplexed on same port) |
 | **Port** | Dynamic allocation (start with port 0, OS assigns free port) |
 | **Discovery** | Connection info written to `~/.watchfire/daemon.yaml` for client discovery (only after port is confirmed ready) |
+| **Bind address** | `127.0.0.1` only — never reachable from another machine (v12) |
+| **Authentication** | A random token per daemon start, written to `daemon.yaml` (mode 0600). Every RPC must carry `authorization: Bearer <token>`; others get `Unauthenticated`. Go clients dial through `internal/daemonclient`, the GUI adds it in its transport (v12) |
+| **Browser access** | Only the origins `app://renderer` and loopback `http(s)` (the dev server) are accepted, and the `Host` header must be a loopback name, which stops web pages and DNS rebinding (v12) |
+| **What the token does not do** | It does not restrain agents: they run as the user and may read `daemon.yaml`, because they use the `watchfire` CLI |
 | **Clients** | CLI/TUI use native gRPC, Electron GUI uses gRPC-Web |
 
 ### Multi-Project Management
@@ -424,8 +428,17 @@ The `tray` package calls `notify.Send(title, message)` — the icon is embedded 
 
 | Scenario | Behavior |
 |----------|----------|
-| **Daemon crashes mid-task** | On restart, user must manually restart task. Agent reads worktree to understand state. |
 | **Agent crashes** | Daemon detects PTY exit, stops task |
+| **Daemon stops or crashes mid-run** (v12) | The next daemon reads the run journal (`agents.yaml`) and resumes task, Run All and wildfire runs in the slot and worktree they had |
+| **Daemon stops between "done" and "merged"** (v12) | The next daemon runs the finish step for that task, then resumes the run |
+| **Agent process survives the daemon** (v12) | Stopped first, only if both its PID and its start time match the journal (not on Windows) |
+| **Terminal output breaks the emulator** (v12) | The panic is logged and that chunk is dropped; the daemon and other agents go on |
+
+**What does not resume** (v12): a run the user stopped; anything after the tray's "Quit Watchfire" (`quit: true` in the journal); a run interrupted more than an hour ago, or three times in a row without finishing a task (both raise a "run interrupted" notification); chats and hand-started sessions. `watchfire daemon stop` and app updates do resume at the next start.
+
+**Never guessed:** recovery acts on the journal alone. A leftover branch that is not in it is left as it is. With v10 auto-PR, a branch that was already pushed is not merged locally.
+
+Code: `internal/daemon/agent/journal.go` (writing), `internal/daemon/server/recovery.go` (reading).
 
 ### Task Metrics & Code-Output Analytics
 
@@ -1385,7 +1398,7 @@ Tool errors are read by a model, not by a human tailing a log, so they name the 
 
 ### Safety & Limits
 
-- **Local-only, by construction**: the MCP server **never opens a listening socket**. Its only transport is stdio, spawned as a subprocess by an MCP client running on the same host as the daemon. It runs as the invoking user and talks to the localhost daemon over the same unauthenticated channel as the CLI. Nothing in v9.0 makes Watchfire reachable from outside the host machine. This is enforced, not just asserted: `local_only_test.go` parses the package's own source (plus `cmd/watchfire/mcp.go`) and fails on any `net.Listen*` / `http.ListenAndServe` / `grpc.NewServer` call or any HTTP/SSE MCP transport, and pins that `Serve` wires the transport to `os.Stdin`/`os.Stdout`; the e2e test checks the same property from outside by `lsof`-ing the live server process for listening or non-loopback sockets.
+- **Local-only, by construction**: the MCP server **never opens a listening socket**. Its only transport is stdio, spawned as a subprocess by an MCP client running on the same host as the daemon. It runs as the invoking user and talks to the localhost daemon over the same token-authenticated channel as the CLI. Nothing in v9.0 makes Watchfire reachable from outside the host machine. This is enforced, not just asserted: `local_only_test.go` parses the package's own source (plus `cmd/watchfire/mcp.go`) and fails on any `net.Listen*` / `http.ListenAndServe` / `grpc.NewServer` call or any HTTP/SSE MCP transport, and pins that `Serve` wires the transport to `os.Stdin`/`os.Stdout`; the e2e test checks the same property from outside by `lsof`-ing the live server process for listening or non-loopback sockets.
 - **`--read-only` flag**: `watchfire mcp serve --read-only` registers only the observation tools — 10 of the 18: `list_projects`, `get_project`, `list_tasks`, `get_task`, `get_agent_status`, `get_task_diff`, `get_agent_screen`, `get_insights`, `list_logs`, `get_log`. Filtering happens at *registration* time, so the eight write/run tools are absent from `tools/list` and unknown when called by name, not merely refused. An observation-only deployment for dashboards or less-trusted callers.
 - **Recursion**: a Watchfire-managed agent could itself call the Watchfire MCP server (the sandbox permits local exec + network). This is permitted but not the designed pattern; the designed pattern is outer agent → Watchfire. Documentation warns about unbounded task-spawning loops.
 - **Destructive scope**: no tool deletes projects, edits settings/integrations, empties trash, or touches secrets. That surface stays in the human-facing clients.
@@ -1626,8 +1639,8 @@ The bridge observes sessions only through the `telegram.SessionSource` seam (pla
 
 ```
 ~/.watchfire/
-├── daemon.yaml         # Connection info (host, port, PID, started_at)
-├── agents.yaml         # Running agents state (project, mode, task info)
+├── daemon.yaml         # Connection info (host, port, PID, started_at, access token; mode 0600)
+├── agents.yaml         # Run journal: running agents, kept across restarts for recovery
 ├── projects.yaml       # Projects index (id, path, name, position)
 ├── settings.yaml       # Global settings (agent paths, defaults)
 ├── installation_id     # Stable UUID for analytics (decoupled from settings)
@@ -1863,10 +1876,11 @@ Written by daemon on startup (`~/.watchfire/daemon.yaml`):
 
 ```yaml
 version: 1
-host: "localhost"
+host: "127.0.0.1"
 port: 52431
 pid: 12345
 started_at: "2026-02-03T13:02:52Z"
+token: "<random, new at every start>"   # v12 — the file is mode 0600
 ```
 
 **Port allocation:** Daemon starts with port `0` → OS auto-allocates free port → daemon writes actual port here.
@@ -1887,6 +1901,8 @@ Written by daemon agent manager (`~/.watchfire/agents.yaml`):
 
 ```yaml
 version: 1
+updated_at: "2026-02-03T13:40:00Z"  # v12 — refreshed every minute while agents run
+quit: true                          # v12, optional — the user quit on purpose; nothing resumes
 agents:
   - project_id: "abc12345"
     project_name: "my-project"
@@ -1899,11 +1915,20 @@ agents:
     issue_message: "You've hit your limit"  # Original error message (optional)
     session_id: "k3x9m2aa"    # v11, optional — set for sessions running beside the primary agent
     slot: 2                   # v11, optional — per-project session slot (1..N)
+    # v12, all optional — what recovery needs
+    worktree_path: "/home/user/my-project/.watchfire/worktrees/1"
+    sandbox: "auto"
+    run_started_at: "2026-02-03T13:10:00Z"
+    pid: 4242
+    process_start: "Tue Feb  3 13:10:00 2026"
+    task_finished: true       # the merge / PR step already ran
+    stopped: true             # the user stopped it
+    resumes: 1                # consecutive restarts it was resumed after
 ```
 
 - Updated by daemon agent manager whenever agents start or stop
 - Read by `watchfire daemon status` to display active agents
-- Cleaned up on daemon shutdown
+- Kept on daemon shutdown: it is what the next daemon recovers from (see Crash Recovery)
 - `issue_type` and `issue_message` reflect current blocking issue if any
 
 ---
@@ -1951,6 +1976,7 @@ PTY Read → vt10x.Write → snapshotScreen() → scanInputDialog() → settle 2
 | **Detection** | Daemon parses agent output for rate limit patterns |
 | **Reset time parsing** | Extracts reset time from messages like "resets 4am (Europe/Lisbon)" |
 | **Agent state** | Agent keeps running (allows user to wait or take action) |
+| **Automatic resume** (v12) | Task, Run All and wildfire agents are restarted in the same worktree one minute after the announced reset time, or after 30 min (doubling up to 4 h) when none was announced — only if the limit is still showing. These restarts do not count towards Restart Protection. Chats are left to the user (`internal/daemon/agent/ratelimit.go`) |
 | **Notification** | Clients receive issue with `reset_at` and `cooldown_until` timestamps |
 | **User override** | Call `ResumeAgent` RPC to clear cooldown and retry |
 
@@ -2240,7 +2266,7 @@ message Event {
 2. Daemon notifies all connected clients: "shutting down"
 3. Clients display message and close gracefully
 4. Daemon stops all running agents (sends SIGTERM)
-5. Daemon cleans up (releases port, deletes daemon.yaml)
+5. Daemon waits up to 20 s for a merge or PR in progress, writes the run journal, cleans up (releases port, deletes daemon.yaml)
 6. Daemon exits
 ```
 
@@ -2929,7 +2955,7 @@ make build            # Build all Go binaries (native arch)
 make build-universal  # Build universal (arm64+amd64) Go binaries via lipo
 make sync-version     # Sync version.json → gui/package.json
 make package-gui      # Build universal binaries + package Electron DMG
-make test             # Run all tests
+make test             # Run all tests (with a private HOME, never ~/.watchfire)
 make lint             # Run all linters
 ```
 

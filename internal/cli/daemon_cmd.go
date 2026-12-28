@@ -151,8 +151,9 @@ func runDaemonStop(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to send stop signal: %w", err)
 	}
 
-	// Poll for shutdown (max 5 seconds)
-	for i := 0; i < 50; i++ {
+	// Poll for shutdown. The daemon lets a merge or pull request in progress
+	// finish, so this can take a while.
+	for i := 0; i < 350; i++ {
 		time.Sleep(100 * time.Millisecond)
 		stillRunning, _, err := config.IsDaemonRunning()
 		if err == nil && !stillRunning {

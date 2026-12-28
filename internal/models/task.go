@@ -167,9 +167,27 @@ func (t *Task) MarkDone(success bool, failureReason string) {
 	t.UpdatedAt = now
 }
 
+// Reopen clears the outcome of the previous run, for a task that goes back
+// to draft or ready. Without it the next run's work is treated as already
+// finished and never merged, pushed or proposed.
+func (t *Task) Reopen() {
+	t.Success = nil
+	t.FailureReason = ""
+	t.MergeFailureReason = ""
+	t.CompletedAt = nil
+	t.FinishState = ""
+	t.FinishedWith = ""
+	t.FinishError = ""
+}
+
 // Start marks the task as started by an agent.
 func (t *Task) Start() {
 	now := time.Now().UTC()
+	// Also covers a task reopened by editing its file, which bypasses the
+	// task manager. Pending work is left alone: nothing has finished it yet.
+	if t.Status != TaskStatusDone && (t.FinishState == FinishStateFinished || t.CompletedAt != nil) {
+		t.Reopen()
+	}
 	if t.StartedAt == nil {
 		t.StartedAt = &now
 	}

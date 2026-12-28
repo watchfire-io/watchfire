@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -110,6 +109,14 @@ type RunningAgent struct {
 	// lets the daemon put those fields back before acting on the result.
 	taskGuard   *models.Task
 	userStopped bool // set by StopAgentByUser to prevent chaining in wildfire/start-all
+
+	// v12 — run journal and recovery (journal.go, ratelimit.go).
+	startOpts    StartOptions // as given, to start the same work again
+	pid          int
+	procStart    string // tells this process from a later one with the same pid
+	taskFinished bool   // the task's merge / PR step has run
+	resumes      int    // consecutive daemon restarts this run was resumed after
+	rateResume   bool   // stopped to start again after a usage limit
 }
 
 // Key returns the key the agent is registered under: the session ID for an
@@ -151,6 +158,9 @@ var ErrSessionRunning = errors.New("session is already running")
 
 // StartOptions contains options for starting an agent.
 type StartOptions struct {
+	// Resumes (v12) counts consecutive daemon restarts this run was resumed
+	// after without a task finishing in between.
+	Resumes int
 	// SessionID (v11) starts the agent as an additional session alongside
 	// the project's primary agent. Empty = the primary agent (v10 behavior).
 	SessionID     string
@@ -237,6 +247,16 @@ type Manager struct {
 	// plumbing hangs off a running Process, so these ride AgentStatus.issue
 	// via PreflightIssue() while no agent is running. Keyed by ProjectID.
 	preflightIssues map[string]*AgentIssue
+
+	// v12 — run journal (journal.go) and usage-limit waits (ratelimit.go).
+	// All keyed by slot.
+	inTransit          map[string]models.RunningAgentInfo // runs with no agent right now: between two tasks, or being recovered
+	rateWaits          map[string]int                     // waits with no announced reset time, on the current task
+	monitors           sync.WaitGroup                     // running monitorProcess goroutines
+	shuttingDown       bool                               // StopAll was called: no more starts, journal frozen
+	quitting           bool                               // the shutdown is the user quitting on purpose
+	finishedAtShutdown map[string]bool                    // completion step done after StopAll was called
+	haltedAtShutdown   map[string]bool                    // … and failed
 }
 
 // NewManager creates a new agent manager.
@@ -249,6 +269,11 @@ func NewManager() *Manager {
 		laneMu:          make(map[string]*sync.Mutex),
 		replacing:       make(map[string]bool),
 		preflightIssues: make(map[string]*AgentIssue),
+
+		inTransit:          make(map[string]models.RunningAgentInfo),
+		rateWaits:          make(map[string]int),
+		finishedAtShutdown: make(map[string]bool),
+		haltedAtShutdown:   make(map[string]bool),
 	}
 }
 
@@ -449,6 +474,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	key := slotKey(opts.ProjectID, opts.SessionID)
 
 	m.mu.Lock()
+	if m.shuttingDown {
+		m.mu.Unlock()
+		return nil, ErrShuttingDown
+	}
 
 	// Additional sessions are never replaced, and no task may run in two
 	// sessions of one project at once.
@@ -509,6 +538,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 
 		m.mu.Lock() // re-acquire for rest of StartAgent
 		delete(m.replacing, key)
+		if m.shuttingDown {
+			m.mu.Unlock()
+			return nil, ErrShuttingDown
+		}
 		// If still present after the wait, bail — and say which case it is:
 		// the old process never left (cleanup stalled), or a different
 		// non-chat start (another client's deliberate switch) took the slot.
@@ -812,6 +845,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		RunStartedAt:    runStartedAt,
 		Process:         proc,
 		Sandbox:         sandbox,
+		startOpts:       opts,
+		pid:             cmd.Process.Pid,
+		procStart:       processStart(cmd.Process.Pid),
+		resumes:         opts.Resumes,
 	}
 	if isTaskScoped && taskModel != nil {
 		guard := *taskModel
@@ -819,12 +856,20 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	}
 
 	m.agents[key] = ra
+	delete(m.inTransit, key)
 	m.persistStateLocked()
 
 	config.ProjectLogf(opts.ProjectID, "[agent] started (%s mode)", opts.Mode)
 
 	// Monitor process in background
-	go m.monitorProcess(key, proc)
+	m.monitors.Add(1)
+	go func() {
+		defer m.monitors.Done()
+		m.monitorProcess(key, proc)
+	}()
+	if automated(opts.Mode) {
+		go m.watchRateLimit(key, proc)
+	}
 
 	// Poll task status as a safety net for missed watcher events
 	if opts.TaskNumber > 0 {
@@ -888,12 +933,23 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		}
 		taskDoneResult = taskDoneFn(projPath, taskNum, wtPath)
 		config.ProjectLogf(projectID, "[chain] onTaskDoneFn returned outcome=%v reason=%q for task #%04d", taskDoneResult.Outcome, taskDoneResult.Reason, taskNum)
+		// The hook also runs, and reports OK, for an agent that ended with
+		// its task still open; there is nothing finished about that one.
+		done := taskIsDone(projPath, taskNum)
 		m.mu.Lock()
 		// Re-check agent is still ours after releasing lock
 		if curr, ok := m.agents[key]; !ok || curr.Process != proc {
 			config.ProjectLogf(projectID, "[chain] Agent replaced or removed during onTaskDoneFn — aborting chain")
 			m.mu.Unlock()
 			return
+		}
+		ag.taskFinished = done
+		if m.shuttingDown && done {
+			if taskDoneResult.ShouldContinueChain() {
+				m.finishedAtShutdown[key] = true
+			} else {
+				m.haltedAtShutdown[key] = true
+			}
 		}
 	}
 
@@ -908,7 +964,8 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 	}
 
 	// Before chaining, check if there's an active issue (auth error, rate limit)
-	hasIssue := proc.GetIssue() != nil
+	// — unless it was stopped precisely to start again after a limit reset.
+	hasIssue := proc.GetIssue() != nil && !ag.rateResume
 	taskDoneOK := taskDoneResult.ShouldContinueChain()
 
 	config.ProjectLogf(projectID, "[chain] Decision: taskDoneOK=%v userStopped=%v hasIssue=%v mode=%s nextTaskFn=%v",
@@ -921,6 +978,12 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 	if taskDoneOK && !ag.userStopped && !hasIssue && (ag.Mode == ModeStartAll || ag.Mode == ModeWildfire) && m.nextTaskFn != nil {
 		agentMode := ag.Mode
 		agentPhase := ag.WildfirePhase
+		rateResume := ag.rateResume
+		if rateResume {
+			// The phase was cut short: the scheduler must not read an
+			// interrupted Generate as "nothing left to generate".
+			agentPhase = WildfirePhaseNone
+		}
 		projectPath := ag.ProjectPath
 		projectName := ag.ProjectName
 		projectColor := ag.ProjectColor
@@ -939,6 +1002,8 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		// StartAgent — see refuseChatStart. Cleared before each internal StartAgent
 		// below (its own chat gate must not fire on our behalf) and, as a safety
 		// net, when this goroutine returns.
+		// The journal keeps the run while it is between two agents.
+		m.inTransit[key] = journalEntryLocked(ag)
 		delete(m.agents, key)
 		m.chaining[key] = true
 		m.chainProject[key] = projectID
@@ -958,6 +1023,8 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 			m.mu.Lock()
 			delete(m.chaining, key)
 			delete(m.chainProject, key)
+			delete(m.inTransit, key)
+			m.writeJournalLocked()
 			others := m.otherLanesActiveLocked(projectID, key)
 			m.mu.Unlock()
 			if !others {
@@ -974,7 +1041,9 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		if nextOpts != nil {
 			// Restart protection: if the same task is returned again, track consecutive restarts.
 			// After maxTaskRestarts, stop chaining and transition to chat mode.
-			if nextOpts.TaskNumber == prevTaskNumber && prevTaskNumber > 0 {
+			if nextOpts.TaskNumber == prevTaskNumber && rateResume {
+				config.ProjectLogf(projectID, "[chain] Task #%04d continues after a usage limit", prevTaskNumber)
+			} else if nextOpts.TaskNumber == prevTaskNumber && prevTaskNumber > 0 {
 				m.mu.Lock()
 				m.taskRestarts[key]++
 				count := m.taskRestarts[key]
@@ -1017,6 +1086,7 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 				// Different task — reset counter (successful progression)
 				m.mu.Lock()
 				m.taskRestarts[key] = 0
+				delete(m.rateWaits, key)
 				m.mu.Unlock()
 			}
 			// The next agent stays in this lane's slot and keeps the run's
@@ -1037,7 +1107,9 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 			// (then the gate refuses it) or wins and is deliberately replaced
 			// by it — the run survives both orders.
 			m.setChaining(key, false)
-			if _, err := m.StartAgent(*nextOpts); err != nil {
+			if _, err := m.StartAgent(*nextOpts); errors.Is(err, ErrShuttingDown) {
+				return // the journal has the run; the next daemon resumes it
+			} else if err != nil {
 				config.ProjectLogf(projectID, "[chain] %s: failed to start next (task #%04d): %v", agentMode, nextOpts.TaskNumber, err)
 				// Surface the halt instead of dropping silently to idle. A
 				// launch failure here previously left the chain dead with a
@@ -1065,8 +1137,28 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 	bus := m.notifyBus
 
 	proc.Cleanup()
+	// v12 — a single-task run cut short by a usage limit starts again. If the
+	// task was marked done in the same moment, it simply ends.
+	if ag.rateResume && !ag.userStopped && mode == ModeTask && !taskIsDone(projectPath, ag.TaskNumber) {
+		opts := ag.startOpts
+		opts.RunStartedAt = runStartedAt
+		m.inTransit[key] = journalEntryLocked(ag)
+		delete(m.agents, key)
+		m.persistStateLocked()
+		m.mu.Unlock()
+		if _, err := m.StartAgent(opts); err != nil && !errors.Is(err, ErrShuttingDown) {
+			config.ProjectLogf(projectID, "[agent] Could not restart task #%04d after a usage limit: %v", opts.TaskNumber, err)
+			m.mu.Lock()
+			delete(m.inTransit, key)
+			m.writeJournalLocked()
+			m.mu.Unlock()
+			emitTaskDoneFailure(bus, projectID, projectPath, projectName, opts.TaskNumber, fmt.Sprintf("failed to restart agent: %v", err))
+		}
+		return
+	}
 	delete(m.agents, key)
 	delete(m.taskRestarts, key)
+	delete(m.rateWaits, key)
 	others := m.otherLanesActiveLocked(projectID, key)
 	m.persistStateLocked()
 	m.mu.Unlock()
@@ -1079,6 +1171,11 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		return
 	}
 	emitRunComplete(bus, projectID, projectName, projectPath, mode, runStartedAt)
+}
+
+func taskIsDone(projectPath string, taskNumber int) bool {
+	t, err := config.LoadTask(projectPath, taskNumber)
+	return err == nil && t != nil && t.Status == models.TaskStatusDone
 }
 
 // pollTaskStatus periodically checks whether a task has been marked done.
@@ -1263,22 +1360,6 @@ func (m *Manager) StopAgentForTask(projectID string, taskNumber int) error {
 	return nil
 }
 
-// StopAll stops all running agents. Used during daemon shutdown.
-func (m *Manager) StopAll() {
-	m.mu.Lock()
-	agents := make([]*RunningAgent, 0, len(m.agents))
-	for _, a := range m.agents {
-		a.userStopped = true
-		agents = append(agents, a)
-	}
-	m.mu.Unlock()
-
-	for _, a := range agents {
-		config.ProjectLogf(a.ProjectID, "[agent] stopping")
-		a.Process.Stop()
-	}
-}
-
 // GetAgent returns a running agent by project ID.
 func (m *Manager) GetAgent(projectID string) (*RunningAgent, bool) {
 	m.mu.RLock()
@@ -1405,22 +1486,7 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 // persistStateLocked writes the current agent state to ~/.watchfire/agents.yaml.
 // Must be called while holding m.mu.
 func (m *Manager) persistStateLocked() {
-	state := models.NewAgentState()
-	for _, a := range m.agents {
-		state.Agents = append(state.Agents, models.RunningAgentInfo{
-			ProjectID:   a.ProjectID,
-			ProjectName: a.ProjectName,
-			ProjectPath: a.ProjectPath,
-			Mode:        string(a.Mode),
-			TaskNumber:  a.TaskNumber,
-			TaskTitle:   a.TaskTitle,
-			SessionID:   a.SessionID,
-			Slot:        a.Slot,
-		})
-	}
-	if err := config.SaveAgentState(state); err != nil {
-		log.Printf("Failed to persist agent state: %v", err)
-	}
+	m.writeJournalLocked()
 
 	// Notify tray/listeners of state change in a goroutine.
 	// Must use goroutine because onChangeFn calls ListAgents() which needs m.mu.RLock(),

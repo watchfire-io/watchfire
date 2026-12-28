@@ -116,6 +116,7 @@ func runWithTray(port int, lockFile *os.File) {
 
 	onStart := func() {
 		var err error
+		config.CleanStaleTemps()
 		srv, err = server.New(port)
 		if err != nil {
 			log.Fatalf("Failed to create server: %v", err)
@@ -166,9 +167,7 @@ func runWithTray(port int, lockFile *os.File) {
 			srv.Stop()
 		}
 
-		if err := config.RemoveAgentState(); err != nil {
-			log.Printf("Failed to remove agent state: %v", err)
-		}
+		// agents.yaml stays: it is the journal the next daemon recovers from.
 		if err := config.RemoveDaemonInfo(); err != nil {
 			log.Printf("Failed to remove daemon info: %v", err)
 		}

@@ -133,8 +133,8 @@ export async function stopDaemon(): Promise<void> {
     return // process already gone
   }
 
-  // Poll until daemon is gone (max 5s)
-  for (let i = 0; i < 50; i++) {
+  // Poll until daemon is gone (max 35s: it finishes a merge in progress)
+  for (let i = 0; i < 350; i++) {
     await sleep(100)
     if (!getDaemonInfo()) return
   }

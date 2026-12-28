@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -98,4 +99,23 @@ func LoadYAMLOrDefault[T any](path string, defaultFn func() *T) (*T, error) {
 		return nil, err
 	}
 	return &v, nil
+}
+
+// staleTempAge is how old a leftover temp file must be to be removed. A save
+// takes milliseconds, so anything older belongs to a process that died.
+const staleTempAge = time.Hour
+
+// CleanStaleTemps removes temp files that interrupted SaveYAML calls left in
+// ~/.watchfire. Only names SaveYAML itself produces are considered.
+func CleanStaleTemps() {
+	dir, err := GlobalDir()
+	if err != nil {
+		return
+	}
+	names, _ := filepath.Glob(filepath.Join(dir, "*.yaml.*.tmp"))
+	for _, name := range names {
+		if fi, err := os.Lstat(name); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > staleTempAge {
+			_ = os.Remove(name)
+		}
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,7 @@ type Process struct {
 	cmd         *exec.Cmd
 	ptyFile     *os.File
 	vt          vt10x.Terminal
+	vtMu        sync.Mutex // serialises output, resize and snapshots of vt
 	rows, cols  int
 	done        chan struct{}
 	exitErr     error
@@ -150,26 +152,7 @@ func (p *Process) readLoop() {
 		if n > 0 {
 			data := make([]byte, n)
 			copy(data, buf[:n])
-
-			// Detect issues in output (auth errors, rate limits)
-			p.detectIssues(data)
-
-			// Broadcast raw data to CLI subscribers
-			p.broadcastRaw(data)
-
-			// Feed data to vt10x terminal emulator
-			_, _ = p.vt.Write(data)
-
-			// Snapshot screen state and broadcast to GUI subscribers
-			screen := p.snapshotScreen()
-			p.broadcastScreen(screen)
-
-			// Approval/question dialogs are recognized on the rendered
-			// screen, where quoted scrollback can't masquerade as a frame.
-			p.scanInputDialog(screen.Lines)
-
-			// Append to scrollback buffer
-			p.appendScrollback(data)
+			p.handleOutput(data)
 		}
 		if err != nil {
 			break
@@ -185,8 +168,48 @@ func (p *Process) readLoop() {
 	close(p.done)
 }
 
+// handleOutput processes one chunk of terminal output. A panic in here (a
+// terminal sequence the emulator mishandles) costs that chunk, not the
+// daemon and every other agent it runs.
+func (p *Process) handleOutput(data []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.logf("Recovered from a panic while handling terminal output: %v\n%s", r, debug.Stack())
+		}
+	}()
+
+	// Detect issues in output (auth errors, rate limits)
+	p.detectIssues(data)
+
+	// Broadcast raw data to CLI subscribers
+	p.broadcastRaw(data)
+
+	// Append to scrollback buffer
+	p.appendScrollback(data)
+
+	// Feed data to vt10x terminal emulator
+	p.writeVT(data)
+
+	// Snapshot screen state and broadcast to GUI subscribers
+	screen := p.snapshotScreen()
+	p.broadcastScreen(screen)
+
+	// Approval/question dialogs are recognized on the rendered
+	// screen, where quoted scrollback can't masquerade as a frame.
+	p.scanInputDialog(screen.Lines)
+}
+
+func (p *Process) writeVT(data []byte) {
+	p.vtMu.Lock()
+	defer p.vtMu.Unlock()
+	_, _ = p.vt.Write(data)
+}
+
 // snapshotScreen reads the current vt10x state into a ScreenUpdate.
 func (p *Process) snapshotScreen() *ScreenUpdate {
+	p.vtMu.Lock()
+	defer p.vtMu.Unlock()
+
 	p.mu.RLock()
 	rows := p.rows
 	cols := p.cols
@@ -239,11 +262,9 @@ func (p *Process) SendInput(data []byte) error {
 
 // Resize changes the PTY and vt10x terminal size.
 func (p *Process) Resize(rows, cols int) error {
-	p.mu.Lock()
-	p.rows = rows
-	p.cols = cols
-	p.mu.Unlock()
-
+	if rows <= 0 || cols <= 0 {
+		return fmt.Errorf("invalid terminal size %dx%d", cols, rows)
+	}
 	if err := pty.Setsize(p.ptyFile, &pty.Winsize{
 		Rows: uint16(rows),
 		Cols: uint16(cols),
@@ -251,7 +272,15 @@ func (p *Process) Resize(rows, cols int) error {
 		return fmt.Errorf("failed to resize PTY: %w", err)
 	}
 
+	// The grid and the size snapshots read it with must change together: a
+	// snapshot using the new size on the old grid reads past its end.
+	p.vtMu.Lock()
+	defer p.vtMu.Unlock()
 	p.vt.Resize(cols, rows)
+	p.mu.Lock()
+	p.rows = rows
+	p.cols = cols
+	p.mu.Unlock()
 	return nil
 }
 

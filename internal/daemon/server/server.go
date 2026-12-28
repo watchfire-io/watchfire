@@ -71,6 +71,7 @@ type Server struct {
 	telegramPairing *telegram.Pairing
 	integrationsSvc *integrationsService
 	updateState     UpdateState
+	stopJournal     chan struct{}
 	token           string // bearer token every RPC must carry (see auth.go)
 }
 
@@ -98,6 +99,14 @@ func New(port int) (*Server, error) {
 		analytics.Init(buildinfo.PostHogKey, installID, buildinfo.Version)
 	}
 	analytics.Track("daemon_started", posthog.NewProperties().Set("origin", "daemon"))
+
+	// What the previous daemon was running, read before this one writes its
+	// own journal over it (see recovery.go).
+	previous, journalErr := config.LoadAgentState()
+	if journalErr != nil {
+		log.Printf("[recovery] could not read the run journal: %v", journalErr)
+		previous = models.NewAgentState()
+	}
 
 	// Create managers
 	projectMgr := project.NewManager()
@@ -152,7 +161,7 @@ func New(port int) (*Server, error) {
 	})
 
 	// Wire next-task callback for start-all and wildfire modes
-	agentMgr.SetNextTaskFn(func(projectID, projectPath string, mode agent.Mode, phase agent.WildfirePhase, rows, cols int) (*agent.StartOptions, error) {
+	nextTask := func(projectID, projectPath string, mode agent.Mode, phase agent.WildfirePhase, rows, cols int) (*agent.StartOptions, error) {
 		proj, err := config.LoadProject(projectPath)
 		if err != nil {
 			return nil, err
@@ -257,7 +266,8 @@ func New(port int) (*Server, error) {
 		default:
 			return nil, nil
 		}
-	})
+	}
+	agentMgr.SetNextTaskFn(nextTask)
 
 	// Wrap gRPC server with gRPC-Web for Electron GUI access
 	grpcWebWrapper := grpcweb.WrapServer(grpcServer,
@@ -335,6 +345,12 @@ func New(port int) (*Server, error) {
 		srv.digestRunner.Start()
 	}
 
+	srv.httpServer = srv.newHTTPServer()
+
+	srv.stopJournal = make(chan struct{})
+	go srv.journalHeartbeat(srv.stopJournal)
+	srv.recoverRuns(previous, nextTask)
+
 	return srv, nil
 }
 
@@ -354,9 +370,14 @@ func (s *Server) AgentManager() *agent.Manager {
 }
 
 // Serve starts serving requests. This blocks until Stop is called.
-// It serves both native gRPC (for CLI/TUI) and gRPC-Web (for Electron GUI)
-// on the same port using h2c content-type negotiation.
 func (s *Server) Serve() error {
+	return s.httpServer.Serve(s.listener)
+}
+
+// newHTTPServer builds the server for both native gRPC (CLI/TUI) and
+// gRPC-Web (Electron GUI), on the same port using h2c content-type
+// negotiation.
+func (s *Server) newHTTPServer() *http.Server {
 	// Handler that routes gRPC-Web requests to the wrapper,
 	// and native gRPC requests to the gRPC server directly.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -377,8 +398,7 @@ func (s *Server) Serve() error {
 	// h2c allows HTTP/2 cleartext (no TLS) — required for native gRPC
 	h2cHandler := h2c.NewHandler(localOnly(handler), &http2.Server{})
 
-	s.httpServer = &http.Server{Handler: h2cHandler}
-	return s.httpServer.Serve(s.listener)
+	return &http.Server{Handler: h2cHandler}
 }
 
 // Stop gracefully stops the server.
@@ -413,6 +433,10 @@ func (s *Server) Stop() {
 	// Tear down the v10.0 Torch Telegram long-poll bridge.
 	if s.telegramCancel != nil {
 		s.telegramCancel()
+	}
+	if s.stopJournal != nil {
+		close(s.stopJournal)
+		s.stopJournal = nil
 	}
 	// Stop watcher before agents (prevents new task-done events during shutdown)
 	if s.watcher != nil {
@@ -1137,7 +1161,9 @@ func (t *TrayState) StartAgent(projectID, mode string) {
 }
 
 // RequestShutdown sends SIGINT to the current process to trigger a graceful shutdown.
+// It is the tray's "Quit Watchfire": deliberate, so nothing resumes afterwards.
 func (t *TrayState) RequestShutdown() {
+	t.srv.agentManager.MarkQuit()
 	p, err := os.FindProcess(os.Getpid())
 	if err != nil {
 		return
