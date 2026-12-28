@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/watchfire-io/watchfire/internal/config"
 )
@@ -300,6 +301,7 @@ func TestTaskDiff_Truncation(t *testing.T) {
 
 func TestTaskDiff_CacheHonoursTaskMTime(t *testing.T) {
 	repo := gitInit(t)
+	writeFile(t, repo, ".git/info/exclude", ".watchfire\n")
 	seedTask(t, repo, 4)
 
 	writeFile(t, repo, "README.md", "x\n")
@@ -320,10 +322,25 @@ func TestTaskDiff_CacheHonoursTaskMTime(t *testing.T) {
 		t.Fatalf("expected non-empty initial result")
 	}
 
-	// Tear down the branch *and* avoid creating a merge commit. If the
-	// cache works, the second call returns the same result even though
-	// neither resolution path can find anything to diff.
-	mustGit(t, repo, "branch", "--quiet", "-D", "watchfire/0004")
+	// A branch that moves is compared again, although its task file is as before.
+	mustGit(t, repo, "checkout", "--quiet", "watchfire/0004")
+	writeFile(t, repo, "y.txt", "more\n")
+	mustGit(t, repo, "add", "-A")
+	mustGit(t, repo, "commit", "--quiet", "-m", "task 4 again")
+	mustGit(t, repo, "checkout", "--quiet", "main")
+	moved, err := TaskDiff(repo, "proj-cache", 4)
+	if err != nil || len(moved.Files) != len(set1.Files)+1 {
+		t.Fatalf("after another commit: %+v, %v", moved, err)
+	}
+
+	// The merged result is remembered: it is still there once nothing is
+	// left to compare.
+	mergeAndDelete(t, repo, 4)
+	set1, err = TaskDiff(repo, "proj-cache", 4)
+	if err != nil || len(set1.Files) == 0 {
+		t.Fatalf("merged: %+v, %v", set1, err)
+	}
+	mustGit(t, repo, "reset", "--quiet", "--hard", "HEAD~1")
 
 	set2, err := TaskDiff(repo, "proj-cache", 4)
 	if err != nil {
@@ -331,6 +348,39 @@ func TestTaskDiff_CacheHonoursTaskMTime(t *testing.T) {
 	}
 	if len(set2.Files) != len(set1.Files) {
 		t.Errorf("expected cache hit to return %d files, got %d", len(set1.Files), len(set2.Files))
+	}
+}
+
+func TestFindMerge(t *testing.T) {
+	repo := gitInit(t)
+	writeFile(t, repo, ".git/info/exclude", ".watchfire\n")
+	writeFile(t, repo, "README.md", "x\n")
+	mustGit(t, repo, "add", "-A")
+	mustGit(t, repo, "commit", "--quiet", "-m", "init")
+	merge := func(branch, file string) string {
+		mustGit(t, repo, "checkout", "--quiet", "-b", branch)
+		writeFile(t, repo, file, "x\n")
+		mustGit(t, repo, "add", "-A")
+		mustGit(t, repo, "commit", "--quiet", "-m", "work")
+		mustGit(t, repo, "checkout", "--quiet", "main")
+		mustGit(t, repo, "merge", "--quiet", "--no-ff", "-m", "Merge "+branch, branch)
+		return strings.TrimSpace(mustGit(t, repo, "rev-parse", "HEAD"))
+	}
+	short := merge("feat/a.b", "one")
+	merge("feat/a.b-more", "two")
+	merge("feat/aXb", "three")
+	if got := FindMerge(repo, "feat/a.b", time.Time{}); got != short {
+		t.Errorf("found %q, want %q", got, short)
+	}
+	if got := FindMerge(repo, "feat/a.b", time.Now().Add(time.Hour)); got != "" {
+		t.Errorf("found the merge of an older task with the same branch: %s", got)
+	}
+	// A branch kept after its merge still shows what it brought.
+	seedTask(t, repo, 7)
+	merge("watchfire/0007", "seven")
+	set, err := TaskDiff(repo, "", 7)
+	if err != nil || len(set.Files) != 1 || set.Files[0].Path != "seven" {
+		t.Errorf("kept branch: %+v, %v", set, err)
 	}
 }
 

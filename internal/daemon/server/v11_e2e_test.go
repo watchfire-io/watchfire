@@ -93,6 +93,7 @@ type e2e struct {
 	conn     *grpc.ClientConn
 	agents   pb.AgentServiceClient
 	sessions pb.SessionServiceClient
+	review   pb.ReviewServiceClient
 	tasks    pb.TaskServiceClient
 	projects pb.ProjectServiceClient
 	daemon   pb.DaemonServiceClient
@@ -171,6 +172,7 @@ func (e *e2e) startDaemon() {
 	e.srv, e.conn = srv, conn
 	e.agents = pb.NewAgentServiceClient(conn)
 	e.sessions = pb.NewSessionServiceClient(conn)
+	e.review = pb.NewReviewServiceClient(conn)
 	e.tasks = pb.NewTaskServiceClient(conn)
 	e.projects = pb.NewProjectServiceClient(conn)
 	e.daemon = pb.NewDaemonServiceClient(conn)

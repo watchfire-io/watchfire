@@ -255,6 +255,10 @@ message Task {
   repeated int32 depends_on = 36;               // Tasks whose work must land before this one starts
   string verify_state = 37;                     // "" | "checking" | "fixing" | "passed" | "failed" | "overridden"
   int32 verify_attempts = 38;                   // Fix attempts used
+  // v12 — review.
+  optional google.protobuf.Timestamp reviewed_at = 39;  // When the user marked the result reviewed
+  string undone_commit = 40;                    // Merge commit the user undid; the work is no longer on the target branch
+  string change_request = 41;                   // What the user asked to be changed; given to the next agent
 }
 
 // TaskSource records where an imported task came from.
@@ -979,6 +983,97 @@ service SessionService {
   rpc RefreshPullRequests(ProjectId) returns (TaskList);
   rpc StartFollowUp(StartFollowUpRequest) returns (Session);
 }
+
+// v12 — what waits for the user, and what they can do about it.
+service ReviewService {
+  rpc ListInbox(ListInboxRequest) returns (Inbox);
+  rpc GetReview(TaskId) returns (Review);
+  rpc SetReviewed(SetReviewedRequest) returns (TaskList);
+  // Work that has not landed goes back to an agent on its own branch; for an
+  // open pull request a follow-up session starts; merged work gets a new task.
+  rpc RequestChanges(RequestChangesRequest) returns (RequestChangesResponse);
+  // Reverts the task's merge commit on the checked-out branch.
+  rpc UndoMerge(TaskId) returns (Task);
+  // Runs the project's run_command on the task's work.
+  rpc StartApp(TaskId) returns (AppRun);
+  rpc StopApp(TaskId) returns (AppRun);
+  rpc GetApp(TaskId) returns (AppRun);
+}
+
+message ListInboxRequest {
+  string project_id = 1;                        // "" = every project
+}
+
+message Inbox {
+  repeated InboxItem items = 1;                 // What needs the user first, then results to review; newest first within each
+}
+
+message InboxItem {
+  string kind = 1;                              // "agent" | "checks_failed" | "merge_failed" | "task_failed" | "finish" | "pull_request" | "review"
+  bool needs_you = 2;                           // false for a result that only waits to be reviewed
+  string project_id = 3;
+  string project_name = 4;
+  string project_color = 5;
+  Task task = 6;                                // Unset for an agent without a task
+  string session_id = 7;                        // kind "agent": the session; "" = the project's primary agent
+  string title = 8;
+  string detail = 9;                            // Why it is here, in one line
+  google.protobuf.Timestamp at = 10;
+  int32 additions = 11;
+  int32 deletions = 12;
+  int32 files = 13;
+}
+
+message Review {
+  Task task = 1;
+  VerifyResult verify = 2;                      // Unset when the work was never checked
+  string merge_commit = 3;                      // "" when the work is not on the checked-out branch
+  string undo_blocked = 4;                      // Why Undo merge is not possible; "" = it is
+  string run_command = 5;
+  string run_blocked = 6;                       // Why the app cannot run; "" = it can
+  AppRun app = 7;
+  bool active = 8;                              // An agent or the checks are at work on it
+  string target_branch = 9;                     // The branch checked out in the project
+}
+
+message SetReviewedRequest {
+  string project_id = 1;
+  repeated int32 task_numbers = 2;
+  bool reviewed = 3;
+}
+
+message LineComment {
+  string path = 1;
+  int32 line = 2;
+  bool old_side = 3;                            // The line is one the work removed
+  string code = 4;                              // The line's text
+  string text = 5;
+}
+
+message RequestChangesRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  int32 task_number = 3;
+  string message = 4;
+  repeated LineComment comments = 5;
+}
+
+message RequestChangesResponse {
+  Task task = 1;                                // The task that will do the work
+  string how = 2;                               // "retry" (same task, queued) | "new_task" (queued) | "follow_up" (session started)
+  string session_id = 3;                        // how = "follow_up"
+}
+
+message AppRun {
+  string state = 1;                             // "" (never started) | "running" | "stopped" | "failed"
+  string command = 2;
+  string dir = 3;
+  string url = 4;                               // Where it answers, once known
+  string output = 5;                            // End of its output
+  int32 exit_code = 6;
+  optional google.protobuf.Timestamp started_at = 7;
+}
+
 
 // BranchService handles git worktree branch operations
 service BranchService {

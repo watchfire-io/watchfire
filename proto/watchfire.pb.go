@@ -457,7 +457,7 @@ func (x FileDiff_Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileDiff_Status.Descriptor instead.
 func (FileDiff_Status) EnumDescriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{103, 0}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{112, 0}
 }
 
 type DiffLine_Kind int32
@@ -506,7 +506,7 @@ func (x DiffLine_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DiffLine_Kind.Descriptor instead.
 func (DiffLine_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{105, 0}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{114, 0}
 }
 
 // RequestMeta is included in every request for tracking and analytics
@@ -2114,8 +2114,12 @@ type Task struct {
 	DependsOn      []int32 `protobuf:"varint,36,rep,packed,name=depends_on,json=dependsOn,proto3" json:"depends_on,omitempty"`         // Tasks whose work must land before this one starts
 	VerifyState    string  `protobuf:"bytes,37,opt,name=verify_state,json=verifyState,proto3" json:"verify_state,omitempty"`           // "" | "checking" | "fixing" | "passed" | "failed" | "overridden"
 	VerifyAttempts int32   `protobuf:"varint,38,opt,name=verify_attempts,json=verifyAttempts,proto3" json:"verify_attempts,omitempty"` // Fix attempts used
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// v12 — review.
+	ReviewedAt    *timestamppb.Timestamp `protobuf:"bytes,39,opt,name=reviewed_at,json=reviewedAt,proto3,oneof" json:"reviewed_at,omitempty"`    // When the user marked the result reviewed
+	UndoneCommit  string                 `protobuf:"bytes,40,opt,name=undone_commit,json=undoneCommit,proto3" json:"undone_commit,omitempty"`    // Merge commit the user undid; the work is no longer on the target branch
+	ChangeRequest string                 `protobuf:"bytes,41,opt,name=change_request,json=changeRequest,proto3" json:"change_request,omitempty"` // What the user asked to be changed; given to the next agent
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Task) Reset() {
@@ -2412,6 +2416,27 @@ func (x *Task) GetVerifyAttempts() int32 {
 		return x.VerifyAttempts
 	}
 	return 0
+}
+
+func (x *Task) GetReviewedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReviewedAt
+	}
+	return nil
+}
+
+func (x *Task) GetUndoneCommit() string {
+	if x != nil {
+		return x.UndoneCommit
+	}
+	return ""
+}
+
+func (x *Task) GetChangeRequest() string {
+	if x != nil {
+		return x.ChangeRequest
+	}
+	return ""
 }
 
 // TaskSource records where an imported task came from.
@@ -7581,6 +7606,706 @@ func (x *DeleteLogRequest) GetLogId() string {
 	return ""
 }
 
+type ListInboxRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // "" = every project
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListInboxRequest) Reset() {
+	*x = ListInboxRequest{}
+	mi := &file_proto_watchfire_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListInboxRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListInboxRequest) ProtoMessage() {}
+
+func (x *ListInboxRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListInboxRequest.ProtoReflect.Descriptor instead.
+func (*ListInboxRequest) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *ListInboxRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+type Inbox struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*InboxItem           `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"` // What needs the user first, then results to review; newest first within each
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Inbox) Reset() {
+	*x = Inbox{}
+	mi := &file_proto_watchfire_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Inbox) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Inbox) ProtoMessage() {}
+
+func (x *Inbox) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Inbox.ProtoReflect.Descriptor instead.
+func (*Inbox) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *Inbox) GetItems() []*InboxItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type InboxItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`                          // "agent" | "checks_failed" | "merge_failed" | "task_failed" | "finish" | "pull_request" | "review"
+	NeedsYou      bool                   `protobuf:"varint,2,opt,name=needs_you,json=needsYou,proto3" json:"needs_you,omitempty"` // false for a result that only waits to be reviewed
+	ProjectId     string                 `protobuf:"bytes,3,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	ProjectName   string                 `protobuf:"bytes,4,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
+	ProjectColor  string                 `protobuf:"bytes,5,opt,name=project_color,json=projectColor,proto3" json:"project_color,omitempty"`
+	Task          *Task                  `protobuf:"bytes,6,opt,name=task,proto3" json:"task,omitempty"`                            // Unset for an agent without a task
+	SessionId     string                 `protobuf:"bytes,7,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"` // kind "agent": the session; "" = the project's primary agent
+	Title         string                 `protobuf:"bytes,8,opt,name=title,proto3" json:"title,omitempty"`
+	Detail        string                 `protobuf:"bytes,9,opt,name=detail,proto3" json:"detail,omitempty"` // Why it is here, in one line
+	At            *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=at,proto3" json:"at,omitempty"`
+	Additions     int32                  `protobuf:"varint,11,opt,name=additions,proto3" json:"additions,omitempty"`
+	Deletions     int32                  `protobuf:"varint,12,opt,name=deletions,proto3" json:"deletions,omitempty"`
+	Files         int32                  `protobuf:"varint,13,opt,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InboxItem) Reset() {
+	*x = InboxItem{}
+	mi := &file_proto_watchfire_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InboxItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InboxItem) ProtoMessage() {}
+
+func (x *InboxItem) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InboxItem.ProtoReflect.Descriptor instead.
+func (*InboxItem) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *InboxItem) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *InboxItem) GetNeedsYou() bool {
+	if x != nil {
+		return x.NeedsYou
+	}
+	return false
+}
+
+func (x *InboxItem) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *InboxItem) GetProjectName() string {
+	if x != nil {
+		return x.ProjectName
+	}
+	return ""
+}
+
+func (x *InboxItem) GetProjectColor() string {
+	if x != nil {
+		return x.ProjectColor
+	}
+	return ""
+}
+
+func (x *InboxItem) GetTask() *Task {
+	if x != nil {
+		return x.Task
+	}
+	return nil
+}
+
+func (x *InboxItem) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *InboxItem) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *InboxItem) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *InboxItem) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *InboxItem) GetAdditions() int32 {
+	if x != nil {
+		return x.Additions
+	}
+	return 0
+}
+
+func (x *InboxItem) GetDeletions() int32 {
+	if x != nil {
+		return x.Deletions
+	}
+	return 0
+}
+
+func (x *InboxItem) GetFiles() int32 {
+	if x != nil {
+		return x.Files
+	}
+	return 0
+}
+
+type Review struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	Verify        *VerifyResult          `protobuf:"bytes,2,opt,name=verify,proto3" json:"verify,omitempty"`                              // Unset when the work was never checked
+	MergeCommit   string                 `protobuf:"bytes,3,opt,name=merge_commit,json=mergeCommit,proto3" json:"merge_commit,omitempty"` // "" when the work is not on the checked-out branch
+	UndoBlocked   string                 `protobuf:"bytes,4,opt,name=undo_blocked,json=undoBlocked,proto3" json:"undo_blocked,omitempty"` // Why Undo merge is not possible; "" = it is
+	RunCommand    string                 `protobuf:"bytes,5,opt,name=run_command,json=runCommand,proto3" json:"run_command,omitempty"`
+	RunBlocked    string                 `protobuf:"bytes,6,opt,name=run_blocked,json=runBlocked,proto3" json:"run_blocked,omitempty"` // Why the app cannot run; "" = it can
+	App           *AppRun                `protobuf:"bytes,7,opt,name=app,proto3" json:"app,omitempty"`
+	Active        bool                   `protobuf:"varint,8,opt,name=active,proto3" json:"active,omitempty"`                                // An agent or the checks are at work on it
+	TargetBranch  string                 `protobuf:"bytes,9,opt,name=target_branch,json=targetBranch,proto3" json:"target_branch,omitempty"` // The branch checked out in the project
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Review) Reset() {
+	*x = Review{}
+	mi := &file_proto_watchfire_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Review) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Review) ProtoMessage() {}
+
+func (x *Review) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Review.ProtoReflect.Descriptor instead.
+func (*Review) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *Review) GetTask() *Task {
+	if x != nil {
+		return x.Task
+	}
+	return nil
+}
+
+func (x *Review) GetVerify() *VerifyResult {
+	if x != nil {
+		return x.Verify
+	}
+	return nil
+}
+
+func (x *Review) GetMergeCommit() string {
+	if x != nil {
+		return x.MergeCommit
+	}
+	return ""
+}
+
+func (x *Review) GetUndoBlocked() string {
+	if x != nil {
+		return x.UndoBlocked
+	}
+	return ""
+}
+
+func (x *Review) GetRunCommand() string {
+	if x != nil {
+		return x.RunCommand
+	}
+	return ""
+}
+
+func (x *Review) GetRunBlocked() string {
+	if x != nil {
+		return x.RunBlocked
+	}
+	return ""
+}
+
+func (x *Review) GetApp() *AppRun {
+	if x != nil {
+		return x.App
+	}
+	return nil
+}
+
+func (x *Review) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *Review) GetTargetBranch() string {
+	if x != nil {
+		return x.TargetBranch
+	}
+	return ""
+}
+
+type SetReviewedRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	TaskNumbers   []int32                `protobuf:"varint,2,rep,packed,name=task_numbers,json=taskNumbers,proto3" json:"task_numbers,omitempty"`
+	Reviewed      bool                   `protobuf:"varint,3,opt,name=reviewed,proto3" json:"reviewed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetReviewedRequest) Reset() {
+	*x = SetReviewedRequest{}
+	mi := &file_proto_watchfire_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetReviewedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetReviewedRequest) ProtoMessage() {}
+
+func (x *SetReviewedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetReviewedRequest.ProtoReflect.Descriptor instead.
+func (*SetReviewedRequest) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *SetReviewedRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *SetReviewedRequest) GetTaskNumbers() []int32 {
+	if x != nil {
+		return x.TaskNumbers
+	}
+	return nil
+}
+
+func (x *SetReviewedRequest) GetReviewed() bool {
+	if x != nil {
+		return x.Reviewed
+	}
+	return false
+}
+
+type LineComment struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Line          int32                  `protobuf:"varint,2,opt,name=line,proto3" json:"line,omitempty"`
+	OldSide       bool                   `protobuf:"varint,3,opt,name=old_side,json=oldSide,proto3" json:"old_side,omitempty"` // The line is one the work removed
+	Code          string                 `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`                       // The line's text
+	Text          string                 `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LineComment) Reset() {
+	*x = LineComment{}
+	mi := &file_proto_watchfire_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LineComment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LineComment) ProtoMessage() {}
+
+func (x *LineComment) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LineComment.ProtoReflect.Descriptor instead.
+func (*LineComment) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *LineComment) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *LineComment) GetLine() int32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+func (x *LineComment) GetOldSide() bool {
+	if x != nil {
+		return x.OldSide
+	}
+	return false
+}
+
+func (x *LineComment) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *LineComment) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type RequestChangesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Meta          *RequestMeta           `protobuf:"bytes,1,opt,name=meta,proto3" json:"meta,omitempty"`
+	ProjectId     string                 `protobuf:"bytes,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	TaskNumber    int32                  `protobuf:"varint,3,opt,name=task_number,json=taskNumber,proto3" json:"task_number,omitempty"`
+	Message       string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	Comments      []*LineComment         `protobuf:"bytes,5,rep,name=comments,proto3" json:"comments,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestChangesRequest) Reset() {
+	*x = RequestChangesRequest{}
+	mi := &file_proto_watchfire_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestChangesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestChangesRequest) ProtoMessage() {}
+
+func (x *RequestChangesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestChangesRequest.ProtoReflect.Descriptor instead.
+func (*RequestChangesRequest) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *RequestChangesRequest) GetMeta() *RequestMeta {
+	if x != nil {
+		return x.Meta
+	}
+	return nil
+}
+
+func (x *RequestChangesRequest) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *RequestChangesRequest) GetTaskNumber() int32 {
+	if x != nil {
+		return x.TaskNumber
+	}
+	return 0
+}
+
+func (x *RequestChangesRequest) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *RequestChangesRequest) GetComments() []*LineComment {
+	if x != nil {
+		return x.Comments
+	}
+	return nil
+}
+
+type RequestChangesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`                            // The task that will do the work
+	How           string                 `protobuf:"bytes,2,opt,name=how,proto3" json:"how,omitempty"`                              // "retry" (same task, queued) | "new_task" (queued) | "follow_up" (session started)
+	SessionId     string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"` // how = "follow_up"
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestChangesResponse) Reset() {
+	*x = RequestChangesResponse{}
+	mi := &file_proto_watchfire_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestChangesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestChangesResponse) ProtoMessage() {}
+
+func (x *RequestChangesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestChangesResponse.ProtoReflect.Descriptor instead.
+func (*RequestChangesResponse) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *RequestChangesResponse) GetTask() *Task {
+	if x != nil {
+		return x.Task
+	}
+	return nil
+}
+
+func (x *RequestChangesResponse) GetHow() string {
+	if x != nil {
+		return x.How
+	}
+	return ""
+}
+
+func (x *RequestChangesResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type AppRun struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         string                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"` // "" (never started) | "running" | "stopped" | "failed"
+	Command       string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	Dir           string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
+	Url           string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`       // Where it answers, once known
+	Output        string                 `protobuf:"bytes,5,opt,name=output,proto3" json:"output,omitempty"` // End of its output
+	ExitCode      int32                  `protobuf:"varint,6,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started_at,json=startedAt,proto3,oneof" json:"started_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppRun) Reset() {
+	*x = AppRun{}
+	mi := &file_proto_watchfire_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppRun) ProtoMessage() {}
+
+func (x *AppRun) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_watchfire_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppRun.ProtoReflect.Descriptor instead.
+func (*AppRun) Descriptor() ([]byte, []int) {
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *AppRun) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *AppRun) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *AppRun) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *AppRun) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *AppRun) GetOutput() string {
+	if x != nil {
+		return x.Output
+	}
+	return ""
+}
+
+func (x *AppRun) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *AppRun) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
 // Notification is a single user-facing event the daemon emits when something
 // the user cares about happens (a task fails, an autonomous run finishes, …).
 // Mirrors the JSONL record written to ~/.watchfire/logs/<project_id>/notifications.log.
@@ -7599,7 +8324,7 @@ type Notification struct {
 
 func (x *Notification) Reset() {
 	*x = Notification{}
-	mi := &file_proto_watchfire_proto_msgTypes[90]
+	mi := &file_proto_watchfire_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7611,7 +8336,7 @@ func (x *Notification) String() string {
 func (*Notification) ProtoMessage() {}
 
 func (x *Notification) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[90]
+	mi := &file_proto_watchfire_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7624,7 +8349,7 @@ func (x *Notification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Notification.ProtoReflect.Descriptor instead.
 func (*Notification) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{90}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *Notification) GetId() string {
@@ -7685,7 +8410,7 @@ type SubscribeNotificationsRequest struct {
 
 func (x *SubscribeNotificationsRequest) Reset() {
 	*x = SubscribeNotificationsRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[91]
+	mi := &file_proto_watchfire_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7697,7 +8422,7 @@ func (x *SubscribeNotificationsRequest) String() string {
 func (*SubscribeNotificationsRequest) ProtoMessage() {}
 
 func (x *SubscribeNotificationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[91]
+	mi := &file_proto_watchfire_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7710,7 +8435,7 @@ func (x *SubscribeNotificationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeNotificationsRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeNotificationsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{91}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *SubscribeNotificationsRequest) GetMeta() *RequestMeta {
@@ -7741,7 +8466,7 @@ type ExportReportRequest struct {
 
 func (x *ExportReportRequest) Reset() {
 	*x = ExportReportRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[92]
+	mi := &file_proto_watchfire_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7753,7 +8478,7 @@ func (x *ExportReportRequest) String() string {
 func (*ExportReportRequest) ProtoMessage() {}
 
 func (x *ExportReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[92]
+	mi := &file_proto_watchfire_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7766,7 +8491,7 @@ func (x *ExportReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportReportRequest.ProtoReflect.Descriptor instead.
 func (*ExportReportRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{92}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *ExportReportRequest) GetMeta() *RequestMeta {
@@ -7867,7 +8592,7 @@ type ExportReportResponse struct {
 
 func (x *ExportReportResponse) Reset() {
 	*x = ExportReportResponse{}
-	mi := &file_proto_watchfire_proto_msgTypes[93]
+	mi := &file_proto_watchfire_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7879,7 +8604,7 @@ func (x *ExportReportResponse) String() string {
 func (*ExportReportResponse) ProtoMessage() {}
 
 func (x *ExportReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[93]
+	mi := &file_proto_watchfire_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7892,7 +8617,7 @@ func (x *ExportReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportReportResponse.ProtoReflect.Descriptor instead.
 func (*ExportReportResponse) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{93}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *ExportReportResponse) GetFilename() string {
@@ -7930,7 +8655,7 @@ type GetGlobalInsightsRequest struct {
 
 func (x *GetGlobalInsightsRequest) Reset() {
 	*x = GetGlobalInsightsRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[94]
+	mi := &file_proto_watchfire_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7942,7 +8667,7 @@ func (x *GetGlobalInsightsRequest) String() string {
 func (*GetGlobalInsightsRequest) ProtoMessage() {}
 
 func (x *GetGlobalInsightsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[94]
+	mi := &file_proto_watchfire_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7955,7 +8680,7 @@ func (x *GetGlobalInsightsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGlobalInsightsRequest.ProtoReflect.Descriptor instead.
 func (*GetGlobalInsightsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{94}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *GetGlobalInsightsRequest) GetMeta() *RequestMeta {
@@ -8003,7 +8728,7 @@ type DayBucket struct {
 
 func (x *DayBucket) Reset() {
 	*x = DayBucket{}
-	mi := &file_proto_watchfire_proto_msgTypes[95]
+	mi := &file_proto_watchfire_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8015,7 +8740,7 @@ func (x *DayBucket) String() string {
 func (*DayBucket) ProtoMessage() {}
 
 func (x *DayBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[95]
+	mi := &file_proto_watchfire_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8028,7 +8753,7 @@ func (x *DayBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DayBucket.ProtoReflect.Descriptor instead.
 func (*DayBucket) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{95}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *DayBucket) GetDate() string {
@@ -8116,7 +8841,7 @@ type AgentBreakdown struct {
 
 func (x *AgentBreakdown) Reset() {
 	*x = AgentBreakdown{}
-	mi := &file_proto_watchfire_proto_msgTypes[96]
+	mi := &file_proto_watchfire_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8128,7 +8853,7 @@ func (x *AgentBreakdown) String() string {
 func (*AgentBreakdown) ProtoMessage() {}
 
 func (x *AgentBreakdown) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[96]
+	mi := &file_proto_watchfire_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8141,7 +8866,7 @@ func (x *AgentBreakdown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentBreakdown.ProtoReflect.Descriptor instead.
 func (*AgentBreakdown) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{96}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *AgentBreakdown) GetAgent() string {
@@ -8267,7 +8992,7 @@ type TopProject struct {
 
 func (x *TopProject) Reset() {
 	*x = TopProject{}
-	mi := &file_proto_watchfire_proto_msgTypes[97]
+	mi := &file_proto_watchfire_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8279,7 +9004,7 @@ func (x *TopProject) String() string {
 func (*TopProject) ProtoMessage() {}
 
 func (x *TopProject) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[97]
+	mi := &file_proto_watchfire_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8292,7 +9017,7 @@ func (x *TopProject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopProject.ProtoReflect.Descriptor instead.
 func (*TopProject) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{97}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *TopProject) GetProjectId() string {
@@ -8427,7 +9152,7 @@ type GlobalInsights struct {
 
 func (x *GlobalInsights) Reset() {
 	*x = GlobalInsights{}
-	mi := &file_proto_watchfire_proto_msgTypes[98]
+	mi := &file_proto_watchfire_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8439,7 +9164,7 @@ func (x *GlobalInsights) String() string {
 func (*GlobalInsights) ProtoMessage() {}
 
 func (x *GlobalInsights) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[98]
+	mi := &file_proto_watchfire_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8452,7 +9177,7 @@ func (x *GlobalInsights) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GlobalInsights.ProtoReflect.Descriptor instead.
 func (*GlobalInsights) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{98}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *GlobalInsights) GetTasksTotal() int32 {
@@ -8658,7 +9383,7 @@ type GetProjectInsightsRequest struct {
 
 func (x *GetProjectInsightsRequest) Reset() {
 	*x = GetProjectInsightsRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[99]
+	mi := &file_proto_watchfire_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8670,7 +9395,7 @@ func (x *GetProjectInsightsRequest) String() string {
 func (*GetProjectInsightsRequest) ProtoMessage() {}
 
 func (x *GetProjectInsightsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[99]
+	mi := &file_proto_watchfire_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8683,7 +9408,7 @@ func (x *GetProjectInsightsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetProjectInsightsRequest.ProtoReflect.Descriptor instead.
 func (*GetProjectInsightsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{99}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *GetProjectInsightsRequest) GetMeta() *RequestMeta {
@@ -8760,7 +9485,7 @@ type ProjectInsights struct {
 
 func (x *ProjectInsights) Reset() {
 	*x = ProjectInsights{}
-	mi := &file_proto_watchfire_proto_msgTypes[100]
+	mi := &file_proto_watchfire_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8772,7 +9497,7 @@ func (x *ProjectInsights) String() string {
 func (*ProjectInsights) ProtoMessage() {}
 
 func (x *ProjectInsights) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[100]
+	mi := &file_proto_watchfire_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8785,7 +9510,7 @@ func (x *ProjectInsights) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectInsights.ProtoReflect.Descriptor instead.
 func (*ProjectInsights) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{100}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *ProjectInsights) GetProjectId() string {
@@ -9013,7 +9738,7 @@ type GetTaskDiffRequest struct {
 
 func (x *GetTaskDiffRequest) Reset() {
 	*x = GetTaskDiffRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[101]
+	mi := &file_proto_watchfire_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9025,7 +9750,7 @@ func (x *GetTaskDiffRequest) String() string {
 func (*GetTaskDiffRequest) ProtoMessage() {}
 
 func (x *GetTaskDiffRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[101]
+	mi := &file_proto_watchfire_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9038,7 +9763,7 @@ func (x *GetTaskDiffRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskDiffRequest.ProtoReflect.Descriptor instead.
 func (*GetTaskDiffRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{101}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *GetTaskDiffRequest) GetMeta() *RequestMeta {
@@ -9078,7 +9803,7 @@ type FileDiffSet struct {
 
 func (x *FileDiffSet) Reset() {
 	*x = FileDiffSet{}
-	mi := &file_proto_watchfire_proto_msgTypes[102]
+	mi := &file_proto_watchfire_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9090,7 +9815,7 @@ func (x *FileDiffSet) String() string {
 func (*FileDiffSet) ProtoMessage() {}
 
 func (x *FileDiffSet) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[102]
+	mi := &file_proto_watchfire_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9103,7 +9828,7 @@ func (x *FileDiffSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDiffSet.ProtoReflect.Descriptor instead.
 func (*FileDiffSet) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{102}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *FileDiffSet) GetFiles() []*FileDiff {
@@ -9150,7 +9875,7 @@ type FileDiff struct {
 
 func (x *FileDiff) Reset() {
 	*x = FileDiff{}
-	mi := &file_proto_watchfire_proto_msgTypes[103]
+	mi := &file_proto_watchfire_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9162,7 +9887,7 @@ func (x *FileDiff) String() string {
 func (*FileDiff) ProtoMessage() {}
 
 func (x *FileDiff) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[103]
+	mi := &file_proto_watchfire_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9175,7 +9900,7 @@ func (x *FileDiff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDiff.ProtoReflect.Descriptor instead.
 func (*FileDiff) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{103}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *FileDiff) GetPath() string {
@@ -9223,7 +9948,7 @@ type Hunk struct {
 
 func (x *Hunk) Reset() {
 	*x = Hunk{}
-	mi := &file_proto_watchfire_proto_msgTypes[104]
+	mi := &file_proto_watchfire_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9235,7 +9960,7 @@ func (x *Hunk) String() string {
 func (*Hunk) ProtoMessage() {}
 
 func (x *Hunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[104]
+	mi := &file_proto_watchfire_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9248,7 +9973,7 @@ func (x *Hunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hunk.ProtoReflect.Descriptor instead.
 func (*Hunk) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{104}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *Hunk) GetOldStart() int32 {
@@ -9305,7 +10030,7 @@ type DiffLine struct {
 
 func (x *DiffLine) Reset() {
 	*x = DiffLine{}
-	mi := &file_proto_watchfire_proto_msgTypes[105]
+	mi := &file_proto_watchfire_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9317,7 +10042,7 @@ func (x *DiffLine) String() string {
 func (*DiffLine) ProtoMessage() {}
 
 func (x *DiffLine) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[105]
+	mi := &file_proto_watchfire_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9330,7 +10055,7 @@ func (x *DiffLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiffLine.ProtoReflect.Descriptor instead.
 func (*DiffLine) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{105}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *DiffLine) GetKind() DiffLine_Kind {
@@ -9362,7 +10087,7 @@ type IntegrationEvents struct {
 
 func (x *IntegrationEvents) Reset() {
 	*x = IntegrationEvents{}
-	mi := &file_proto_watchfire_proto_msgTypes[106]
+	mi := &file_proto_watchfire_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9374,7 +10099,7 @@ func (x *IntegrationEvents) String() string {
 func (*IntegrationEvents) ProtoMessage() {}
 
 func (x *IntegrationEvents) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[106]
+	mi := &file_proto_watchfire_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9387,7 +10112,7 @@ func (x *IntegrationEvents) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrationEvents.ProtoReflect.Descriptor instead.
 func (*IntegrationEvents) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{106}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *IntegrationEvents) GetTaskFailed() bool {
@@ -9431,7 +10156,7 @@ type WebhookIntegration struct {
 
 func (x *WebhookIntegration) Reset() {
 	*x = WebhookIntegration{}
-	mi := &file_proto_watchfire_proto_msgTypes[107]
+	mi := &file_proto_watchfire_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9443,7 +10168,7 @@ func (x *WebhookIntegration) String() string {
 func (*WebhookIntegration) ProtoMessage() {}
 
 func (x *WebhookIntegration) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[107]
+	mi := &file_proto_watchfire_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9456,7 +10181,7 @@ func (x *WebhookIntegration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebhookIntegration.ProtoReflect.Descriptor instead.
 func (*WebhookIntegration) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{107}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *WebhookIntegration) GetId() string {
@@ -9533,7 +10258,7 @@ type SlackIntegration struct {
 
 func (x *SlackIntegration) Reset() {
 	*x = SlackIntegration{}
-	mi := &file_proto_watchfire_proto_msgTypes[108]
+	mi := &file_proto_watchfire_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9545,7 +10270,7 @@ func (x *SlackIntegration) String() string {
 func (*SlackIntegration) ProtoMessage() {}
 
 func (x *SlackIntegration) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[108]
+	mi := &file_proto_watchfire_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9558,7 +10283,7 @@ func (x *SlackIntegration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SlackIntegration.ProtoReflect.Descriptor instead.
 func (*SlackIntegration) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{108}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *SlackIntegration) GetId() string {
@@ -9627,7 +10352,7 @@ type DiscordIntegration struct {
 
 func (x *DiscordIntegration) Reset() {
 	*x = DiscordIntegration{}
-	mi := &file_proto_watchfire_proto_msgTypes[109]
+	mi := &file_proto_watchfire_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9639,7 +10364,7 @@ func (x *DiscordIntegration) String() string {
 func (*DiscordIntegration) ProtoMessage() {}
 
 func (x *DiscordIntegration) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[109]
+	mi := &file_proto_watchfire_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9652,7 +10377,7 @@ func (x *DiscordIntegration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscordIntegration.ProtoReflect.Descriptor instead.
 func (*DiscordIntegration) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{109}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *DiscordIntegration) GetId() string {
@@ -9717,7 +10442,7 @@ type GitHubIntegration struct {
 
 func (x *GitHubIntegration) Reset() {
 	*x = GitHubIntegration{}
-	mi := &file_proto_watchfire_proto_msgTypes[110]
+	mi := &file_proto_watchfire_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9729,7 +10454,7 @@ func (x *GitHubIntegration) String() string {
 func (*GitHubIntegration) ProtoMessage() {}
 
 func (x *GitHubIntegration) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[110]
+	mi := &file_proto_watchfire_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9742,7 +10467,7 @@ func (x *GitHubIntegration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHubIntegration.ProtoReflect.Descriptor instead.
 func (*GitHubIntegration) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{110}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *GitHubIntegration) GetEnabled() bool {
@@ -9783,7 +10508,7 @@ type TelegramPairedChatInfo struct {
 
 func (x *TelegramPairedChatInfo) Reset() {
 	*x = TelegramPairedChatInfo{}
-	mi := &file_proto_watchfire_proto_msgTypes[111]
+	mi := &file_proto_watchfire_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9795,7 +10520,7 @@ func (x *TelegramPairedChatInfo) String() string {
 func (*TelegramPairedChatInfo) ProtoMessage() {}
 
 func (x *TelegramPairedChatInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[111]
+	mi := &file_proto_watchfire_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9808,7 +10533,7 @@ func (x *TelegramPairedChatInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramPairedChatInfo.ProtoReflect.Descriptor instead.
 func (*TelegramPairedChatInfo) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{111}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *TelegramPairedChatInfo) GetChatId() int64 {
@@ -9871,7 +10596,7 @@ type TelegramIntegration struct {
 
 func (x *TelegramIntegration) Reset() {
 	*x = TelegramIntegration{}
-	mi := &file_proto_watchfire_proto_msgTypes[112]
+	mi := &file_proto_watchfire_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9883,7 +10608,7 @@ func (x *TelegramIntegration) String() string {
 func (*TelegramIntegration) ProtoMessage() {}
 
 func (x *TelegramIntegration) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[112]
+	mi := &file_proto_watchfire_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9896,7 +10621,7 @@ func (x *TelegramIntegration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramIntegration.ProtoReflect.Descriptor instead.
 func (*TelegramIntegration) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{112}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *TelegramIntegration) GetEnabled() bool {
@@ -9949,7 +10674,7 @@ type IntegrationsConfig struct {
 
 func (x *IntegrationsConfig) Reset() {
 	*x = IntegrationsConfig{}
-	mi := &file_proto_watchfire_proto_msgTypes[113]
+	mi := &file_proto_watchfire_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9961,7 +10686,7 @@ func (x *IntegrationsConfig) String() string {
 func (*IntegrationsConfig) ProtoMessage() {}
 
 func (x *IntegrationsConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[113]
+	mi := &file_proto_watchfire_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9974,7 +10699,7 @@ func (x *IntegrationsConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrationsConfig.ProtoReflect.Descriptor instead.
 func (*IntegrationsConfig) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{113}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *IntegrationsConfig) GetWebhooks() []*WebhookIntegration {
@@ -10021,7 +10746,7 @@ type ListIntegrationsRequest struct {
 
 func (x *ListIntegrationsRequest) Reset() {
 	*x = ListIntegrationsRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[114]
+	mi := &file_proto_watchfire_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10033,7 +10758,7 @@ func (x *ListIntegrationsRequest) String() string {
 func (*ListIntegrationsRequest) ProtoMessage() {}
 
 func (x *ListIntegrationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[114]
+	mi := &file_proto_watchfire_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10046,7 +10771,7 @@ func (x *ListIntegrationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListIntegrationsRequest.ProtoReflect.Descriptor instead.
 func (*ListIntegrationsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{114}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *ListIntegrationsRequest) GetMeta() *RequestMeta {
@@ -10077,7 +10802,7 @@ type SaveIntegrationRequest struct {
 
 func (x *SaveIntegrationRequest) Reset() {
 	*x = SaveIntegrationRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[115]
+	mi := &file_proto_watchfire_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10089,7 +10814,7 @@ func (x *SaveIntegrationRequest) String() string {
 func (*SaveIntegrationRequest) ProtoMessage() {}
 
 func (x *SaveIntegrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[115]
+	mi := &file_proto_watchfire_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10102,7 +10827,7 @@ func (x *SaveIntegrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveIntegrationRequest.ProtoReflect.Descriptor instead.
 func (*SaveIntegrationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{115}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *SaveIntegrationRequest) GetMeta() *RequestMeta {
@@ -10211,7 +10936,7 @@ type DeleteIntegrationRequest struct {
 
 func (x *DeleteIntegrationRequest) Reset() {
 	*x = DeleteIntegrationRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[116]
+	mi := &file_proto_watchfire_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10223,7 +10948,7 @@ func (x *DeleteIntegrationRequest) String() string {
 func (*DeleteIntegrationRequest) ProtoMessage() {}
 
 func (x *DeleteIntegrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[116]
+	mi := &file_proto_watchfire_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10236,7 +10961,7 @@ func (x *DeleteIntegrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteIntegrationRequest.ProtoReflect.Descriptor instead.
 func (*DeleteIntegrationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{116}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *DeleteIntegrationRequest) GetMeta() *RequestMeta {
@@ -10274,7 +10999,7 @@ type TestIntegrationRequest struct {
 
 func (x *TestIntegrationRequest) Reset() {
 	*x = TestIntegrationRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[117]
+	mi := &file_proto_watchfire_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10286,7 +11011,7 @@ func (x *TestIntegrationRequest) String() string {
 func (*TestIntegrationRequest) ProtoMessage() {}
 
 func (x *TestIntegrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[117]
+	mi := &file_proto_watchfire_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10299,7 +11024,7 @@ func (x *TestIntegrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestIntegrationRequest.ProtoReflect.Descriptor instead.
 func (*TestIntegrationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{117}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *TestIntegrationRequest) GetMeta() *RequestMeta {
@@ -10334,7 +11059,7 @@ type TestIntegrationResponse struct {
 
 func (x *TestIntegrationResponse) Reset() {
 	*x = TestIntegrationResponse{}
-	mi := &file_proto_watchfire_proto_msgTypes[118]
+	mi := &file_proto_watchfire_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10346,7 +11071,7 @@ func (x *TestIntegrationResponse) String() string {
 func (*TestIntegrationResponse) ProtoMessage() {}
 
 func (x *TestIntegrationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[118]
+	mi := &file_proto_watchfire_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10359,7 +11084,7 @@ func (x *TestIntegrationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestIntegrationResponse.ProtoReflect.Descriptor instead.
 func (*TestIntegrationResponse) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{118}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *TestIntegrationResponse) GetOk() bool {
@@ -10392,7 +11117,7 @@ type BeginTelegramPairingRequest struct {
 
 func (x *BeginTelegramPairingRequest) Reset() {
 	*x = BeginTelegramPairingRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[119]
+	mi := &file_proto_watchfire_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10404,7 +11129,7 @@ func (x *BeginTelegramPairingRequest) String() string {
 func (*BeginTelegramPairingRequest) ProtoMessage() {}
 
 func (x *BeginTelegramPairingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[119]
+	mi := &file_proto_watchfire_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10417,7 +11142,7 @@ func (x *BeginTelegramPairingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginTelegramPairingRequest.ProtoReflect.Descriptor instead.
 func (*BeginTelegramPairingRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{119}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *BeginTelegramPairingRequest) GetMeta() *RequestMeta {
@@ -10439,7 +11164,7 @@ type BeginTelegramPairingResponse struct {
 
 func (x *BeginTelegramPairingResponse) Reset() {
 	*x = BeginTelegramPairingResponse{}
-	mi := &file_proto_watchfire_proto_msgTypes[120]
+	mi := &file_proto_watchfire_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10451,7 +11176,7 @@ func (x *BeginTelegramPairingResponse) String() string {
 func (*BeginTelegramPairingResponse) ProtoMessage() {}
 
 func (x *BeginTelegramPairingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[120]
+	mi := &file_proto_watchfire_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10464,7 +11189,7 @@ func (x *BeginTelegramPairingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginTelegramPairingResponse.ProtoReflect.Descriptor instead.
 func (*BeginTelegramPairingResponse) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{120}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *BeginTelegramPairingResponse) GetCode() string {
@@ -10504,7 +11229,7 @@ type GetTelegramPairingStatusRequest struct {
 
 func (x *GetTelegramPairingStatusRequest) Reset() {
 	*x = GetTelegramPairingStatusRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[121]
+	mi := &file_proto_watchfire_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10516,7 +11241,7 @@ func (x *GetTelegramPairingStatusRequest) String() string {
 func (*GetTelegramPairingStatusRequest) ProtoMessage() {}
 
 func (x *GetTelegramPairingStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[121]
+	mi := &file_proto_watchfire_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10529,7 +11254,7 @@ func (x *GetTelegramPairingStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTelegramPairingStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetTelegramPairingStatusRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{121}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *GetTelegramPairingStatusRequest) GetMeta() *RequestMeta {
@@ -10552,7 +11277,7 @@ type TelegramPairingStatus struct {
 
 func (x *TelegramPairingStatus) Reset() {
 	*x = TelegramPairingStatus{}
-	mi := &file_proto_watchfire_proto_msgTypes[122]
+	mi := &file_proto_watchfire_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10564,7 +11289,7 @@ func (x *TelegramPairingStatus) String() string {
 func (*TelegramPairingStatus) ProtoMessage() {}
 
 func (x *TelegramPairingStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[122]
+	mi := &file_proto_watchfire_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10577,7 +11302,7 @@ func (x *TelegramPairingStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TelegramPairingStatus.ProtoReflect.Descriptor instead.
 func (*TelegramPairingStatus) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{122}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *TelegramPairingStatus) GetState() TelegramPairingState {
@@ -10625,7 +11350,7 @@ type RevokeTelegramChatRequest struct {
 
 func (x *RevokeTelegramChatRequest) Reset() {
 	*x = RevokeTelegramChatRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[123]
+	mi := &file_proto_watchfire_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10637,7 +11362,7 @@ func (x *RevokeTelegramChatRequest) String() string {
 func (*RevokeTelegramChatRequest) ProtoMessage() {}
 
 func (x *RevokeTelegramChatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[123]
+	mi := &file_proto_watchfire_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10650,7 +11375,7 @@ func (x *RevokeTelegramChatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeTelegramChatRequest.ProtoReflect.Descriptor instead.
 func (*RevokeTelegramChatRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{123}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *RevokeTelegramChatRequest) GetMeta() *RequestMeta {
@@ -10680,7 +11405,7 @@ type BeginOAuthRequest struct {
 
 func (x *BeginOAuthRequest) Reset() {
 	*x = BeginOAuthRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[124]
+	mi := &file_proto_watchfire_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10692,7 +11417,7 @@ func (x *BeginOAuthRequest) String() string {
 func (*BeginOAuthRequest) ProtoMessage() {}
 
 func (x *BeginOAuthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[124]
+	mi := &file_proto_watchfire_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10705,7 +11430,7 @@ func (x *BeginOAuthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginOAuthRequest.ProtoReflect.Descriptor instead.
 func (*BeginOAuthRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{124}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *BeginOAuthRequest) GetMeta() *RequestMeta {
@@ -10745,7 +11470,7 @@ type BeginOAuthResponse struct {
 
 func (x *BeginOAuthResponse) Reset() {
 	*x = BeginOAuthResponse{}
-	mi := &file_proto_watchfire_proto_msgTypes[125]
+	mi := &file_proto_watchfire_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10757,7 +11482,7 @@ func (x *BeginOAuthResponse) String() string {
 func (*BeginOAuthResponse) ProtoMessage() {}
 
 func (x *BeginOAuthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[125]
+	mi := &file_proto_watchfire_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10770,7 +11495,7 @@ func (x *BeginOAuthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginOAuthResponse.ProtoReflect.Descriptor instead.
 func (*BeginOAuthResponse) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{125}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *BeginOAuthResponse) GetAuthorizeUrl() string {
@@ -10804,7 +11529,7 @@ type GetOAuthStatusRequest struct {
 
 func (x *GetOAuthStatusRequest) Reset() {
 	*x = GetOAuthStatusRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[126]
+	mi := &file_proto_watchfire_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10816,7 +11541,7 @@ func (x *GetOAuthStatusRequest) String() string {
 func (*GetOAuthStatusRequest) ProtoMessage() {}
 
 func (x *GetOAuthStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[126]
+	mi := &file_proto_watchfire_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10829,7 +11554,7 @@ func (x *GetOAuthStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOAuthStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetOAuthStatusRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{126}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *GetOAuthStatusRequest) GetMeta() *RequestMeta {
@@ -10859,7 +11584,7 @@ type OAuthStatus struct {
 
 func (x *OAuthStatus) Reset() {
 	*x = OAuthStatus{}
-	mi := &file_proto_watchfire_proto_msgTypes[127]
+	mi := &file_proto_watchfire_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10871,7 +11596,7 @@ func (x *OAuthStatus) String() string {
 func (*OAuthStatus) ProtoMessage() {}
 
 func (x *OAuthStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[127]
+	mi := &file_proto_watchfire_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10884,7 +11609,7 @@ func (x *OAuthStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthStatus.ProtoReflect.Descriptor instead.
 func (*OAuthStatus) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{127}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *OAuthStatus) GetProvider() OAuthProvider {
@@ -10932,7 +11657,7 @@ type CancelOAuthRequest struct {
 
 func (x *CancelOAuthRequest) Reset() {
 	*x = CancelOAuthRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[128]
+	mi := &file_proto_watchfire_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10944,7 +11669,7 @@ func (x *CancelOAuthRequest) String() string {
 func (*CancelOAuthRequest) ProtoMessage() {}
 
 func (x *CancelOAuthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[128]
+	mi := &file_proto_watchfire_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10957,7 +11682,7 @@ func (x *CancelOAuthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelOAuthRequest.ProtoReflect.Descriptor instead.
 func (*CancelOAuthRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{128}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *CancelOAuthRequest) GetMeta() *RequestMeta {
@@ -10986,7 +11711,7 @@ type PostOAuthHelloRequest struct {
 
 func (x *PostOAuthHelloRequest) Reset() {
 	*x = PostOAuthHelloRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[129]
+	mi := &file_proto_watchfire_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10998,7 +11723,7 @@ func (x *PostOAuthHelloRequest) String() string {
 func (*PostOAuthHelloRequest) ProtoMessage() {}
 
 func (x *PostOAuthHelloRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[129]
+	mi := &file_proto_watchfire_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11011,7 +11736,7 @@ func (x *PostOAuthHelloRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostOAuthHelloRequest.ProtoReflect.Descriptor instead.
 func (*PostOAuthHelloRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{129}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *PostOAuthHelloRequest) GetMeta() *RequestMeta {
@@ -11052,7 +11777,7 @@ type PostOAuthHelloResponse struct {
 
 func (x *PostOAuthHelloResponse) Reset() {
 	*x = PostOAuthHelloResponse{}
-	mi := &file_proto_watchfire_proto_msgTypes[130]
+	mi := &file_proto_watchfire_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11064,7 +11789,7 @@ func (x *PostOAuthHelloResponse) String() string {
 func (*PostOAuthHelloResponse) ProtoMessage() {}
 
 func (x *PostOAuthHelloResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[130]
+	mi := &file_proto_watchfire_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11077,7 +11802,7 @@ func (x *PostOAuthHelloResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostOAuthHelloResponse.ProtoReflect.Descriptor instead.
 func (*PostOAuthHelloResponse) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{130}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *PostOAuthHelloResponse) GetOk() bool {
@@ -11158,7 +11883,7 @@ type InboundConfig struct {
 
 func (x *InboundConfig) Reset() {
 	*x = InboundConfig{}
-	mi := &file_proto_watchfire_proto_msgTypes[131]
+	mi := &file_proto_watchfire_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11170,7 +11895,7 @@ func (x *InboundConfig) String() string {
 func (*InboundConfig) ProtoMessage() {}
 
 func (x *InboundConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[131]
+	mi := &file_proto_watchfire_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11183,7 +11908,7 @@ func (x *InboundConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboundConfig.ProtoReflect.Descriptor instead.
 func (*InboundConfig) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{131}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *InboundConfig) GetListenAddr() string {
@@ -11460,7 +12185,7 @@ type InboundStatus struct {
 
 func (x *InboundStatus) Reset() {
 	*x = InboundStatus{}
-	mi := &file_proto_watchfire_proto_msgTypes[132]
+	mi := &file_proto_watchfire_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11472,7 +12197,7 @@ func (x *InboundStatus) String() string {
 func (*InboundStatus) ProtoMessage() {}
 
 func (x *InboundStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[132]
+	mi := &file_proto_watchfire_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11485,7 +12210,7 @@ func (x *InboundStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboundStatus.ProtoReflect.Descriptor instead.
 func (*InboundStatus) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{132}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *InboundStatus) GetListening() bool {
@@ -11581,7 +12306,7 @@ type GetInboundStatusRequest struct {
 
 func (x *GetInboundStatusRequest) Reset() {
 	*x = GetInboundStatusRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[133]
+	mi := &file_proto_watchfire_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11593,7 +12318,7 @@ func (x *GetInboundStatusRequest) String() string {
 func (*GetInboundStatusRequest) ProtoMessage() {}
 
 func (x *GetInboundStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[133]
+	mi := &file_proto_watchfire_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11606,7 +12331,7 @@ func (x *GetInboundStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInboundStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetInboundStatusRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{133}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *GetInboundStatusRequest) GetMeta() *RequestMeta {
@@ -11626,7 +12351,7 @@ type SaveInboundConfigRequest struct {
 
 func (x *SaveInboundConfigRequest) Reset() {
 	*x = SaveInboundConfigRequest{}
-	mi := &file_proto_watchfire_proto_msgTypes[134]
+	mi := &file_proto_watchfire_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11638,7 +12363,7 @@ func (x *SaveInboundConfigRequest) String() string {
 func (*SaveInboundConfigRequest) ProtoMessage() {}
 
 func (x *SaveInboundConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[134]
+	mi := &file_proto_watchfire_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11651,7 +12376,7 @@ func (x *SaveInboundConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveInboundConfigRequest.ProtoReflect.Descriptor instead.
 func (*SaveInboundConfigRequest) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{134}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *SaveInboundConfigRequest) GetMeta() *RequestMeta {
@@ -11686,7 +12411,7 @@ type DiscordGuildRegistration struct {
 
 func (x *DiscordGuildRegistration) Reset() {
 	*x = DiscordGuildRegistration{}
-	mi := &file_proto_watchfire_proto_msgTypes[135]
+	mi := &file_proto_watchfire_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11698,7 +12423,7 @@ func (x *DiscordGuildRegistration) String() string {
 func (*DiscordGuildRegistration) ProtoMessage() {}
 
 func (x *DiscordGuildRegistration) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_watchfire_proto_msgTypes[135]
+	mi := &file_proto_watchfire_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11711,7 +12436,7 @@ func (x *DiscordGuildRegistration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscordGuildRegistration.ProtoReflect.Descriptor instead.
 func (*DiscordGuildRegistration) Descriptor() ([]byte, []int) {
-	return file_proto_watchfire_proto_rawDescGZIP(), []int{135}
+	return file_proto_watchfire_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *DiscordGuildRegistration) GetGuildId() string {
@@ -11930,7 +12655,7 @@ const file_proto_watchfire_proto_rawDesc = "" +
 	"\x05ahead\x18\x05 \x01(\x05R\x05ahead\x12\x16\n" +
 	"\x06behind\x18\x06 \x01(\x05R\x06behind\x12%\n" +
 	"\x0elocal_branches\x18\a \x03(\tR\rlocalBranches\x12'\n" +
-	"\x0fremote_branches\x18\b \x03(\tR\x0eremoteBranches\"\x99\f\n" +
+	"\x0fremote_branches\x18\b \x03(\tR\x0eremoteBranches\"\xb7\r\n" +
 	"\x04Task\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1f\n" +
 	"\vtask_number\x18\x02 \x01(\x05R\n" +
@@ -11978,7 +12703,11 @@ const file_proto_watchfire_proto_rawDesc = "" +
 	"\n" +
 	"depends_on\x18$ \x03(\x05R\tdependsOn\x12!\n" +
 	"\fverify_state\x18% \x01(\tR\vverifyState\x12'\n" +
-	"\x0fverify_attempts\x18& \x01(\x05R\x0everifyAttemptsB\n" +
+	"\x0fverify_attempts\x18& \x01(\x05R\x0everifyAttempts\x12@\n" +
+	"\vreviewed_at\x18' \x01(\v2\x1a.google.protobuf.TimestampH\aR\n" +
+	"reviewedAt\x88\x01\x01\x12#\n" +
+	"\rundone_commit\x18( \x01(\tR\fundoneCommit\x12%\n" +
+	"\x0echange_request\x18) \x01(\tR\rchangeRequestB\n" +
 	"\n" +
 	"\b_successB\x11\n" +
 	"\x0f_failure_reasonB\r\n" +
@@ -11986,7 +12715,8 @@ const file_proto_watchfire_proto_rawDesc = "" +
 	"\r_completed_atB\r\n" +
 	"\v_deleted_atB\x17\n" +
 	"\x15_merge_failure_reasonB\x10\n" +
-	"\x0e_pr_checked_at\"^\n" +
+	"\x0e_pr_checked_atB\x0e\n" +
+	"\f_reviewed_at\"^\n" +
 	"\n" +
 	"TaskSource\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
@@ -12517,7 +13247,75 @@ const file_proto_watchfire_proto_rawDesc = "" +
 	"\x04meta\x18\x01 \x01(\v2\x16.watchfire.RequestMetaR\x04meta\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x15\n" +
-	"\x06log_id\x18\x03 \x01(\tR\x05logId\"\xf4\x01\n" +
+	"\x06log_id\x18\x03 \x01(\tR\x05logId\"1\n" +
+	"\x10ListInboxRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"3\n" +
+	"\x05Inbox\x12*\n" +
+	"\x05items\x18\x01 \x03(\v2\x14.watchfire.InboxItemR\x05items\"\x93\x03\n" +
+	"\tInboxItem\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
+	"\tneeds_you\x18\x02 \x01(\bR\bneedsYou\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x03 \x01(\tR\tprojectId\x12!\n" +
+	"\fproject_name\x18\x04 \x01(\tR\vprojectName\x12#\n" +
+	"\rproject_color\x18\x05 \x01(\tR\fprojectColor\x12#\n" +
+	"\x04task\x18\x06 \x01(\v2\x0f.watchfire.TaskR\x04task\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\a \x01(\tR\tsessionId\x12\x14\n" +
+	"\x05title\x18\b \x01(\tR\x05title\x12\x16\n" +
+	"\x06detail\x18\t \x01(\tR\x06detail\x12*\n" +
+	"\x02at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1c\n" +
+	"\tadditions\x18\v \x01(\x05R\tadditions\x12\x1c\n" +
+	"\tdeletions\x18\f \x01(\x05R\tdeletions\x12\x14\n" +
+	"\x05files\x18\r \x01(\x05R\x05files\"\xc8\x02\n" +
+	"\x06Review\x12#\n" +
+	"\x04task\x18\x01 \x01(\v2\x0f.watchfire.TaskR\x04task\x12/\n" +
+	"\x06verify\x18\x02 \x01(\v2\x17.watchfire.VerifyResultR\x06verify\x12!\n" +
+	"\fmerge_commit\x18\x03 \x01(\tR\vmergeCommit\x12!\n" +
+	"\fundo_blocked\x18\x04 \x01(\tR\vundoBlocked\x12\x1f\n" +
+	"\vrun_command\x18\x05 \x01(\tR\n" +
+	"runCommand\x12\x1f\n" +
+	"\vrun_blocked\x18\x06 \x01(\tR\n" +
+	"runBlocked\x12#\n" +
+	"\x03app\x18\a \x01(\v2\x11.watchfire.AppRunR\x03app\x12\x16\n" +
+	"\x06active\x18\b \x01(\bR\x06active\x12#\n" +
+	"\rtarget_branch\x18\t \x01(\tR\ftargetBranch\"r\n" +
+	"\x12SetReviewedRequest\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12!\n" +
+	"\ftask_numbers\x18\x02 \x03(\x05R\vtaskNumbers\x12\x1a\n" +
+	"\breviewed\x18\x03 \x01(\bR\breviewed\"x\n" +
+	"\vLineComment\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x19\n" +
+	"\bold_side\x18\x03 \x01(\bR\aoldSide\x12\x12\n" +
+	"\x04code\x18\x04 \x01(\tR\x04code\x12\x12\n" +
+	"\x04text\x18\x05 \x01(\tR\x04text\"\xd1\x01\n" +
+	"\x15RequestChangesRequest\x12*\n" +
+	"\x04meta\x18\x01 \x01(\v2\x16.watchfire.RequestMetaR\x04meta\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x02 \x01(\tR\tprojectId\x12\x1f\n" +
+	"\vtask_number\x18\x03 \x01(\x05R\n" +
+	"taskNumber\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x122\n" +
+	"\bcomments\x18\x05 \x03(\v2\x16.watchfire.LineCommentR\bcomments\"n\n" +
+	"\x16RequestChangesResponse\x12#\n" +
+	"\x04task\x18\x01 \x01(\v2\x0f.watchfire.TaskR\x04task\x12\x10\n" +
+	"\x03how\x18\x02 \x01(\tR\x03how\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"\xe0\x01\n" +
+	"\x06AppRun\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12\x18\n" +
+	"\acommand\x18\x02 \x01(\tR\acommand\x12\x10\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\x12\x10\n" +
+	"\x03url\x18\x04 \x01(\tR\x03url\x12\x16\n" +
+	"\x06output\x18\x05 \x01(\tR\x06output\x12\x1b\n" +
+	"\texit_code\x18\x06 \x01(\x05R\bexitCode\x12>\n" +
+	"\n" +
+	"started_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampH\x00R\tstartedAt\x88\x01\x01B\r\n" +
+	"\v_started_at\"\xf4\x01\n" +
 	"\fNotification\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -13008,7 +13806,16 @@ const file_proto_watchfire_proto_rawDesc = "" +
 	"\vStopSession\x12\x15.watchfire.SessionRef\x1a\x16.google.protobuf.Empty\x12A\n" +
 	"\rFinishSession\x12\x1f.watchfire.FinishSessionRequest\x1a\x0f.watchfire.Task\x12@\n" +
 	"\x13RefreshPullRequests\x12\x14.watchfire.ProjectId\x1a\x13.watchfire.TaskList\x12D\n" +
-	"\rStartFollowUp\x12\x1f.watchfire.StartFollowUpRequest\x1a\x12.watchfire.Session2\xc3\x03\n" +
+	"\rStartFollowUp\x12\x1f.watchfire.StartFollowUpRequest\x1a\x12.watchfire.Session2\xdc\x03\n" +
+	"\rReviewService\x12:\n" +
+	"\tListInbox\x12\x1b.watchfire.ListInboxRequest\x1a\x10.watchfire.Inbox\x121\n" +
+	"\tGetReview\x12\x11.watchfire.TaskId\x1a\x11.watchfire.Review\x12A\n" +
+	"\vSetReviewed\x12\x1d.watchfire.SetReviewedRequest\x1a\x13.watchfire.TaskList\x12U\n" +
+	"\x0eRequestChanges\x12 .watchfire.RequestChangesRequest\x1a!.watchfire.RequestChangesResponse\x12/\n" +
+	"\tUndoMerge\x12\x11.watchfire.TaskId\x1a\x0f.watchfire.Task\x120\n" +
+	"\bStartApp\x12\x11.watchfire.TaskId\x1a\x11.watchfire.AppRun\x12/\n" +
+	"\aStopApp\x12\x11.watchfire.TaskId\x1a\x11.watchfire.AppRun\x12.\n" +
+	"\x06GetApp\x12\x11.watchfire.TaskId\x1a\x11.watchfire.AppRun2\xc3\x03\n" +
 	"\rBranchService\x12;\n" +
 	"\fListBranches\x12\x14.watchfire.ProjectId\x1a\x15.watchfire.BranchList\x123\n" +
 	"\tGetBranch\x12\x13.watchfire.BranchId\x1a\x11.watchfire.Branch\x12?\n" +
@@ -13061,7 +13868,7 @@ func file_proto_watchfire_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_watchfire_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_proto_watchfire_proto_msgTypes = make([]protoimpl.MessageInfo, 139)
+var file_proto_watchfire_proto_msgTypes = make([]protoimpl.MessageInfo, 148)
 var file_proto_watchfire_proto_goTypes = []any{
 	(FocusTarget)(0),                             // 0: watchfire.FocusTarget
 	(NotificationKind)(0),                        // 1: watchfire.NotificationKind
@@ -13162,72 +13969,81 @@ var file_proto_watchfire_proto_goTypes = []any{
 	(*GetLogRequest)(nil),                        // 96: watchfire.GetLogRequest
 	(*LogContent)(nil),                           // 97: watchfire.LogContent
 	(*DeleteLogRequest)(nil),                     // 98: watchfire.DeleteLogRequest
-	(*Notification)(nil),                         // 99: watchfire.Notification
-	(*SubscribeNotificationsRequest)(nil),        // 100: watchfire.SubscribeNotificationsRequest
-	(*ExportReportRequest)(nil),                  // 101: watchfire.ExportReportRequest
-	(*ExportReportResponse)(nil),                 // 102: watchfire.ExportReportResponse
-	(*GetGlobalInsightsRequest)(nil),             // 103: watchfire.GetGlobalInsightsRequest
-	(*DayBucket)(nil),                            // 104: watchfire.DayBucket
-	(*AgentBreakdown)(nil),                       // 105: watchfire.AgentBreakdown
-	(*TopProject)(nil),                           // 106: watchfire.TopProject
-	(*GlobalInsights)(nil),                       // 107: watchfire.GlobalInsights
-	(*GetProjectInsightsRequest)(nil),            // 108: watchfire.GetProjectInsightsRequest
-	(*ProjectInsights)(nil),                      // 109: watchfire.ProjectInsights
-	(*GetTaskDiffRequest)(nil),                   // 110: watchfire.GetTaskDiffRequest
-	(*FileDiffSet)(nil),                          // 111: watchfire.FileDiffSet
-	(*FileDiff)(nil),                             // 112: watchfire.FileDiff
-	(*Hunk)(nil),                                 // 113: watchfire.Hunk
-	(*DiffLine)(nil),                             // 114: watchfire.DiffLine
-	(*IntegrationEvents)(nil),                    // 115: watchfire.IntegrationEvents
-	(*WebhookIntegration)(nil),                   // 116: watchfire.WebhookIntegration
-	(*SlackIntegration)(nil),                     // 117: watchfire.SlackIntegration
-	(*DiscordIntegration)(nil),                   // 118: watchfire.DiscordIntegration
-	(*GitHubIntegration)(nil),                    // 119: watchfire.GitHubIntegration
-	(*TelegramPairedChatInfo)(nil),               // 120: watchfire.TelegramPairedChatInfo
-	(*TelegramIntegration)(nil),                  // 121: watchfire.TelegramIntegration
-	(*IntegrationsConfig)(nil),                   // 122: watchfire.IntegrationsConfig
-	(*ListIntegrationsRequest)(nil),              // 123: watchfire.ListIntegrationsRequest
-	(*SaveIntegrationRequest)(nil),               // 124: watchfire.SaveIntegrationRequest
-	(*DeleteIntegrationRequest)(nil),             // 125: watchfire.DeleteIntegrationRequest
-	(*TestIntegrationRequest)(nil),               // 126: watchfire.TestIntegrationRequest
-	(*TestIntegrationResponse)(nil),              // 127: watchfire.TestIntegrationResponse
-	(*BeginTelegramPairingRequest)(nil),          // 128: watchfire.BeginTelegramPairingRequest
-	(*BeginTelegramPairingResponse)(nil),         // 129: watchfire.BeginTelegramPairingResponse
-	(*GetTelegramPairingStatusRequest)(nil),      // 130: watchfire.GetTelegramPairingStatusRequest
-	(*TelegramPairingStatus)(nil),                // 131: watchfire.TelegramPairingStatus
-	(*RevokeTelegramChatRequest)(nil),            // 132: watchfire.RevokeTelegramChatRequest
-	(*BeginOAuthRequest)(nil),                    // 133: watchfire.BeginOAuthRequest
-	(*BeginOAuthResponse)(nil),                   // 134: watchfire.BeginOAuthResponse
-	(*GetOAuthStatusRequest)(nil),                // 135: watchfire.GetOAuthStatusRequest
-	(*OAuthStatus)(nil),                          // 136: watchfire.OAuthStatus
-	(*CancelOAuthRequest)(nil),                   // 137: watchfire.CancelOAuthRequest
-	(*PostOAuthHelloRequest)(nil),                // 138: watchfire.PostOAuthHelloRequest
-	(*PostOAuthHelloResponse)(nil),               // 139: watchfire.PostOAuthHelloResponse
-	(*InboundConfig)(nil),                        // 140: watchfire.InboundConfig
-	(*InboundStatus)(nil),                        // 141: watchfire.InboundStatus
-	(*GetInboundStatusRequest)(nil),              // 142: watchfire.GetInboundStatusRequest
-	(*SaveInboundConfigRequest)(nil),             // 143: watchfire.SaveInboundConfigRequest
-	(*DiscordGuildRegistration)(nil),             // 144: watchfire.DiscordGuildRegistration
-	nil,                                          // 145: watchfire.ProjectNotifications.EventsEntry
-	nil,                                          // 146: watchfire.Settings.AgentsEntry
-	nil,                                          // 147: watchfire.UpdateSettingsRequest.AgentsEntry
-	(*timestamppb.Timestamp)(nil),                // 148: google.protobuf.Timestamp
-	(*emptypb.Empty)(nil),                        // 149: google.protobuf.Empty
+	(*ListInboxRequest)(nil),                     // 99: watchfire.ListInboxRequest
+	(*Inbox)(nil),                                // 100: watchfire.Inbox
+	(*InboxItem)(nil),                            // 101: watchfire.InboxItem
+	(*Review)(nil),                               // 102: watchfire.Review
+	(*SetReviewedRequest)(nil),                   // 103: watchfire.SetReviewedRequest
+	(*LineComment)(nil),                          // 104: watchfire.LineComment
+	(*RequestChangesRequest)(nil),                // 105: watchfire.RequestChangesRequest
+	(*RequestChangesResponse)(nil),               // 106: watchfire.RequestChangesResponse
+	(*AppRun)(nil),                               // 107: watchfire.AppRun
+	(*Notification)(nil),                         // 108: watchfire.Notification
+	(*SubscribeNotificationsRequest)(nil),        // 109: watchfire.SubscribeNotificationsRequest
+	(*ExportReportRequest)(nil),                  // 110: watchfire.ExportReportRequest
+	(*ExportReportResponse)(nil),                 // 111: watchfire.ExportReportResponse
+	(*GetGlobalInsightsRequest)(nil),             // 112: watchfire.GetGlobalInsightsRequest
+	(*DayBucket)(nil),                            // 113: watchfire.DayBucket
+	(*AgentBreakdown)(nil),                       // 114: watchfire.AgentBreakdown
+	(*TopProject)(nil),                           // 115: watchfire.TopProject
+	(*GlobalInsights)(nil),                       // 116: watchfire.GlobalInsights
+	(*GetProjectInsightsRequest)(nil),            // 117: watchfire.GetProjectInsightsRequest
+	(*ProjectInsights)(nil),                      // 118: watchfire.ProjectInsights
+	(*GetTaskDiffRequest)(nil),                   // 119: watchfire.GetTaskDiffRequest
+	(*FileDiffSet)(nil),                          // 120: watchfire.FileDiffSet
+	(*FileDiff)(nil),                             // 121: watchfire.FileDiff
+	(*Hunk)(nil),                                 // 122: watchfire.Hunk
+	(*DiffLine)(nil),                             // 123: watchfire.DiffLine
+	(*IntegrationEvents)(nil),                    // 124: watchfire.IntegrationEvents
+	(*WebhookIntegration)(nil),                   // 125: watchfire.WebhookIntegration
+	(*SlackIntegration)(nil),                     // 126: watchfire.SlackIntegration
+	(*DiscordIntegration)(nil),                   // 127: watchfire.DiscordIntegration
+	(*GitHubIntegration)(nil),                    // 128: watchfire.GitHubIntegration
+	(*TelegramPairedChatInfo)(nil),               // 129: watchfire.TelegramPairedChatInfo
+	(*TelegramIntegration)(nil),                  // 130: watchfire.TelegramIntegration
+	(*IntegrationsConfig)(nil),                   // 131: watchfire.IntegrationsConfig
+	(*ListIntegrationsRequest)(nil),              // 132: watchfire.ListIntegrationsRequest
+	(*SaveIntegrationRequest)(nil),               // 133: watchfire.SaveIntegrationRequest
+	(*DeleteIntegrationRequest)(nil),             // 134: watchfire.DeleteIntegrationRequest
+	(*TestIntegrationRequest)(nil),               // 135: watchfire.TestIntegrationRequest
+	(*TestIntegrationResponse)(nil),              // 136: watchfire.TestIntegrationResponse
+	(*BeginTelegramPairingRequest)(nil),          // 137: watchfire.BeginTelegramPairingRequest
+	(*BeginTelegramPairingResponse)(nil),         // 138: watchfire.BeginTelegramPairingResponse
+	(*GetTelegramPairingStatusRequest)(nil),      // 139: watchfire.GetTelegramPairingStatusRequest
+	(*TelegramPairingStatus)(nil),                // 140: watchfire.TelegramPairingStatus
+	(*RevokeTelegramChatRequest)(nil),            // 141: watchfire.RevokeTelegramChatRequest
+	(*BeginOAuthRequest)(nil),                    // 142: watchfire.BeginOAuthRequest
+	(*BeginOAuthResponse)(nil),                   // 143: watchfire.BeginOAuthResponse
+	(*GetOAuthStatusRequest)(nil),                // 144: watchfire.GetOAuthStatusRequest
+	(*OAuthStatus)(nil),                          // 145: watchfire.OAuthStatus
+	(*CancelOAuthRequest)(nil),                   // 146: watchfire.CancelOAuthRequest
+	(*PostOAuthHelloRequest)(nil),                // 147: watchfire.PostOAuthHelloRequest
+	(*PostOAuthHelloResponse)(nil),               // 148: watchfire.PostOAuthHelloResponse
+	(*InboundConfig)(nil),                        // 149: watchfire.InboundConfig
+	(*InboundStatus)(nil),                        // 150: watchfire.InboundStatus
+	(*GetInboundStatusRequest)(nil),              // 151: watchfire.GetInboundStatusRequest
+	(*SaveInboundConfigRequest)(nil),             // 152: watchfire.SaveInboundConfigRequest
+	(*DiscordGuildRegistration)(nil),             // 153: watchfire.DiscordGuildRegistration
+	nil,                                          // 154: watchfire.ProjectNotifications.EventsEntry
+	nil,                                          // 155: watchfire.Settings.AgentsEntry
+	nil,                                          // 156: watchfire.UpdateSettingsRequest.AgentsEntry
+	(*timestamppb.Timestamp)(nil),                // 157: google.protobuf.Timestamp
+	(*emptypb.Empty)(nil),                        // 158: google.protobuf.Empty
 }
 var file_proto_watchfire_proto_depIdxs = []int32{
-	148, // 0: watchfire.Project.created_at:type_name -> google.protobuf.Timestamp
-	148, // 1: watchfire.Project.updated_at:type_name -> google.protobuf.Timestamp
+	157, // 0: watchfire.Project.created_at:type_name -> google.protobuf.Timestamp
+	157, // 1: watchfire.Project.updated_at:type_name -> google.protobuf.Timestamp
 	19,  // 2: watchfire.Project.notifications:type_name -> watchfire.ProjectNotifications
 	18,  // 3: watchfire.Project.integrations:type_name -> watchfire.ProjectIntegrations
 	17,  // 4: watchfire.Project.workflow:type_name -> watchfire.ProjectWorkflow
 	11,  // 5: watchfire.Project.checks:type_name -> watchfire.ProjectChecks
 	12,  // 6: watchfire.ProjectChecks.checks:type_name -> watchfire.Check
 	11,  // 7: watchfire.CheckSuggestion.checks:type_name -> watchfire.ProjectChecks
-	148, // 8: watchfire.VerifyResult.started_at:type_name -> google.protobuf.Timestamp
-	148, // 9: watchfire.VerifyResult.finished_at:type_name -> google.protobuf.Timestamp
+	157, // 8: watchfire.VerifyResult.started_at:type_name -> google.protobuf.Timestamp
+	157, // 9: watchfire.VerifyResult.finished_at:type_name -> google.protobuf.Timestamp
 	15,  // 10: watchfire.VerifyResult.checks:type_name -> watchfire.CheckResult
 	16,  // 11: watchfire.VerifyResult.review:type_name -> watchfire.ReviewResult
-	145, // 12: watchfire.ProjectNotifications.events:type_name -> watchfire.ProjectNotifications.EventsEntry
+	154, // 12: watchfire.ProjectNotifications.events:type_name -> watchfire.ProjectNotifications.EventsEntry
 	78,  // 13: watchfire.ProjectNotifications.quiet_hours_override:type_name -> watchfire.QuietHoursConfig
 	9,   // 14: watchfire.ProjectId.meta:type_name -> watchfire.RequestMeta
 	10,  // 15: watchfire.ProjectList.projects:type_name -> watchfire.Project
@@ -13238,331 +14054,358 @@ var file_proto_watchfire_proto_depIdxs = []int32{
 	17,  // 20: watchfire.UpdateProjectRequest.workflow:type_name -> watchfire.ProjectWorkflow
 	11,  // 21: watchfire.UpdateProjectRequest.checks:type_name -> watchfire.ProjectChecks
 	9,   // 22: watchfire.ReorderProjectsRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 23: watchfire.Task.created_at:type_name -> google.protobuf.Timestamp
-	148, // 24: watchfire.Task.started_at:type_name -> google.protobuf.Timestamp
-	148, // 25: watchfire.Task.completed_at:type_name -> google.protobuf.Timestamp
-	148, // 26: watchfire.Task.updated_at:type_name -> google.protobuf.Timestamp
-	148, // 27: watchfire.Task.deleted_at:type_name -> google.protobuf.Timestamp
+	157, // 23: watchfire.Task.created_at:type_name -> google.protobuf.Timestamp
+	157, // 24: watchfire.Task.started_at:type_name -> google.protobuf.Timestamp
+	157, // 25: watchfire.Task.completed_at:type_name -> google.protobuf.Timestamp
+	157, // 26: watchfire.Task.updated_at:type_name -> google.protobuf.Timestamp
+	157, // 27: watchfire.Task.deleted_at:type_name -> google.protobuf.Timestamp
 	28,  // 28: watchfire.Task.source:type_name -> watchfire.TaskSource
-	148, // 29: watchfire.Task.pr_checked_at:type_name -> google.protobuf.Timestamp
-	9,   // 30: watchfire.TaskId.meta:type_name -> watchfire.RequestMeta
-	27,  // 31: watchfire.TaskList.tasks:type_name -> watchfire.Task
-	31,  // 32: watchfire.MalformedTaskList.tasks:type_name -> watchfire.MalformedTask
-	9,   // 33: watchfire.ListMalformedTasksRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 34: watchfire.ListTasksRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 35: watchfire.CreateTaskRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 36: watchfire.UpdateTaskRequest.meta:type_name -> watchfire.RequestMeta
-	37,  // 37: watchfire.UpdateTaskRequest.depends_on:type_name -> watchfire.TaskNumbers
-	9,   // 38: watchfire.BulkUpdateStatusRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 39: watchfire.BulkDeleteRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 40: watchfire.BulkRestoreRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 41: watchfire.CreateTasksBatchRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 42: watchfire.ArchiveRetrofitRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 43: watchfire.ReorderTasksRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 44: watchfire.DaemonStatus.started_at:type_name -> google.protobuf.Timestamp
-	55,  // 45: watchfire.AgentStatus.issue:type_name -> watchfire.AgentIssue
-	148, // 46: watchfire.AgentStatus.started_at:type_name -> google.protobuf.Timestamp
-	9,   // 47: watchfire.StartAgentRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 48: watchfire.SubscribeScreenRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 49: watchfire.ScrollbackRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 50: watchfire.SendInputRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 51: watchfire.ResizeRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 52: watchfire.SubscribeRawOutputRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 53: watchfire.AgentIssue.detected_at:type_name -> google.protobuf.Timestamp
-	148, // 54: watchfire.AgentIssue.reset_at:type_name -> google.protobuf.Timestamp
-	148, // 55: watchfire.AgentIssue.cooldown_until:type_name -> google.protobuf.Timestamp
-	9,   // 56: watchfire.SubscribeAgentIssuesRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 57: watchfire.Session.started_at:type_name -> google.protobuf.Timestamp
-	55,  // 58: watchfire.Session.issue:type_name -> watchfire.AgentIssue
-	9,   // 59: watchfire.ListSessionsRequest.meta:type_name -> watchfire.RequestMeta
-	57,  // 60: watchfire.SessionList.sessions:type_name -> watchfire.Session
-	9,   // 61: watchfire.StartSessionRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 62: watchfire.SessionRef.meta:type_name -> watchfire.RequestMeta
-	9,   // 63: watchfire.StartFollowUpRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 64: watchfire.FinishSessionRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 65: watchfire.ListGitHubIssuesRequest.meta:type_name -> watchfire.RequestMeta
-	64,  // 66: watchfire.GitHubIssueList.issues:type_name -> watchfire.GitHubIssue
-	9,   // 67: watchfire.ImportGitHubIssuesRequest.meta:type_name -> watchfire.RequestMeta
-	27,  // 68: watchfire.ImportGitHubIssuesResponse.tasks:type_name -> watchfire.Task
-	69,  // 69: watchfire.BranchList.branches:type_name -> watchfire.Branch
-	9,   // 70: watchfire.BranchId.meta:type_name -> watchfire.RequestMeta
-	9,   // 71: watchfire.MergeBranchRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 72: watchfire.BulkBranchRequest.meta:type_name -> watchfire.RequestMeta
-	79,  // 73: watchfire.DefaultsConfig.notifications:type_name -> watchfire.NotificationsConfig
-	76,  // 74: watchfire.NotificationsConfig.events:type_name -> watchfire.NotificationsEvents
-	77,  // 75: watchfire.NotificationsConfig.sounds:type_name -> watchfire.NotificationsSounds
-	78,  // 76: watchfire.NotificationsConfig.quiet_hours:type_name -> watchfire.QuietHoursConfig
-	146, // 77: watchfire.Settings.agents:type_name -> watchfire.Settings.AgentsEntry
-	75,  // 78: watchfire.Settings.defaults:type_name -> watchfire.DefaultsConfig
-	80,  // 79: watchfire.Settings.updates:type_name -> watchfire.UpdatesConfig
-	81,  // 80: watchfire.Settings.appearance:type_name -> watchfire.AppearanceConfig
-	9,   // 81: watchfire.UpdateSettingsRequest.meta:type_name -> watchfire.RequestMeta
-	75,  // 82: watchfire.UpdateSettingsRequest.defaults:type_name -> watchfire.DefaultsConfig
-	80,  // 83: watchfire.UpdateSettingsRequest.updates:type_name -> watchfire.UpdatesConfig
-	81,  // 84: watchfire.UpdateSettingsRequest.appearance:type_name -> watchfire.AppearanceConfig
-	147, // 85: watchfire.UpdateSettingsRequest.agents:type_name -> watchfire.UpdateSettingsRequest.AgentsEntry
-	84,  // 86: watchfire.AgentList.agents:type_name -> watchfire.AgentInfo
-	86,  // 87: watchfire.McpClientStatusList.clients:type_name -> watchfire.McpClientStatus
-	9,   // 88: watchfire.InstallMcpClientRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 89: watchfire.SetGitHubAutoPRScopeRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 90: watchfire.SetProjectIntegrationBindingsRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 91: watchfire.SubscribeFocusEventsRequest.meta:type_name -> watchfire.RequestMeta
-	0,   // 92: watchfire.FocusEvent.target:type_name -> watchfire.FocusTarget
-	9,   // 93: watchfire.ListLogsRequest.meta:type_name -> watchfire.RequestMeta
-	94,  // 94: watchfire.LogList.logs:type_name -> watchfire.LogEntry
-	9,   // 95: watchfire.GetLogRequest.meta:type_name -> watchfire.RequestMeta
-	94,  // 96: watchfire.LogContent.entry:type_name -> watchfire.LogEntry
-	9,   // 97: watchfire.DeleteLogRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 98: watchfire.Notification.emitted_at:type_name -> google.protobuf.Timestamp
-	1,   // 99: watchfire.Notification.kind:type_name -> watchfire.NotificationKind
-	9,   // 100: watchfire.SubscribeNotificationsRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 101: watchfire.ExportReportRequest.meta:type_name -> watchfire.RequestMeta
-	2,   // 102: watchfire.ExportReportRequest.format:type_name -> watchfire.ExportFormat
-	148, // 103: watchfire.ExportReportRequest.window_start:type_name -> google.protobuf.Timestamp
-	148, // 104: watchfire.ExportReportRequest.window_end:type_name -> google.protobuf.Timestamp
-	9,   // 105: watchfire.GetGlobalInsightsRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 106: watchfire.GetGlobalInsightsRequest.window_start:type_name -> google.protobuf.Timestamp
-	148, // 107: watchfire.GetGlobalInsightsRequest.window_end:type_name -> google.protobuf.Timestamp
-	104, // 108: watchfire.GlobalInsights.tasks_by_day:type_name -> watchfire.DayBucket
-	106, // 109: watchfire.GlobalInsights.top_projects:type_name -> watchfire.TopProject
-	105, // 110: watchfire.GlobalInsights.agent_breakdown:type_name -> watchfire.AgentBreakdown
-	148, // 111: watchfire.GlobalInsights.window_start:type_name -> google.protobuf.Timestamp
-	148, // 112: watchfire.GlobalInsights.window_end:type_name -> google.protobuf.Timestamp
-	9,   // 113: watchfire.GetProjectInsightsRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 114: watchfire.GetProjectInsightsRequest.window_start:type_name -> google.protobuf.Timestamp
-	148, // 115: watchfire.GetProjectInsightsRequest.window_end:type_name -> google.protobuf.Timestamp
-	104, // 116: watchfire.ProjectInsights.tasks_by_day:type_name -> watchfire.DayBucket
-	105, // 117: watchfire.ProjectInsights.agent_breakdown:type_name -> watchfire.AgentBreakdown
-	148, // 118: watchfire.ProjectInsights.window_start:type_name -> google.protobuf.Timestamp
-	148, // 119: watchfire.ProjectInsights.window_end:type_name -> google.protobuf.Timestamp
-	9,   // 120: watchfire.GetTaskDiffRequest.meta:type_name -> watchfire.RequestMeta
-	112, // 121: watchfire.FileDiffSet.files:type_name -> watchfire.FileDiff
-	7,   // 122: watchfire.FileDiff.status:type_name -> watchfire.FileDiff.Status
-	113, // 123: watchfire.FileDiff.hunks:type_name -> watchfire.Hunk
-	114, // 124: watchfire.Hunk.lines:type_name -> watchfire.DiffLine
-	8,   // 125: watchfire.DiffLine.kind:type_name -> watchfire.DiffLine.Kind
-	115, // 126: watchfire.WebhookIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
-	115, // 127: watchfire.SlackIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
-	115, // 128: watchfire.DiscordIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
-	148, // 129: watchfire.TelegramPairedChatInfo.paired_at:type_name -> google.protobuf.Timestamp
-	115, // 130: watchfire.TelegramIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
-	120, // 131: watchfire.TelegramIntegration.paired_chats:type_name -> watchfire.TelegramPairedChatInfo
-	116, // 132: watchfire.IntegrationsConfig.webhooks:type_name -> watchfire.WebhookIntegration
-	117, // 133: watchfire.IntegrationsConfig.slack:type_name -> watchfire.SlackIntegration
-	118, // 134: watchfire.IntegrationsConfig.discord:type_name -> watchfire.DiscordIntegration
-	119, // 135: watchfire.IntegrationsConfig.github:type_name -> watchfire.GitHubIntegration
-	121, // 136: watchfire.IntegrationsConfig.telegram:type_name -> watchfire.TelegramIntegration
-	9,   // 137: watchfire.ListIntegrationsRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 138: watchfire.SaveIntegrationRequest.meta:type_name -> watchfire.RequestMeta
-	116, // 139: watchfire.SaveIntegrationRequest.webhook:type_name -> watchfire.WebhookIntegration
-	117, // 140: watchfire.SaveIntegrationRequest.slack:type_name -> watchfire.SlackIntegration
-	118, // 141: watchfire.SaveIntegrationRequest.discord:type_name -> watchfire.DiscordIntegration
-	119, // 142: watchfire.SaveIntegrationRequest.github:type_name -> watchfire.GitHubIntegration
-	121, // 143: watchfire.SaveIntegrationRequest.telegram:type_name -> watchfire.TelegramIntegration
-	9,   // 144: watchfire.DeleteIntegrationRequest.meta:type_name -> watchfire.RequestMeta
-	3,   // 145: watchfire.DeleteIntegrationRequest.kind:type_name -> watchfire.IntegrationKind
-	9,   // 146: watchfire.TestIntegrationRequest.meta:type_name -> watchfire.RequestMeta
-	3,   // 147: watchfire.TestIntegrationRequest.kind:type_name -> watchfire.IntegrationKind
-	9,   // 148: watchfire.BeginTelegramPairingRequest.meta:type_name -> watchfire.RequestMeta
-	148, // 149: watchfire.BeginTelegramPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
-	9,   // 150: watchfire.GetTelegramPairingStatusRequest.meta:type_name -> watchfire.RequestMeta
-	4,   // 151: watchfire.TelegramPairingStatus.state:type_name -> watchfire.TelegramPairingState
-	148, // 152: watchfire.TelegramPairingStatus.expires_at:type_name -> google.protobuf.Timestamp
-	120, // 153: watchfire.TelegramPairingStatus.chat:type_name -> watchfire.TelegramPairedChatInfo
-	9,   // 154: watchfire.RevokeTelegramChatRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 155: watchfire.BeginOAuthRequest.meta:type_name -> watchfire.RequestMeta
-	5,   // 156: watchfire.BeginOAuthRequest.provider:type_name -> watchfire.OAuthProvider
-	9,   // 157: watchfire.GetOAuthStatusRequest.meta:type_name -> watchfire.RequestMeta
-	5,   // 158: watchfire.GetOAuthStatusRequest.provider:type_name -> watchfire.OAuthProvider
-	5,   // 159: watchfire.OAuthStatus.provider:type_name -> watchfire.OAuthProvider
-	6,   // 160: watchfire.OAuthStatus.state:type_name -> watchfire.OAuthState
-	9,   // 161: watchfire.CancelOAuthRequest.meta:type_name -> watchfire.RequestMeta
-	5,   // 162: watchfire.CancelOAuthRequest.provider:type_name -> watchfire.OAuthProvider
-	9,   // 163: watchfire.PostOAuthHelloRequest.meta:type_name -> watchfire.RequestMeta
-	5,   // 164: watchfire.PostOAuthHelloRequest.provider:type_name -> watchfire.OAuthProvider
-	140, // 165: watchfire.InboundStatus.config:type_name -> watchfire.InboundConfig
-	144, // 166: watchfire.InboundStatus.discord_guilds:type_name -> watchfire.DiscordGuildRegistration
-	9,   // 167: watchfire.GetInboundStatusRequest.meta:type_name -> watchfire.RequestMeta
-	9,   // 168: watchfire.SaveInboundConfigRequest.meta:type_name -> watchfire.RequestMeta
-	140, // 169: watchfire.SaveInboundConfigRequest.config:type_name -> watchfire.InboundConfig
-	20,  // 170: watchfire.ProjectNotifications.EventsEntry.value:type_name -> watchfire.ProjectEventPref
-	74,  // 171: watchfire.Settings.AgentsEntry.value:type_name -> watchfire.AgentConfig
-	74,  // 172: watchfire.UpdateSettingsRequest.AgentsEntry.value:type_name -> watchfire.AgentConfig
-	149, // 173: watchfire.ProjectService.ListProjects:input_type -> google.protobuf.Empty
-	21,  // 174: watchfire.ProjectService.GetProject:input_type -> watchfire.ProjectId
-	23,  // 175: watchfire.ProjectService.CreateProject:input_type -> watchfire.CreateProjectRequest
-	24,  // 176: watchfire.ProjectService.UpdateProject:input_type -> watchfire.UpdateProjectRequest
-	21,  // 177: watchfire.ProjectService.DeleteProject:input_type -> watchfire.ProjectId
-	21,  // 178: watchfire.ProjectService.GetGitInfo:input_type -> watchfire.ProjectId
-	25,  // 179: watchfire.ProjectService.ReorderProjects:input_type -> watchfire.ReorderProjectsRequest
-	21,  // 180: watchfire.ProjectService.SuggestChecks:input_type -> watchfire.ProjectId
-	21,  // 181: watchfire.ProjectService.RegenerateProjectId:input_type -> watchfire.ProjectId
-	21,  // 182: watchfire.ProjectService.ResetTaskNumbering:input_type -> watchfire.ProjectId
-	21,  // 183: watchfire.ProjectService.UnregisterProject:input_type -> watchfire.ProjectId
-	89,  // 184: watchfire.ProjectService.SetGitHubAutoPRScope:input_type -> watchfire.SetGitHubAutoPRScopeRequest
-	90,  // 185: watchfire.ProjectService.SetProjectIntegrationBindings:input_type -> watchfire.SetProjectIntegrationBindingsRequest
-	34,  // 186: watchfire.TaskService.ListTasks:input_type -> watchfire.ListTasksRequest
-	33,  // 187: watchfire.TaskService.ListMalformedTasks:input_type -> watchfire.ListMalformedTasksRequest
-	29,  // 188: watchfire.TaskService.GetTask:input_type -> watchfire.TaskId
-	35,  // 189: watchfire.TaskService.CreateTask:input_type -> watchfire.CreateTaskRequest
-	36,  // 190: watchfire.TaskService.UpdateTask:input_type -> watchfire.UpdateTaskRequest
-	29,  // 191: watchfire.TaskService.DeleteTask:input_type -> watchfire.TaskId
-	29,  // 192: watchfire.TaskService.RestoreTask:input_type -> watchfire.TaskId
-	29,  // 193: watchfire.TaskService.PermanentDeleteTask:input_type -> watchfire.TaskId
-	21,  // 194: watchfire.TaskService.EmptyTrash:input_type -> watchfire.ProjectId
-	38,  // 195: watchfire.TaskService.BulkUpdateStatus:input_type -> watchfire.BulkUpdateStatusRequest
-	39,  // 196: watchfire.TaskService.BulkDelete:input_type -> watchfire.BulkDeleteRequest
-	40,  // 197: watchfire.TaskService.BulkRestore:input_type -> watchfire.BulkRestoreRequest
-	43,  // 198: watchfire.TaskService.ReorderTasks:input_type -> watchfire.ReorderTasksRequest
-	41,  // 199: watchfire.TaskService.CreateTasksBatch:input_type -> watchfire.CreateTasksBatchRequest
-	42,  // 200: watchfire.TaskService.ArchiveRetrofitTasks:input_type -> watchfire.ArchiveRetrofitRequest
-	65,  // 201: watchfire.TaskService.ListGitHubIssues:input_type -> watchfire.ListGitHubIssuesRequest
-	67,  // 202: watchfire.TaskService.ImportGitHubIssues:input_type -> watchfire.ImportGitHubIssuesRequest
-	29,  // 203: watchfire.TaskService.GetVerifyResult:input_type -> watchfire.TaskId
-	29,  // 204: watchfire.TaskService.StopVerification:input_type -> watchfire.TaskId
-	149, // 205: watchfire.DaemonService.GetStatus:input_type -> google.protobuf.Empty
-	149, // 206: watchfire.DaemonService.Shutdown:input_type -> google.protobuf.Empty
-	149, // 207: watchfire.DaemonService.Ping:input_type -> google.protobuf.Empty
-	91,  // 208: watchfire.DaemonService.SubscribeFocusEvents:input_type -> watchfire.SubscribeFocusEventsRequest
-	93,  // 209: watchfire.LogService.ListLogs:input_type -> watchfire.ListLogsRequest
-	96,  // 210: watchfire.LogService.GetLog:input_type -> watchfire.GetLogRequest
-	98,  // 211: watchfire.LogService.DeleteLog:input_type -> watchfire.DeleteLogRequest
-	46,  // 212: watchfire.AgentService.StartAgent:input_type -> watchfire.StartAgentRequest
-	21,  // 213: watchfire.AgentService.StopAgent:input_type -> watchfire.ProjectId
-	21,  // 214: watchfire.AgentService.GetAgentStatus:input_type -> watchfire.ProjectId
-	48,  // 215: watchfire.AgentService.SubscribeScreen:input_type -> watchfire.SubscribeScreenRequest
-	49,  // 216: watchfire.AgentService.GetScrollback:input_type -> watchfire.ScrollbackRequest
-	51,  // 217: watchfire.AgentService.SendInput:input_type -> watchfire.SendInputRequest
-	52,  // 218: watchfire.AgentService.Resize:input_type -> watchfire.ResizeRequest
-	53,  // 219: watchfire.AgentService.SubscribeRawOutput:input_type -> watchfire.SubscribeRawOutputRequest
-	56,  // 220: watchfire.AgentService.SubscribeAgentIssues:input_type -> watchfire.SubscribeAgentIssuesRequest
-	21,  // 221: watchfire.AgentService.ResumeAgent:input_type -> watchfire.ProjectId
-	58,  // 222: watchfire.SessionService.ListSessions:input_type -> watchfire.ListSessionsRequest
-	60,  // 223: watchfire.SessionService.StartSession:input_type -> watchfire.StartSessionRequest
-	61,  // 224: watchfire.SessionService.StopSession:input_type -> watchfire.SessionRef
-	63,  // 225: watchfire.SessionService.FinishSession:input_type -> watchfire.FinishSessionRequest
-	21,  // 226: watchfire.SessionService.RefreshPullRequests:input_type -> watchfire.ProjectId
-	62,  // 227: watchfire.SessionService.StartFollowUp:input_type -> watchfire.StartFollowUpRequest
-	21,  // 228: watchfire.BranchService.ListBranches:input_type -> watchfire.ProjectId
-	71,  // 229: watchfire.BranchService.GetBranch:input_type -> watchfire.BranchId
-	72,  // 230: watchfire.BranchService.MergeBranch:input_type -> watchfire.MergeBranchRequest
-	71,  // 231: watchfire.BranchService.DeleteBranch:input_type -> watchfire.BranchId
-	21,  // 232: watchfire.BranchService.PruneBranches:input_type -> watchfire.ProjectId
-	73,  // 233: watchfire.BranchService.BulkMerge:input_type -> watchfire.BulkBranchRequest
-	73,  // 234: watchfire.BranchService.BulkDelete:input_type -> watchfire.BulkBranchRequest
-	149, // 235: watchfire.SettingsService.GetSettings:input_type -> google.protobuf.Empty
-	83,  // 236: watchfire.SettingsService.UpdateSettings:input_type -> watchfire.UpdateSettingsRequest
-	149, // 237: watchfire.SettingsService.ListAgents:input_type -> google.protobuf.Empty
-	149, // 238: watchfire.SettingsService.GetMcpClientStatus:input_type -> google.protobuf.Empty
-	88,  // 239: watchfire.SettingsService.InstallMcpClient:input_type -> watchfire.InstallMcpClientRequest
-	100, // 240: watchfire.NotificationService.Subscribe:input_type -> watchfire.SubscribeNotificationsRequest
-	101, // 241: watchfire.InsightsService.ExportReport:input_type -> watchfire.ExportReportRequest
-	103, // 242: watchfire.InsightsService.GetGlobalInsights:input_type -> watchfire.GetGlobalInsightsRequest
-	108, // 243: watchfire.InsightsService.GetProjectInsights:input_type -> watchfire.GetProjectInsightsRequest
-	110, // 244: watchfire.InsightsService.GetTaskDiff:input_type -> watchfire.GetTaskDiffRequest
-	123, // 245: watchfire.IntegrationsService.ListIntegrations:input_type -> watchfire.ListIntegrationsRequest
-	124, // 246: watchfire.IntegrationsService.SaveIntegration:input_type -> watchfire.SaveIntegrationRequest
-	125, // 247: watchfire.IntegrationsService.DeleteIntegration:input_type -> watchfire.DeleteIntegrationRequest
-	126, // 248: watchfire.IntegrationsService.TestIntegration:input_type -> watchfire.TestIntegrationRequest
-	142, // 249: watchfire.IntegrationsService.GetInboundStatus:input_type -> watchfire.GetInboundStatusRequest
-	143, // 250: watchfire.IntegrationsService.SaveInboundConfig:input_type -> watchfire.SaveInboundConfigRequest
-	133, // 251: watchfire.IntegrationsService.BeginOAuth:input_type -> watchfire.BeginOAuthRequest
-	135, // 252: watchfire.IntegrationsService.GetOAuthStatus:input_type -> watchfire.GetOAuthStatusRequest
-	137, // 253: watchfire.IntegrationsService.CancelOAuth:input_type -> watchfire.CancelOAuthRequest
-	138, // 254: watchfire.IntegrationsService.PostOAuthHello:input_type -> watchfire.PostOAuthHelloRequest
-	128, // 255: watchfire.IntegrationsService.BeginTelegramPairing:input_type -> watchfire.BeginTelegramPairingRequest
-	130, // 256: watchfire.IntegrationsService.GetTelegramPairingStatus:input_type -> watchfire.GetTelegramPairingStatusRequest
-	132, // 257: watchfire.IntegrationsService.RevokeTelegramChat:input_type -> watchfire.RevokeTelegramChatRequest
-	22,  // 258: watchfire.ProjectService.ListProjects:output_type -> watchfire.ProjectList
-	10,  // 259: watchfire.ProjectService.GetProject:output_type -> watchfire.Project
-	10,  // 260: watchfire.ProjectService.CreateProject:output_type -> watchfire.Project
-	10,  // 261: watchfire.ProjectService.UpdateProject:output_type -> watchfire.Project
-	149, // 262: watchfire.ProjectService.DeleteProject:output_type -> google.protobuf.Empty
-	26,  // 263: watchfire.ProjectService.GetGitInfo:output_type -> watchfire.GitInfo
-	22,  // 264: watchfire.ProjectService.ReorderProjects:output_type -> watchfire.ProjectList
-	13,  // 265: watchfire.ProjectService.SuggestChecks:output_type -> watchfire.CheckSuggestion
-	10,  // 266: watchfire.ProjectService.RegenerateProjectId:output_type -> watchfire.Project
-	10,  // 267: watchfire.ProjectService.ResetTaskNumbering:output_type -> watchfire.Project
-	149, // 268: watchfire.ProjectService.UnregisterProject:output_type -> google.protobuf.Empty
-	149, // 269: watchfire.ProjectService.SetGitHubAutoPRScope:output_type -> google.protobuf.Empty
-	10,  // 270: watchfire.ProjectService.SetProjectIntegrationBindings:output_type -> watchfire.Project
-	30,  // 271: watchfire.TaskService.ListTasks:output_type -> watchfire.TaskList
-	32,  // 272: watchfire.TaskService.ListMalformedTasks:output_type -> watchfire.MalformedTaskList
-	27,  // 273: watchfire.TaskService.GetTask:output_type -> watchfire.Task
-	27,  // 274: watchfire.TaskService.CreateTask:output_type -> watchfire.Task
-	27,  // 275: watchfire.TaskService.UpdateTask:output_type -> watchfire.Task
-	27,  // 276: watchfire.TaskService.DeleteTask:output_type -> watchfire.Task
-	27,  // 277: watchfire.TaskService.RestoreTask:output_type -> watchfire.Task
-	149, // 278: watchfire.TaskService.PermanentDeleteTask:output_type -> google.protobuf.Empty
-	149, // 279: watchfire.TaskService.EmptyTrash:output_type -> google.protobuf.Empty
-	30,  // 280: watchfire.TaskService.BulkUpdateStatus:output_type -> watchfire.TaskList
-	30,  // 281: watchfire.TaskService.BulkDelete:output_type -> watchfire.TaskList
-	30,  // 282: watchfire.TaskService.BulkRestore:output_type -> watchfire.TaskList
-	30,  // 283: watchfire.TaskService.ReorderTasks:output_type -> watchfire.TaskList
-	30,  // 284: watchfire.TaskService.CreateTasksBatch:output_type -> watchfire.TaskList
-	30,  // 285: watchfire.TaskService.ArchiveRetrofitTasks:output_type -> watchfire.TaskList
-	66,  // 286: watchfire.TaskService.ListGitHubIssues:output_type -> watchfire.GitHubIssueList
-	68,  // 287: watchfire.TaskService.ImportGitHubIssues:output_type -> watchfire.ImportGitHubIssuesResponse
-	14,  // 288: watchfire.TaskService.GetVerifyResult:output_type -> watchfire.VerifyResult
-	27,  // 289: watchfire.TaskService.StopVerification:output_type -> watchfire.Task
-	44,  // 290: watchfire.DaemonService.GetStatus:output_type -> watchfire.DaemonStatus
-	149, // 291: watchfire.DaemonService.Shutdown:output_type -> google.protobuf.Empty
-	149, // 292: watchfire.DaemonService.Ping:output_type -> google.protobuf.Empty
-	92,  // 293: watchfire.DaemonService.SubscribeFocusEvents:output_type -> watchfire.FocusEvent
-	95,  // 294: watchfire.LogService.ListLogs:output_type -> watchfire.LogList
-	97,  // 295: watchfire.LogService.GetLog:output_type -> watchfire.LogContent
-	149, // 296: watchfire.LogService.DeleteLog:output_type -> google.protobuf.Empty
-	45,  // 297: watchfire.AgentService.StartAgent:output_type -> watchfire.AgentStatus
-	149, // 298: watchfire.AgentService.StopAgent:output_type -> google.protobuf.Empty
-	45,  // 299: watchfire.AgentService.GetAgentStatus:output_type -> watchfire.AgentStatus
-	47,  // 300: watchfire.AgentService.SubscribeScreen:output_type -> watchfire.ScreenBuffer
-	50,  // 301: watchfire.AgentService.GetScrollback:output_type -> watchfire.ScrollbackLines
-	149, // 302: watchfire.AgentService.SendInput:output_type -> google.protobuf.Empty
-	149, // 303: watchfire.AgentService.Resize:output_type -> google.protobuf.Empty
-	54,  // 304: watchfire.AgentService.SubscribeRawOutput:output_type -> watchfire.RawOutputChunk
-	55,  // 305: watchfire.AgentService.SubscribeAgentIssues:output_type -> watchfire.AgentIssue
-	45,  // 306: watchfire.AgentService.ResumeAgent:output_type -> watchfire.AgentStatus
-	59,  // 307: watchfire.SessionService.ListSessions:output_type -> watchfire.SessionList
-	57,  // 308: watchfire.SessionService.StartSession:output_type -> watchfire.Session
-	149, // 309: watchfire.SessionService.StopSession:output_type -> google.protobuf.Empty
-	27,  // 310: watchfire.SessionService.FinishSession:output_type -> watchfire.Task
-	30,  // 311: watchfire.SessionService.RefreshPullRequests:output_type -> watchfire.TaskList
-	57,  // 312: watchfire.SessionService.StartFollowUp:output_type -> watchfire.Session
-	70,  // 313: watchfire.BranchService.ListBranches:output_type -> watchfire.BranchList
-	69,  // 314: watchfire.BranchService.GetBranch:output_type -> watchfire.Branch
-	69,  // 315: watchfire.BranchService.MergeBranch:output_type -> watchfire.Branch
-	149, // 316: watchfire.BranchService.DeleteBranch:output_type -> google.protobuf.Empty
-	70,  // 317: watchfire.BranchService.PruneBranches:output_type -> watchfire.BranchList
-	70,  // 318: watchfire.BranchService.BulkMerge:output_type -> watchfire.BranchList
-	149, // 319: watchfire.BranchService.BulkDelete:output_type -> google.protobuf.Empty
-	82,  // 320: watchfire.SettingsService.GetSettings:output_type -> watchfire.Settings
-	82,  // 321: watchfire.SettingsService.UpdateSettings:output_type -> watchfire.Settings
-	85,  // 322: watchfire.SettingsService.ListAgents:output_type -> watchfire.AgentList
-	87,  // 323: watchfire.SettingsService.GetMcpClientStatus:output_type -> watchfire.McpClientStatusList
-	86,  // 324: watchfire.SettingsService.InstallMcpClient:output_type -> watchfire.McpClientStatus
-	99,  // 325: watchfire.NotificationService.Subscribe:output_type -> watchfire.Notification
-	102, // 326: watchfire.InsightsService.ExportReport:output_type -> watchfire.ExportReportResponse
-	107, // 327: watchfire.InsightsService.GetGlobalInsights:output_type -> watchfire.GlobalInsights
-	109, // 328: watchfire.InsightsService.GetProjectInsights:output_type -> watchfire.ProjectInsights
-	111, // 329: watchfire.InsightsService.GetTaskDiff:output_type -> watchfire.FileDiffSet
-	122, // 330: watchfire.IntegrationsService.ListIntegrations:output_type -> watchfire.IntegrationsConfig
-	122, // 331: watchfire.IntegrationsService.SaveIntegration:output_type -> watchfire.IntegrationsConfig
-	122, // 332: watchfire.IntegrationsService.DeleteIntegration:output_type -> watchfire.IntegrationsConfig
-	127, // 333: watchfire.IntegrationsService.TestIntegration:output_type -> watchfire.TestIntegrationResponse
-	141, // 334: watchfire.IntegrationsService.GetInboundStatus:output_type -> watchfire.InboundStatus
-	141, // 335: watchfire.IntegrationsService.SaveInboundConfig:output_type -> watchfire.InboundStatus
-	134, // 336: watchfire.IntegrationsService.BeginOAuth:output_type -> watchfire.BeginOAuthResponse
-	136, // 337: watchfire.IntegrationsService.GetOAuthStatus:output_type -> watchfire.OAuthStatus
-	136, // 338: watchfire.IntegrationsService.CancelOAuth:output_type -> watchfire.OAuthStatus
-	139, // 339: watchfire.IntegrationsService.PostOAuthHello:output_type -> watchfire.PostOAuthHelloResponse
-	129, // 340: watchfire.IntegrationsService.BeginTelegramPairing:output_type -> watchfire.BeginTelegramPairingResponse
-	131, // 341: watchfire.IntegrationsService.GetTelegramPairingStatus:output_type -> watchfire.TelegramPairingStatus
-	122, // 342: watchfire.IntegrationsService.RevokeTelegramChat:output_type -> watchfire.IntegrationsConfig
-	258, // [258:343] is the sub-list for method output_type
-	173, // [173:258] is the sub-list for method input_type
-	173, // [173:173] is the sub-list for extension type_name
-	173, // [173:173] is the sub-list for extension extendee
-	0,   // [0:173] is the sub-list for field type_name
+	157, // 29: watchfire.Task.pr_checked_at:type_name -> google.protobuf.Timestamp
+	157, // 30: watchfire.Task.reviewed_at:type_name -> google.protobuf.Timestamp
+	9,   // 31: watchfire.TaskId.meta:type_name -> watchfire.RequestMeta
+	27,  // 32: watchfire.TaskList.tasks:type_name -> watchfire.Task
+	31,  // 33: watchfire.MalformedTaskList.tasks:type_name -> watchfire.MalformedTask
+	9,   // 34: watchfire.ListMalformedTasksRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 35: watchfire.ListTasksRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 36: watchfire.CreateTaskRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 37: watchfire.UpdateTaskRequest.meta:type_name -> watchfire.RequestMeta
+	37,  // 38: watchfire.UpdateTaskRequest.depends_on:type_name -> watchfire.TaskNumbers
+	9,   // 39: watchfire.BulkUpdateStatusRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 40: watchfire.BulkDeleteRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 41: watchfire.BulkRestoreRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 42: watchfire.CreateTasksBatchRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 43: watchfire.ArchiveRetrofitRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 44: watchfire.ReorderTasksRequest.meta:type_name -> watchfire.RequestMeta
+	157, // 45: watchfire.DaemonStatus.started_at:type_name -> google.protobuf.Timestamp
+	55,  // 46: watchfire.AgentStatus.issue:type_name -> watchfire.AgentIssue
+	157, // 47: watchfire.AgentStatus.started_at:type_name -> google.protobuf.Timestamp
+	9,   // 48: watchfire.StartAgentRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 49: watchfire.SubscribeScreenRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 50: watchfire.ScrollbackRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 51: watchfire.SendInputRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 52: watchfire.ResizeRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 53: watchfire.SubscribeRawOutputRequest.meta:type_name -> watchfire.RequestMeta
+	157, // 54: watchfire.AgentIssue.detected_at:type_name -> google.protobuf.Timestamp
+	157, // 55: watchfire.AgentIssue.reset_at:type_name -> google.protobuf.Timestamp
+	157, // 56: watchfire.AgentIssue.cooldown_until:type_name -> google.protobuf.Timestamp
+	9,   // 57: watchfire.SubscribeAgentIssuesRequest.meta:type_name -> watchfire.RequestMeta
+	157, // 58: watchfire.Session.started_at:type_name -> google.protobuf.Timestamp
+	55,  // 59: watchfire.Session.issue:type_name -> watchfire.AgentIssue
+	9,   // 60: watchfire.ListSessionsRequest.meta:type_name -> watchfire.RequestMeta
+	57,  // 61: watchfire.SessionList.sessions:type_name -> watchfire.Session
+	9,   // 62: watchfire.StartSessionRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 63: watchfire.SessionRef.meta:type_name -> watchfire.RequestMeta
+	9,   // 64: watchfire.StartFollowUpRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 65: watchfire.FinishSessionRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 66: watchfire.ListGitHubIssuesRequest.meta:type_name -> watchfire.RequestMeta
+	64,  // 67: watchfire.GitHubIssueList.issues:type_name -> watchfire.GitHubIssue
+	9,   // 68: watchfire.ImportGitHubIssuesRequest.meta:type_name -> watchfire.RequestMeta
+	27,  // 69: watchfire.ImportGitHubIssuesResponse.tasks:type_name -> watchfire.Task
+	69,  // 70: watchfire.BranchList.branches:type_name -> watchfire.Branch
+	9,   // 71: watchfire.BranchId.meta:type_name -> watchfire.RequestMeta
+	9,   // 72: watchfire.MergeBranchRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 73: watchfire.BulkBranchRequest.meta:type_name -> watchfire.RequestMeta
+	79,  // 74: watchfire.DefaultsConfig.notifications:type_name -> watchfire.NotificationsConfig
+	76,  // 75: watchfire.NotificationsConfig.events:type_name -> watchfire.NotificationsEvents
+	77,  // 76: watchfire.NotificationsConfig.sounds:type_name -> watchfire.NotificationsSounds
+	78,  // 77: watchfire.NotificationsConfig.quiet_hours:type_name -> watchfire.QuietHoursConfig
+	155, // 78: watchfire.Settings.agents:type_name -> watchfire.Settings.AgentsEntry
+	75,  // 79: watchfire.Settings.defaults:type_name -> watchfire.DefaultsConfig
+	80,  // 80: watchfire.Settings.updates:type_name -> watchfire.UpdatesConfig
+	81,  // 81: watchfire.Settings.appearance:type_name -> watchfire.AppearanceConfig
+	9,   // 82: watchfire.UpdateSettingsRequest.meta:type_name -> watchfire.RequestMeta
+	75,  // 83: watchfire.UpdateSettingsRequest.defaults:type_name -> watchfire.DefaultsConfig
+	80,  // 84: watchfire.UpdateSettingsRequest.updates:type_name -> watchfire.UpdatesConfig
+	81,  // 85: watchfire.UpdateSettingsRequest.appearance:type_name -> watchfire.AppearanceConfig
+	156, // 86: watchfire.UpdateSettingsRequest.agents:type_name -> watchfire.UpdateSettingsRequest.AgentsEntry
+	84,  // 87: watchfire.AgentList.agents:type_name -> watchfire.AgentInfo
+	86,  // 88: watchfire.McpClientStatusList.clients:type_name -> watchfire.McpClientStatus
+	9,   // 89: watchfire.InstallMcpClientRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 90: watchfire.SetGitHubAutoPRScopeRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 91: watchfire.SetProjectIntegrationBindingsRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 92: watchfire.SubscribeFocusEventsRequest.meta:type_name -> watchfire.RequestMeta
+	0,   // 93: watchfire.FocusEvent.target:type_name -> watchfire.FocusTarget
+	9,   // 94: watchfire.ListLogsRequest.meta:type_name -> watchfire.RequestMeta
+	94,  // 95: watchfire.LogList.logs:type_name -> watchfire.LogEntry
+	9,   // 96: watchfire.GetLogRequest.meta:type_name -> watchfire.RequestMeta
+	94,  // 97: watchfire.LogContent.entry:type_name -> watchfire.LogEntry
+	9,   // 98: watchfire.DeleteLogRequest.meta:type_name -> watchfire.RequestMeta
+	101, // 99: watchfire.Inbox.items:type_name -> watchfire.InboxItem
+	27,  // 100: watchfire.InboxItem.task:type_name -> watchfire.Task
+	157, // 101: watchfire.InboxItem.at:type_name -> google.protobuf.Timestamp
+	27,  // 102: watchfire.Review.task:type_name -> watchfire.Task
+	14,  // 103: watchfire.Review.verify:type_name -> watchfire.VerifyResult
+	107, // 104: watchfire.Review.app:type_name -> watchfire.AppRun
+	9,   // 105: watchfire.RequestChangesRequest.meta:type_name -> watchfire.RequestMeta
+	104, // 106: watchfire.RequestChangesRequest.comments:type_name -> watchfire.LineComment
+	27,  // 107: watchfire.RequestChangesResponse.task:type_name -> watchfire.Task
+	157, // 108: watchfire.AppRun.started_at:type_name -> google.protobuf.Timestamp
+	157, // 109: watchfire.Notification.emitted_at:type_name -> google.protobuf.Timestamp
+	1,   // 110: watchfire.Notification.kind:type_name -> watchfire.NotificationKind
+	9,   // 111: watchfire.SubscribeNotificationsRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 112: watchfire.ExportReportRequest.meta:type_name -> watchfire.RequestMeta
+	2,   // 113: watchfire.ExportReportRequest.format:type_name -> watchfire.ExportFormat
+	157, // 114: watchfire.ExportReportRequest.window_start:type_name -> google.protobuf.Timestamp
+	157, // 115: watchfire.ExportReportRequest.window_end:type_name -> google.protobuf.Timestamp
+	9,   // 116: watchfire.GetGlobalInsightsRequest.meta:type_name -> watchfire.RequestMeta
+	157, // 117: watchfire.GetGlobalInsightsRequest.window_start:type_name -> google.protobuf.Timestamp
+	157, // 118: watchfire.GetGlobalInsightsRequest.window_end:type_name -> google.protobuf.Timestamp
+	113, // 119: watchfire.GlobalInsights.tasks_by_day:type_name -> watchfire.DayBucket
+	115, // 120: watchfire.GlobalInsights.top_projects:type_name -> watchfire.TopProject
+	114, // 121: watchfire.GlobalInsights.agent_breakdown:type_name -> watchfire.AgentBreakdown
+	157, // 122: watchfire.GlobalInsights.window_start:type_name -> google.protobuf.Timestamp
+	157, // 123: watchfire.GlobalInsights.window_end:type_name -> google.protobuf.Timestamp
+	9,   // 124: watchfire.GetProjectInsightsRequest.meta:type_name -> watchfire.RequestMeta
+	157, // 125: watchfire.GetProjectInsightsRequest.window_start:type_name -> google.protobuf.Timestamp
+	157, // 126: watchfire.GetProjectInsightsRequest.window_end:type_name -> google.protobuf.Timestamp
+	113, // 127: watchfire.ProjectInsights.tasks_by_day:type_name -> watchfire.DayBucket
+	114, // 128: watchfire.ProjectInsights.agent_breakdown:type_name -> watchfire.AgentBreakdown
+	157, // 129: watchfire.ProjectInsights.window_start:type_name -> google.protobuf.Timestamp
+	157, // 130: watchfire.ProjectInsights.window_end:type_name -> google.protobuf.Timestamp
+	9,   // 131: watchfire.GetTaskDiffRequest.meta:type_name -> watchfire.RequestMeta
+	121, // 132: watchfire.FileDiffSet.files:type_name -> watchfire.FileDiff
+	7,   // 133: watchfire.FileDiff.status:type_name -> watchfire.FileDiff.Status
+	122, // 134: watchfire.FileDiff.hunks:type_name -> watchfire.Hunk
+	123, // 135: watchfire.Hunk.lines:type_name -> watchfire.DiffLine
+	8,   // 136: watchfire.DiffLine.kind:type_name -> watchfire.DiffLine.Kind
+	124, // 137: watchfire.WebhookIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
+	124, // 138: watchfire.SlackIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
+	124, // 139: watchfire.DiscordIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
+	157, // 140: watchfire.TelegramPairedChatInfo.paired_at:type_name -> google.protobuf.Timestamp
+	124, // 141: watchfire.TelegramIntegration.enabled_events:type_name -> watchfire.IntegrationEvents
+	129, // 142: watchfire.TelegramIntegration.paired_chats:type_name -> watchfire.TelegramPairedChatInfo
+	125, // 143: watchfire.IntegrationsConfig.webhooks:type_name -> watchfire.WebhookIntegration
+	126, // 144: watchfire.IntegrationsConfig.slack:type_name -> watchfire.SlackIntegration
+	127, // 145: watchfire.IntegrationsConfig.discord:type_name -> watchfire.DiscordIntegration
+	128, // 146: watchfire.IntegrationsConfig.github:type_name -> watchfire.GitHubIntegration
+	130, // 147: watchfire.IntegrationsConfig.telegram:type_name -> watchfire.TelegramIntegration
+	9,   // 148: watchfire.ListIntegrationsRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 149: watchfire.SaveIntegrationRequest.meta:type_name -> watchfire.RequestMeta
+	125, // 150: watchfire.SaveIntegrationRequest.webhook:type_name -> watchfire.WebhookIntegration
+	126, // 151: watchfire.SaveIntegrationRequest.slack:type_name -> watchfire.SlackIntegration
+	127, // 152: watchfire.SaveIntegrationRequest.discord:type_name -> watchfire.DiscordIntegration
+	128, // 153: watchfire.SaveIntegrationRequest.github:type_name -> watchfire.GitHubIntegration
+	130, // 154: watchfire.SaveIntegrationRequest.telegram:type_name -> watchfire.TelegramIntegration
+	9,   // 155: watchfire.DeleteIntegrationRequest.meta:type_name -> watchfire.RequestMeta
+	3,   // 156: watchfire.DeleteIntegrationRequest.kind:type_name -> watchfire.IntegrationKind
+	9,   // 157: watchfire.TestIntegrationRequest.meta:type_name -> watchfire.RequestMeta
+	3,   // 158: watchfire.TestIntegrationRequest.kind:type_name -> watchfire.IntegrationKind
+	9,   // 159: watchfire.BeginTelegramPairingRequest.meta:type_name -> watchfire.RequestMeta
+	157, // 160: watchfire.BeginTelegramPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
+	9,   // 161: watchfire.GetTelegramPairingStatusRequest.meta:type_name -> watchfire.RequestMeta
+	4,   // 162: watchfire.TelegramPairingStatus.state:type_name -> watchfire.TelegramPairingState
+	157, // 163: watchfire.TelegramPairingStatus.expires_at:type_name -> google.protobuf.Timestamp
+	129, // 164: watchfire.TelegramPairingStatus.chat:type_name -> watchfire.TelegramPairedChatInfo
+	9,   // 165: watchfire.RevokeTelegramChatRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 166: watchfire.BeginOAuthRequest.meta:type_name -> watchfire.RequestMeta
+	5,   // 167: watchfire.BeginOAuthRequest.provider:type_name -> watchfire.OAuthProvider
+	9,   // 168: watchfire.GetOAuthStatusRequest.meta:type_name -> watchfire.RequestMeta
+	5,   // 169: watchfire.GetOAuthStatusRequest.provider:type_name -> watchfire.OAuthProvider
+	5,   // 170: watchfire.OAuthStatus.provider:type_name -> watchfire.OAuthProvider
+	6,   // 171: watchfire.OAuthStatus.state:type_name -> watchfire.OAuthState
+	9,   // 172: watchfire.CancelOAuthRequest.meta:type_name -> watchfire.RequestMeta
+	5,   // 173: watchfire.CancelOAuthRequest.provider:type_name -> watchfire.OAuthProvider
+	9,   // 174: watchfire.PostOAuthHelloRequest.meta:type_name -> watchfire.RequestMeta
+	5,   // 175: watchfire.PostOAuthHelloRequest.provider:type_name -> watchfire.OAuthProvider
+	149, // 176: watchfire.InboundStatus.config:type_name -> watchfire.InboundConfig
+	153, // 177: watchfire.InboundStatus.discord_guilds:type_name -> watchfire.DiscordGuildRegistration
+	9,   // 178: watchfire.GetInboundStatusRequest.meta:type_name -> watchfire.RequestMeta
+	9,   // 179: watchfire.SaveInboundConfigRequest.meta:type_name -> watchfire.RequestMeta
+	149, // 180: watchfire.SaveInboundConfigRequest.config:type_name -> watchfire.InboundConfig
+	20,  // 181: watchfire.ProjectNotifications.EventsEntry.value:type_name -> watchfire.ProjectEventPref
+	74,  // 182: watchfire.Settings.AgentsEntry.value:type_name -> watchfire.AgentConfig
+	74,  // 183: watchfire.UpdateSettingsRequest.AgentsEntry.value:type_name -> watchfire.AgentConfig
+	158, // 184: watchfire.ProjectService.ListProjects:input_type -> google.protobuf.Empty
+	21,  // 185: watchfire.ProjectService.GetProject:input_type -> watchfire.ProjectId
+	23,  // 186: watchfire.ProjectService.CreateProject:input_type -> watchfire.CreateProjectRequest
+	24,  // 187: watchfire.ProjectService.UpdateProject:input_type -> watchfire.UpdateProjectRequest
+	21,  // 188: watchfire.ProjectService.DeleteProject:input_type -> watchfire.ProjectId
+	21,  // 189: watchfire.ProjectService.GetGitInfo:input_type -> watchfire.ProjectId
+	25,  // 190: watchfire.ProjectService.ReorderProjects:input_type -> watchfire.ReorderProjectsRequest
+	21,  // 191: watchfire.ProjectService.SuggestChecks:input_type -> watchfire.ProjectId
+	21,  // 192: watchfire.ProjectService.RegenerateProjectId:input_type -> watchfire.ProjectId
+	21,  // 193: watchfire.ProjectService.ResetTaskNumbering:input_type -> watchfire.ProjectId
+	21,  // 194: watchfire.ProjectService.UnregisterProject:input_type -> watchfire.ProjectId
+	89,  // 195: watchfire.ProjectService.SetGitHubAutoPRScope:input_type -> watchfire.SetGitHubAutoPRScopeRequest
+	90,  // 196: watchfire.ProjectService.SetProjectIntegrationBindings:input_type -> watchfire.SetProjectIntegrationBindingsRequest
+	34,  // 197: watchfire.TaskService.ListTasks:input_type -> watchfire.ListTasksRequest
+	33,  // 198: watchfire.TaskService.ListMalformedTasks:input_type -> watchfire.ListMalformedTasksRequest
+	29,  // 199: watchfire.TaskService.GetTask:input_type -> watchfire.TaskId
+	35,  // 200: watchfire.TaskService.CreateTask:input_type -> watchfire.CreateTaskRequest
+	36,  // 201: watchfire.TaskService.UpdateTask:input_type -> watchfire.UpdateTaskRequest
+	29,  // 202: watchfire.TaskService.DeleteTask:input_type -> watchfire.TaskId
+	29,  // 203: watchfire.TaskService.RestoreTask:input_type -> watchfire.TaskId
+	29,  // 204: watchfire.TaskService.PermanentDeleteTask:input_type -> watchfire.TaskId
+	21,  // 205: watchfire.TaskService.EmptyTrash:input_type -> watchfire.ProjectId
+	38,  // 206: watchfire.TaskService.BulkUpdateStatus:input_type -> watchfire.BulkUpdateStatusRequest
+	39,  // 207: watchfire.TaskService.BulkDelete:input_type -> watchfire.BulkDeleteRequest
+	40,  // 208: watchfire.TaskService.BulkRestore:input_type -> watchfire.BulkRestoreRequest
+	43,  // 209: watchfire.TaskService.ReorderTasks:input_type -> watchfire.ReorderTasksRequest
+	41,  // 210: watchfire.TaskService.CreateTasksBatch:input_type -> watchfire.CreateTasksBatchRequest
+	42,  // 211: watchfire.TaskService.ArchiveRetrofitTasks:input_type -> watchfire.ArchiveRetrofitRequest
+	65,  // 212: watchfire.TaskService.ListGitHubIssues:input_type -> watchfire.ListGitHubIssuesRequest
+	67,  // 213: watchfire.TaskService.ImportGitHubIssues:input_type -> watchfire.ImportGitHubIssuesRequest
+	29,  // 214: watchfire.TaskService.GetVerifyResult:input_type -> watchfire.TaskId
+	29,  // 215: watchfire.TaskService.StopVerification:input_type -> watchfire.TaskId
+	158, // 216: watchfire.DaemonService.GetStatus:input_type -> google.protobuf.Empty
+	158, // 217: watchfire.DaemonService.Shutdown:input_type -> google.protobuf.Empty
+	158, // 218: watchfire.DaemonService.Ping:input_type -> google.protobuf.Empty
+	91,  // 219: watchfire.DaemonService.SubscribeFocusEvents:input_type -> watchfire.SubscribeFocusEventsRequest
+	93,  // 220: watchfire.LogService.ListLogs:input_type -> watchfire.ListLogsRequest
+	96,  // 221: watchfire.LogService.GetLog:input_type -> watchfire.GetLogRequest
+	98,  // 222: watchfire.LogService.DeleteLog:input_type -> watchfire.DeleteLogRequest
+	46,  // 223: watchfire.AgentService.StartAgent:input_type -> watchfire.StartAgentRequest
+	21,  // 224: watchfire.AgentService.StopAgent:input_type -> watchfire.ProjectId
+	21,  // 225: watchfire.AgentService.GetAgentStatus:input_type -> watchfire.ProjectId
+	48,  // 226: watchfire.AgentService.SubscribeScreen:input_type -> watchfire.SubscribeScreenRequest
+	49,  // 227: watchfire.AgentService.GetScrollback:input_type -> watchfire.ScrollbackRequest
+	51,  // 228: watchfire.AgentService.SendInput:input_type -> watchfire.SendInputRequest
+	52,  // 229: watchfire.AgentService.Resize:input_type -> watchfire.ResizeRequest
+	53,  // 230: watchfire.AgentService.SubscribeRawOutput:input_type -> watchfire.SubscribeRawOutputRequest
+	56,  // 231: watchfire.AgentService.SubscribeAgentIssues:input_type -> watchfire.SubscribeAgentIssuesRequest
+	21,  // 232: watchfire.AgentService.ResumeAgent:input_type -> watchfire.ProjectId
+	58,  // 233: watchfire.SessionService.ListSessions:input_type -> watchfire.ListSessionsRequest
+	60,  // 234: watchfire.SessionService.StartSession:input_type -> watchfire.StartSessionRequest
+	61,  // 235: watchfire.SessionService.StopSession:input_type -> watchfire.SessionRef
+	63,  // 236: watchfire.SessionService.FinishSession:input_type -> watchfire.FinishSessionRequest
+	21,  // 237: watchfire.SessionService.RefreshPullRequests:input_type -> watchfire.ProjectId
+	62,  // 238: watchfire.SessionService.StartFollowUp:input_type -> watchfire.StartFollowUpRequest
+	99,  // 239: watchfire.ReviewService.ListInbox:input_type -> watchfire.ListInboxRequest
+	29,  // 240: watchfire.ReviewService.GetReview:input_type -> watchfire.TaskId
+	103, // 241: watchfire.ReviewService.SetReviewed:input_type -> watchfire.SetReviewedRequest
+	105, // 242: watchfire.ReviewService.RequestChanges:input_type -> watchfire.RequestChangesRequest
+	29,  // 243: watchfire.ReviewService.UndoMerge:input_type -> watchfire.TaskId
+	29,  // 244: watchfire.ReviewService.StartApp:input_type -> watchfire.TaskId
+	29,  // 245: watchfire.ReviewService.StopApp:input_type -> watchfire.TaskId
+	29,  // 246: watchfire.ReviewService.GetApp:input_type -> watchfire.TaskId
+	21,  // 247: watchfire.BranchService.ListBranches:input_type -> watchfire.ProjectId
+	71,  // 248: watchfire.BranchService.GetBranch:input_type -> watchfire.BranchId
+	72,  // 249: watchfire.BranchService.MergeBranch:input_type -> watchfire.MergeBranchRequest
+	71,  // 250: watchfire.BranchService.DeleteBranch:input_type -> watchfire.BranchId
+	21,  // 251: watchfire.BranchService.PruneBranches:input_type -> watchfire.ProjectId
+	73,  // 252: watchfire.BranchService.BulkMerge:input_type -> watchfire.BulkBranchRequest
+	73,  // 253: watchfire.BranchService.BulkDelete:input_type -> watchfire.BulkBranchRequest
+	158, // 254: watchfire.SettingsService.GetSettings:input_type -> google.protobuf.Empty
+	83,  // 255: watchfire.SettingsService.UpdateSettings:input_type -> watchfire.UpdateSettingsRequest
+	158, // 256: watchfire.SettingsService.ListAgents:input_type -> google.protobuf.Empty
+	158, // 257: watchfire.SettingsService.GetMcpClientStatus:input_type -> google.protobuf.Empty
+	88,  // 258: watchfire.SettingsService.InstallMcpClient:input_type -> watchfire.InstallMcpClientRequest
+	109, // 259: watchfire.NotificationService.Subscribe:input_type -> watchfire.SubscribeNotificationsRequest
+	110, // 260: watchfire.InsightsService.ExportReport:input_type -> watchfire.ExportReportRequest
+	112, // 261: watchfire.InsightsService.GetGlobalInsights:input_type -> watchfire.GetGlobalInsightsRequest
+	117, // 262: watchfire.InsightsService.GetProjectInsights:input_type -> watchfire.GetProjectInsightsRequest
+	119, // 263: watchfire.InsightsService.GetTaskDiff:input_type -> watchfire.GetTaskDiffRequest
+	132, // 264: watchfire.IntegrationsService.ListIntegrations:input_type -> watchfire.ListIntegrationsRequest
+	133, // 265: watchfire.IntegrationsService.SaveIntegration:input_type -> watchfire.SaveIntegrationRequest
+	134, // 266: watchfire.IntegrationsService.DeleteIntegration:input_type -> watchfire.DeleteIntegrationRequest
+	135, // 267: watchfire.IntegrationsService.TestIntegration:input_type -> watchfire.TestIntegrationRequest
+	151, // 268: watchfire.IntegrationsService.GetInboundStatus:input_type -> watchfire.GetInboundStatusRequest
+	152, // 269: watchfire.IntegrationsService.SaveInboundConfig:input_type -> watchfire.SaveInboundConfigRequest
+	142, // 270: watchfire.IntegrationsService.BeginOAuth:input_type -> watchfire.BeginOAuthRequest
+	144, // 271: watchfire.IntegrationsService.GetOAuthStatus:input_type -> watchfire.GetOAuthStatusRequest
+	146, // 272: watchfire.IntegrationsService.CancelOAuth:input_type -> watchfire.CancelOAuthRequest
+	147, // 273: watchfire.IntegrationsService.PostOAuthHello:input_type -> watchfire.PostOAuthHelloRequest
+	137, // 274: watchfire.IntegrationsService.BeginTelegramPairing:input_type -> watchfire.BeginTelegramPairingRequest
+	139, // 275: watchfire.IntegrationsService.GetTelegramPairingStatus:input_type -> watchfire.GetTelegramPairingStatusRequest
+	141, // 276: watchfire.IntegrationsService.RevokeTelegramChat:input_type -> watchfire.RevokeTelegramChatRequest
+	22,  // 277: watchfire.ProjectService.ListProjects:output_type -> watchfire.ProjectList
+	10,  // 278: watchfire.ProjectService.GetProject:output_type -> watchfire.Project
+	10,  // 279: watchfire.ProjectService.CreateProject:output_type -> watchfire.Project
+	10,  // 280: watchfire.ProjectService.UpdateProject:output_type -> watchfire.Project
+	158, // 281: watchfire.ProjectService.DeleteProject:output_type -> google.protobuf.Empty
+	26,  // 282: watchfire.ProjectService.GetGitInfo:output_type -> watchfire.GitInfo
+	22,  // 283: watchfire.ProjectService.ReorderProjects:output_type -> watchfire.ProjectList
+	13,  // 284: watchfire.ProjectService.SuggestChecks:output_type -> watchfire.CheckSuggestion
+	10,  // 285: watchfire.ProjectService.RegenerateProjectId:output_type -> watchfire.Project
+	10,  // 286: watchfire.ProjectService.ResetTaskNumbering:output_type -> watchfire.Project
+	158, // 287: watchfire.ProjectService.UnregisterProject:output_type -> google.protobuf.Empty
+	158, // 288: watchfire.ProjectService.SetGitHubAutoPRScope:output_type -> google.protobuf.Empty
+	10,  // 289: watchfire.ProjectService.SetProjectIntegrationBindings:output_type -> watchfire.Project
+	30,  // 290: watchfire.TaskService.ListTasks:output_type -> watchfire.TaskList
+	32,  // 291: watchfire.TaskService.ListMalformedTasks:output_type -> watchfire.MalformedTaskList
+	27,  // 292: watchfire.TaskService.GetTask:output_type -> watchfire.Task
+	27,  // 293: watchfire.TaskService.CreateTask:output_type -> watchfire.Task
+	27,  // 294: watchfire.TaskService.UpdateTask:output_type -> watchfire.Task
+	27,  // 295: watchfire.TaskService.DeleteTask:output_type -> watchfire.Task
+	27,  // 296: watchfire.TaskService.RestoreTask:output_type -> watchfire.Task
+	158, // 297: watchfire.TaskService.PermanentDeleteTask:output_type -> google.protobuf.Empty
+	158, // 298: watchfire.TaskService.EmptyTrash:output_type -> google.protobuf.Empty
+	30,  // 299: watchfire.TaskService.BulkUpdateStatus:output_type -> watchfire.TaskList
+	30,  // 300: watchfire.TaskService.BulkDelete:output_type -> watchfire.TaskList
+	30,  // 301: watchfire.TaskService.BulkRestore:output_type -> watchfire.TaskList
+	30,  // 302: watchfire.TaskService.ReorderTasks:output_type -> watchfire.TaskList
+	30,  // 303: watchfire.TaskService.CreateTasksBatch:output_type -> watchfire.TaskList
+	30,  // 304: watchfire.TaskService.ArchiveRetrofitTasks:output_type -> watchfire.TaskList
+	66,  // 305: watchfire.TaskService.ListGitHubIssues:output_type -> watchfire.GitHubIssueList
+	68,  // 306: watchfire.TaskService.ImportGitHubIssues:output_type -> watchfire.ImportGitHubIssuesResponse
+	14,  // 307: watchfire.TaskService.GetVerifyResult:output_type -> watchfire.VerifyResult
+	27,  // 308: watchfire.TaskService.StopVerification:output_type -> watchfire.Task
+	44,  // 309: watchfire.DaemonService.GetStatus:output_type -> watchfire.DaemonStatus
+	158, // 310: watchfire.DaemonService.Shutdown:output_type -> google.protobuf.Empty
+	158, // 311: watchfire.DaemonService.Ping:output_type -> google.protobuf.Empty
+	92,  // 312: watchfire.DaemonService.SubscribeFocusEvents:output_type -> watchfire.FocusEvent
+	95,  // 313: watchfire.LogService.ListLogs:output_type -> watchfire.LogList
+	97,  // 314: watchfire.LogService.GetLog:output_type -> watchfire.LogContent
+	158, // 315: watchfire.LogService.DeleteLog:output_type -> google.protobuf.Empty
+	45,  // 316: watchfire.AgentService.StartAgent:output_type -> watchfire.AgentStatus
+	158, // 317: watchfire.AgentService.StopAgent:output_type -> google.protobuf.Empty
+	45,  // 318: watchfire.AgentService.GetAgentStatus:output_type -> watchfire.AgentStatus
+	47,  // 319: watchfire.AgentService.SubscribeScreen:output_type -> watchfire.ScreenBuffer
+	50,  // 320: watchfire.AgentService.GetScrollback:output_type -> watchfire.ScrollbackLines
+	158, // 321: watchfire.AgentService.SendInput:output_type -> google.protobuf.Empty
+	158, // 322: watchfire.AgentService.Resize:output_type -> google.protobuf.Empty
+	54,  // 323: watchfire.AgentService.SubscribeRawOutput:output_type -> watchfire.RawOutputChunk
+	55,  // 324: watchfire.AgentService.SubscribeAgentIssues:output_type -> watchfire.AgentIssue
+	45,  // 325: watchfire.AgentService.ResumeAgent:output_type -> watchfire.AgentStatus
+	59,  // 326: watchfire.SessionService.ListSessions:output_type -> watchfire.SessionList
+	57,  // 327: watchfire.SessionService.StartSession:output_type -> watchfire.Session
+	158, // 328: watchfire.SessionService.StopSession:output_type -> google.protobuf.Empty
+	27,  // 329: watchfire.SessionService.FinishSession:output_type -> watchfire.Task
+	30,  // 330: watchfire.SessionService.RefreshPullRequests:output_type -> watchfire.TaskList
+	57,  // 331: watchfire.SessionService.StartFollowUp:output_type -> watchfire.Session
+	100, // 332: watchfire.ReviewService.ListInbox:output_type -> watchfire.Inbox
+	102, // 333: watchfire.ReviewService.GetReview:output_type -> watchfire.Review
+	30,  // 334: watchfire.ReviewService.SetReviewed:output_type -> watchfire.TaskList
+	106, // 335: watchfire.ReviewService.RequestChanges:output_type -> watchfire.RequestChangesResponse
+	27,  // 336: watchfire.ReviewService.UndoMerge:output_type -> watchfire.Task
+	107, // 337: watchfire.ReviewService.StartApp:output_type -> watchfire.AppRun
+	107, // 338: watchfire.ReviewService.StopApp:output_type -> watchfire.AppRun
+	107, // 339: watchfire.ReviewService.GetApp:output_type -> watchfire.AppRun
+	70,  // 340: watchfire.BranchService.ListBranches:output_type -> watchfire.BranchList
+	69,  // 341: watchfire.BranchService.GetBranch:output_type -> watchfire.Branch
+	69,  // 342: watchfire.BranchService.MergeBranch:output_type -> watchfire.Branch
+	158, // 343: watchfire.BranchService.DeleteBranch:output_type -> google.protobuf.Empty
+	70,  // 344: watchfire.BranchService.PruneBranches:output_type -> watchfire.BranchList
+	70,  // 345: watchfire.BranchService.BulkMerge:output_type -> watchfire.BranchList
+	158, // 346: watchfire.BranchService.BulkDelete:output_type -> google.protobuf.Empty
+	82,  // 347: watchfire.SettingsService.GetSettings:output_type -> watchfire.Settings
+	82,  // 348: watchfire.SettingsService.UpdateSettings:output_type -> watchfire.Settings
+	85,  // 349: watchfire.SettingsService.ListAgents:output_type -> watchfire.AgentList
+	87,  // 350: watchfire.SettingsService.GetMcpClientStatus:output_type -> watchfire.McpClientStatusList
+	86,  // 351: watchfire.SettingsService.InstallMcpClient:output_type -> watchfire.McpClientStatus
+	108, // 352: watchfire.NotificationService.Subscribe:output_type -> watchfire.Notification
+	111, // 353: watchfire.InsightsService.ExportReport:output_type -> watchfire.ExportReportResponse
+	116, // 354: watchfire.InsightsService.GetGlobalInsights:output_type -> watchfire.GlobalInsights
+	118, // 355: watchfire.InsightsService.GetProjectInsights:output_type -> watchfire.ProjectInsights
+	120, // 356: watchfire.InsightsService.GetTaskDiff:output_type -> watchfire.FileDiffSet
+	131, // 357: watchfire.IntegrationsService.ListIntegrations:output_type -> watchfire.IntegrationsConfig
+	131, // 358: watchfire.IntegrationsService.SaveIntegration:output_type -> watchfire.IntegrationsConfig
+	131, // 359: watchfire.IntegrationsService.DeleteIntegration:output_type -> watchfire.IntegrationsConfig
+	136, // 360: watchfire.IntegrationsService.TestIntegration:output_type -> watchfire.TestIntegrationResponse
+	150, // 361: watchfire.IntegrationsService.GetInboundStatus:output_type -> watchfire.InboundStatus
+	150, // 362: watchfire.IntegrationsService.SaveInboundConfig:output_type -> watchfire.InboundStatus
+	143, // 363: watchfire.IntegrationsService.BeginOAuth:output_type -> watchfire.BeginOAuthResponse
+	145, // 364: watchfire.IntegrationsService.GetOAuthStatus:output_type -> watchfire.OAuthStatus
+	145, // 365: watchfire.IntegrationsService.CancelOAuth:output_type -> watchfire.OAuthStatus
+	148, // 366: watchfire.IntegrationsService.PostOAuthHello:output_type -> watchfire.PostOAuthHelloResponse
+	138, // 367: watchfire.IntegrationsService.BeginTelegramPairing:output_type -> watchfire.BeginTelegramPairingResponse
+	140, // 368: watchfire.IntegrationsService.GetTelegramPairingStatus:output_type -> watchfire.TelegramPairingStatus
+	131, // 369: watchfire.IntegrationsService.RevokeTelegramChat:output_type -> watchfire.IntegrationsConfig
+	277, // [277:370] is the sub-list for method output_type
+	184, // [184:277] is the sub-list for method input_type
+	184, // [184:184] is the sub-list for extension type_name
+	184, // [184:184] is the sub-list for extension extendee
+	0,   // [0:184] is the sub-list for field type_name
 }
 
 func init() { file_proto_watchfire_proto_init() }
@@ -13580,12 +14423,13 @@ func file_proto_watchfire_proto_init() {
 	file_proto_watchfire_proto_msgTypes[46].OneofWrappers = []any{}
 	file_proto_watchfire_proto_msgTypes[48].OneofWrappers = []any{}
 	file_proto_watchfire_proto_msgTypes[74].OneofWrappers = []any{}
-	file_proto_watchfire_proto_msgTypes[92].OneofWrappers = []any{
+	file_proto_watchfire_proto_msgTypes[98].OneofWrappers = []any{}
+	file_proto_watchfire_proto_msgTypes[101].OneofWrappers = []any{
 		(*ExportReportRequest_ProjectId)(nil),
 		(*ExportReportRequest_Global)(nil),
 		(*ExportReportRequest_SingleTask)(nil),
 	}
-	file_proto_watchfire_proto_msgTypes[115].OneofWrappers = []any{
+	file_proto_watchfire_proto_msgTypes[124].OneofWrappers = []any{
 		(*SaveIntegrationRequest_Webhook)(nil),
 		(*SaveIntegrationRequest_Slack)(nil),
 		(*SaveIntegrationRequest_Discord)(nil),
@@ -13598,9 +14442,9 @@ func file_proto_watchfire_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_watchfire_proto_rawDesc), len(file_proto_watchfire_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   139,
+			NumMessages:   148,
 			NumExtensions: 0,
-			NumServices:   11,
+			NumServices:   12,
 		},
 		GoTypes:           file_proto_watchfire_proto_goTypes,
 		DependencyIndexes: file_proto_watchfire_proto_depIdxs,

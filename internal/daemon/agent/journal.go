@@ -98,6 +98,7 @@ func (m *Manager) StopAll() {
 		return
 	}
 	m.shuttingDown = true
+	defer stopApps()
 	keep := make(map[string]models.RunningAgentInfo)
 	for key, info := range m.inTransit {
 		keep[key] = info

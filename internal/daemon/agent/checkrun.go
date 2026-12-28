@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -73,39 +74,63 @@ type workspaceCommand struct {
 	path        string
 	args        []string
 	timeout     time.Duration
+	interactive bool // a person uses it: do not claim to be CI
 }
 
-// run executes the command and returns the tail of its output. Cancelling ctx
-// or running out of time ends the command and everything it started.
-func (w workspaceCommand) run(ctx context.Context) (string, error) {
+// shellCommand returns how to run a command line on this system.
+func shellCommand(line string) (path string, args []string) {
+	if runtime.GOOS == "windows" {
+		return "cmd", []string{"/C", line}
+	}
+	return "/bin/sh", []string{"-c", line}
+}
+
+// command builds the command, writing to out. cleanup removes what it needed
+// once it has ended.
+func (w workspaceCommand) command(out io.Writer) (cmd *exec.Cmd, cleanup func(), err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	if !config.IsInside(w.projectPath, w.ws.Path) {
 		w.extras.WritableSubpaths = append(append([]string(nil), w.extras.WritableSubpaths...), w.ws.Path)
 	}
 	cmd, tmp, err := SpawnSandboxedWith(projectSandbox(w.proj), home, w.projectPath, w.extras, w.path, w.args...)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
-	if tmp != "" {
-		defer func() { _ = os.Remove(tmp) }()
+	cleanup = func() {
+		if tmp != "" {
+			_ = os.Remove(tmp)
+		}
 	}
 	cmd.Dir = w.ws.Path
 	cmd.Env = mergeBackendEnv(cmd.Env, w.env)
+	if !w.interactive {
+		cmd.Env = setEnv(cmd.Env, "CI", "1")
+	}
 	for _, kv := range [][2]string{
-		{"CI", "1"}, {"NO_COLOR", "1"}, {"TERM", "dumb"},
+		{"NO_COLOR", "1"}, {"TERM", "dumb"},
 		{"WATCHFIRE_PROJECT_ROOT", w.projectPath}, {"WATCHFIRE_WORKTREE", w.ws.Path},
 		{"WATCHFIRE_BRANCH", w.ws.Branch}, {"WATCHFIRE_TASK_NUMBER", strconv.Itoa(w.taskNumber)},
 	} {
 		cmd.Env = setEnv(cmd.Env, kv[0], kv[1])
 	}
-	out := &tailBuffer{max: maxCheckOutput}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second // a leftover child holding the pipe must not block us
 	ownGroup(cmd)
+	return cmd, cleanup, nil
+}
 
+// run executes the command and returns the tail of its output. Cancelling ctx
+// or running out of time ends the command and everything it started.
+func (w workspaceCommand) run(ctx context.Context) (string, error) {
+	out := &tailBuffer{max: maxCheckOutput}
+	cmd, cleanup, err := w.command(out)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -136,15 +161,12 @@ func (w workspaceCommand) run(ctx context.Context) (string, error) {
 
 // runCheck runs one of the project's checks.
 func runCheck(ctx context.Context, projectPath string, proj *models.Project, ws config.Workspace, taskNumber int, c models.Check) models.CheckResult {
-	shell, flag := "/bin/sh", "-c"
-	if runtime.GOOS == "windows" {
-		shell, flag = "cmd", "/C"
-	}
+	shell, args := shellCommand(c.Command)
 	res := models.CheckResult{Name: c.Name, Command: c.Command, Status: models.CheckPassed}
 	started := time.Now()
 	out, err := workspaceCommand{
 		projectPath: projectPath, proj: proj, ws: ws, taskNumber: taskNumber,
-		path: shell, args: []string{flag, c.Command}, timeout: proj.Timeout(),
+		path: shell, args: args, timeout: proj.Timeout(),
 	}.run(ctx)
 	res.DurationMs = time.Since(started).Milliseconds()
 	res.Output = out

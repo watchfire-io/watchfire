@@ -661,6 +661,13 @@ func fixNote(projectPath string, t *models.Task) string {
 	return b.String()
 }
 
+// changeNote is what the user asked for after looking at an earlier result.
+func changeNote(t *models.Task) string {
+	return "\n\n### The user asked for changes\n\n" +
+		"This task was worked on before, and the user has looked at the result. If your branch already holds commits for it, build on them; do not start over. This is what they want changed:\n\n" +
+		lastBytes(t.ChangeRequest, 24000) + "\n"
+}
+
 // checksNote tells an agent which checks its work will have to pass.
 func checksNote(proj *models.Project) string {
 	if proj == nil || len(proj.Checks) == 0 {

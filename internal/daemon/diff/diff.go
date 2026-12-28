@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/watchfire-io/watchfire/internal/config"
 )
@@ -141,7 +142,7 @@ func taskDiffWithRunner(projectPath, projectID string, taskNumber int, run runne
 		return cached, nil
 	}
 
-	rangeSpec, err := resolveDiffRange(projectPath, taskNumber, run)
+	rangeSpec, landed, err := resolveDiffRange(projectPath, taskNumber, run)
 	if err != nil {
 		return nil, err
 	}
@@ -149,9 +150,7 @@ func taskDiffWithRunner(projectPath, projectID string, taskNumber int, run runne
 	// branch (agent crashed before commit) or the merge commit is gone.
 	// Return an empty set so consumers render the empty state.
 	if rangeSpec == "" {
-		empty := &FileDiffSet{Files: []FileDiff{}}
-		writeCache(projectID, taskNumber, mtime, empty)
-		return empty, nil
+		return &FileDiffSet{Files: []FileDiff{}}, nil
 	}
 
 	rawOut, err := run(projectPath, "diff", "--no-color", "-M", "--raw", rangeSpec)
@@ -164,43 +163,71 @@ func taskDiffWithRunner(projectPath, projectID string, taskNumber int, run runne
 	}
 
 	out := parseDiff(rawOut, patchOut)
-	writeCache(projectID, taskNumber, mtime, out)
+	// A branch still moves without its task file changing, so only a merged
+	// result is worth remembering.
+	if landed {
+		writeCache(projectID, taskNumber, mtime, out)
+	}
 	return out, nil
 }
 
-// resolveDiffRange picks a `git diff` range spec for the task.
-// Returns "" when neither the branch nor a merge commit can be found.
-func resolveDiffRange(projectPath string, taskNumber int, run runner) (string, error) {
+// resolveDiffRange picks a `git diff` range spec for the task, and reports
+// whether it is the merged result. The range is "" when neither the branch
+// nor a merge commit can be found.
+func resolveDiffRange(projectPath string, taskNumber int, run runner) (spec string, landed bool, err error) {
 	branch := config.TaskBranch(projectPath, taskNumber)
-
-	// Pre-merge: branch still exists.
-	if _, err := run(projectPath, "rev-parse", "--verify", "--quiet", branch); err == nil {
-		baseRaw, mbErr := run(projectPath, "merge-base", "HEAD", branch)
-		if mbErr != nil {
-			// Fallback when there's no shared ancestor — diff against HEAD directly.
-			return "HEAD..." + branch, nil
-		}
-		base := strings.TrimSpace(string(baseRaw))
-		if base == "" {
-			return "HEAD..." + branch, nil
-		}
-		return base + "..." + branch, nil
+	var created time.Time
+	if t, loadErr := config.LoadTask(projectPath, taskNumber); loadErr == nil && t != nil {
+		created = t.CreatedAt
 	}
 
-	// Post-merge: branch deleted. Find the merge commit on the current
-	// branch via the canonical "Merge watchfire/<n>" subject.
-	grep := fmt.Sprintf("Merge %s", branch)
-	logOut, err := run(projectPath,
-		"log", "--first-parent", "--format=%H", "--grep="+grep, "-1",
-	)
+	if _, verifyErr := run(projectPath, "rev-parse", "--verify", "--quiet", branch); verifyErr != nil {
+		commit := findMerge(projectPath, branch, created, run)
+		if commit == "" {
+			return "", false, nil
+		}
+		return commit + "^.." + commit, true, nil
+	}
+	baseRaw, mbErr := run(projectPath, "merge-base", "HEAD", branch)
+	base := strings.TrimSpace(string(baseRaw))
+	if mbErr != nil || base == "" {
+		// No shared ancestor: diff against HEAD directly.
+		return "HEAD..." + branch, false, nil
+	}
+	// A branch kept after its merge has nothing left to compare.
+	if tip, tipErr := run(projectPath, "rev-parse", branch); tipErr == nil && strings.TrimSpace(string(tip)) == base {
+		if commit := findMerge(projectPath, branch, created, run); commit != "" {
+			return commit + "^.." + commit, true, nil
+		}
+	}
+	return base + "..." + branch, false, nil
+}
+
+// FindMerge returns the commit that merged branch into the checked-out one,
+// or "" when there is none. Merges older than since belong to an earlier task
+// that had the same number.
+func FindMerge(projectPath, branch string, since time.Time) string {
+	return findMerge(projectPath, branch, since, defaultRunner)
+}
+
+func findMerge(projectPath, branch string, since time.Time, run runner) string {
+	subject := "Merge " + branch
+	out, err := run(projectPath,
+		"log", "--first-parent", "--fixed-strings", "--format=%H %ct %s", "--grep="+subject)
 	if err != nil {
-		return "", nil //nolint:nilerr // best-effort lookup; missing range is not an error
+		return ""
 	}
-	commit := strings.TrimSpace(string(logOut))
-	if commit == "" {
-		return "", nil
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), " ", 3)
+		if len(f) != 3 || f[2] != subject {
+			continue
+		}
+		if at, _ := strconv.ParseInt(f[1], 10, 64); !since.IsZero() && at < since.Unix() {
+			return ""
+		}
+		return f[0]
 	}
-	return commit + "^.." + commit, nil
+	return ""
 }
 
 // parseDiff turns `git diff --raw` + `git diff -p` output into a FileDiffSet.

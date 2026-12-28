@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -66,6 +67,11 @@ type Task struct {
 	DependsOn      []int  `yaml:"depends_on,omitempty"`      // Tasks whose work must land before this one starts
 	VerifyState    string `yaml:"verify_state,omitempty"`    // "" | checking | fixing | passed | failed | overridden
 	VerifyAttempts int    `yaml:"verify_attempts,omitempty"` // Fix attempts used
+
+	// v12 — review (see daemon/agent/review.go).
+	ReviewedAt    *time.Time `yaml:"reviewed_at,omitempty"`    // When the user marked the result reviewed
+	UndoneCommit  string     `yaml:"undone_commit,omitempty"`  // Merge commit the user undid
+	ChangeRequest string     `yaml:"change_request,omitempty"` // What the user asked to be changed; part of the next agent's instructions
 }
 
 // PR states that end tracking.
@@ -180,6 +186,14 @@ func (t *Task) MarkDone(success bool, failureReason string) {
 // to draft or ready. Without it the next run's work is treated as already
 // finished and never merged, pushed or proposed.
 func (t *Task) Reopen() {
+	switch {
+	case t.UndoneCommit != "":
+		t.ChangeRequest = fmt.Sprintf("An earlier version of this work was merged as %s and then undone. `git show -m --first-parent %s` shows it.", t.UndoneCommit, t.UndoneCommit)
+	case t.Landed():
+		t.ChangeRequest = ""
+	}
+	t.UndoneCommit = ""
+	t.ReviewedAt = nil
 	t.Success = nil
 	t.FailureReason = ""
 	t.MergeFailureReason = ""
@@ -201,7 +215,7 @@ func (t *Task) Reopen() {
 // not reported as failed, and not waiting for the user.
 func (t *Task) Landed() bool {
 	return t.Status == TaskStatusDone && (t.Success == nil || *t.Success) &&
-		t.MergeFailureReason == "" && t.FinishState != FinishStatePending &&
+		t.MergeFailureReason == "" && t.UndoneCommit == "" && t.FinishState != FinishStatePending &&
 		t.VerifyState != VerifyChecking && t.VerifyState != VerifyFixing && t.VerifyState != VerifyFailed
 }
 

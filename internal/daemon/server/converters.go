@@ -248,6 +248,11 @@ func modelToProtoTask(t *models.Task, projectID string) *pb.Task {
 	protoTask.PrNeedsAttention = t.PRNeedsAttention()
 	protoTask.VerifyState = t.VerifyState
 	protoTask.VerifyAttempts = int32(t.VerifyAttempts)
+	protoTask.UndoneCommit = t.UndoneCommit
+	protoTask.ChangeRequest = t.ChangeRequest
+	if t.ReviewedAt != nil {
+		protoTask.ReviewedAt = timestamppb.New(*t.ReviewedAt)
+	}
 	for _, n := range t.DependsOn {
 		protoTask.DependsOn = append(protoTask.DependsOn, int32(n))
 	}

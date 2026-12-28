@@ -310,6 +310,8 @@ func New(port int) (*Server, error) {
 	pb.RegisterAgentServiceServer(grpcServer, &agentService{manager: agentMgr, watcher: w})
 	srv.sessions = &sessionService{manager: agentMgr, tasks: taskMgr, watcher: w, bus: notifyBus}
 	pb.RegisterSessionServiceServer(grpcServer, srv.sessions)
+	pb.RegisterReviewServiceServer(grpcServer, &reviewService{sessions: srv.sessions})
+	inboxSince()
 	pb.RegisterLogServiceServer(grpcServer, &logService{projectMgr: projectMgr})
 	pb.RegisterBranchServiceServer(grpcServer, &branchService{})
 	pb.RegisterSettingsServiceServer(grpcServer, &settingsService{})

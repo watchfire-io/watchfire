@@ -531,6 +531,8 @@ func (s *sessionService) FinishSession(_ context.Context, req *pb.FinishSessionR
 		Set("origin", req.GetMeta().GetOrigin()).
 		Set("action", req.Action))
 
+	agent.StopApp(projectPath, int(req.TaskNumber)) // the worktree it runs in may go
+
 	// v12 — work that has not been checked yet is checked first; the finish
 	// follows by itself when it passes.
 	agent.StopVerification(projectPath, int(req.TaskNumber))
