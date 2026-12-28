@@ -3,6 +3,9 @@ package config
 import (
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -72,6 +75,20 @@ var (
 	keyringWarnOnce sync.Once
 )
 
+// hasKeychain reports whether probing the OS keyring can work. Only macOS
+// needs asking first: elsewhere a missing keyring is a plain error.
+func hasKeychain() bool {
+	if runtime.GOOS != "darwin" {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	found, _ := filepath.Glob(filepath.Join(home, "Library", "Keychains", "*.keychain*"))
+	return len(found) > 0
+}
+
 // chooseSecretStore returns a keyring-backed store on platforms where
 // the OS keyring is reachable; otherwise it falls back to the file
 // store and emits a single WARN. This is called from
@@ -83,6 +100,11 @@ func chooseSecretStore() (secretStore, error) {
 	// the developer's screen (whose "Reset To Defaults" button resets the
 	// login keychain). Tests always use the file store.
 	if testing.Testing() {
+		return newFileSecretStore()
+	}
+	// The same dialog appears, and blocks the daemon's start, for any HOME
+	// without a keychain of its own: a service account, a throwaway HOME.
+	if !hasKeychain() {
 		return newFileSecretStore()
 	}
 	if k, err := newKeyringStore(); err == nil {
