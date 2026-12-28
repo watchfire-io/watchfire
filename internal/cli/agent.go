@@ -109,7 +109,7 @@ func runAgentAttach(projectPath, mode string, taskNumber int32) error {
 	go streamInput(ctx, client, project.ProjectID, isChaining, userStopped, &userStoppedOnce)
 
 	// Main loop: receive raw output and write to stdout
-	return streamOutput(ctx, stream, client, project.ProjectID, mode, isChaining, userStopped, oldState)
+	return streamOutput(ctx, stream, client, project.ProjectID, mode, isChaining, userStopped, oldState, status.StartedAt.AsTime())
 }
 
 // printStartupMessage prints the agent startup message based on mode.
@@ -200,7 +200,8 @@ func streamInput(ctx context.Context, client pb.AgentServiceClient, projectID st
 
 // streamOutput reads raw output from the stream and writes to stdout.
 // Handles chaining (re-subscription) for wildfire/start-all modes.
-func streamOutput(ctx context.Context, stream pb.AgentService_SubscribeRawOutputClient, client pb.AgentServiceClient, projectID, mode string, isChaining bool, userStopped chan struct{}, oldState *term.State) error {
+func streamOutput(ctx context.Context, stream pb.AgentService_SubscribeRawOutputClient, client pb.AgentServiceClient, projectID, mode string, isChaining bool, userStopped chan struct{}, oldState *term.State, started time.Time) error {
+	seen := followed{started: started}
 	for {
 		chunk, err := stream.Recv()
 		if err != nil {
@@ -219,7 +220,7 @@ func streamOutput(ctx context.Context, stream pb.AgentService_SubscribeRawOutput
 				break
 			}
 
-			cmd, newStream := handleChaining(ctx, client, projectID, mode, userStopped, oldState)
+			cmd, newStream := handleChaining(ctx, client, projectID, mode, userStopped, oldState, &seen)
 			if cmd == "break" {
 				break
 			}
@@ -229,15 +230,24 @@ func streamOutput(ctx context.Context, stream pb.AgentService_SubscribeRawOutput
 			}
 			break
 		}
+		seen.received += int64(len(chunk.Data))
 		_, _ = os.Stdout.Write(chunk.Data)
 	}
 
 	return nil
 }
 
+// followed is the agent whose output is on screen and how much of it was
+// printed, so that attaching to the same agent again repeats nothing.
+type followed struct {
+	started  time.Time
+	received int64
+	waiting  bool // said that its work is being finished
+}
+
 // handleChaining handles the re-subscription logic for wildfire/start-all modes.
 // Returns "break" to exit, "continue" with a new stream to re-subscribe, or "break" on error.
-func handleChaining(ctx context.Context, client pb.AgentServiceClient, projectID, mode string, userStopped chan struct{}, oldState *term.State) (cmd string, stream pb.AgentService_SubscribeRawOutputClient) {
+func handleChaining(ctx context.Context, client pb.AgentServiceClient, projectID, mode string, userStopped chan struct{}, oldState *term.State, seen *followed) (cmd string, stream pb.AgentService_SubscribeRawOutputClient) {
 	// If user explicitly stopped, don't wait for next task
 	select {
 	case <-userStopped:
@@ -247,8 +257,6 @@ func handleChaining(ctx context.Context, client pb.AgentServiceClient, projectID
 	}
 
 	// Chaining modes: poll for next task starting, then re-subscribe
-	_, _ = os.Stdout.WriteString("\r\n--- Task complete. Starting next task... ---\r\n")
-
 	nextRunning := false
 	for i := 0; i < 25; i++ { // up to 5s at 200ms intervals
 		time.Sleep(200 * time.Millisecond)
@@ -268,8 +276,22 @@ func handleChaining(ctx context.Context, client pb.AgentServiceClient, projectID
 			break
 		}
 		if agentStatus.IsRunning {
-			printChainingStatus(mode, agentStatus)
 			nextRunning = true
+			if started := agentStatus.StartedAt.AsTime(); !started.Equal(seen.started) {
+				*seen = followed{started: started}
+				printChainingStatus(mode, agentStatus)
+				break
+			}
+			// The agent is gone but its work is still being checked and
+			// merged, which can take minutes.
+			if i < 4 {
+				nextRunning = false
+				continue
+			}
+			if !seen.waiting {
+				seen.waiting = true
+				_, _ = os.Stdout.WriteString("\r\n--- Checking and merging the work... ---\r\n")
+			}
 			break
 		}
 	}
@@ -285,7 +307,8 @@ func handleChaining(ctx context.Context, client pb.AgentServiceClient, projectID
 
 	// Re-subscribe to the new agent's raw output
 	newStream, err := client.SubscribeRawOutput(ctx, &pb.SubscribeRawOutputRequest{
-		ProjectId: projectID,
+		ProjectId:     projectID,
+		BytesReceived: seen.received,
 	})
 	if err != nil {
 		_ = term.Restore(int(os.Stdin.Fd()), oldState)
