@@ -9,6 +9,11 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 ### Added
 
 - **Checks.** Give a project commands that finished work must pass, such as `npm test` or `make lint`. Watchfire brings the task's branch up to date with its target, runs the checks in the task's worktree, and merges exactly the commit that passed. If the target moved meanwhile, it checks again. Set them with `watchfire checks`, in the project's Settings in the app, or take the suggestions read from the repository's build files.
+- **Inbox.** The app opens on what waits for you in every project: agents that ask something, work that did not pass or could not be merged, and results you have not looked at. In the terminal interface press `v`; on the command line, `watchfire inbox`.
+- **Review.** One page about a task's work: how its checks did and a highlighted diff. Mark it reviewed, undo its merge with a new commit, retry, merge anyway or discard. Comment on lines and send the comments to an agent: unmerged work continues on its branch, an open pull request gets a follow-up session, merged work gets a new task. Also in the terminal interface (`d` on a done task) and as `watchfire review`.
+- **Run the app on a task's work.** Give the project a run command and start it from a review, on a port of its own. Your app has to listen on the port in `PORT`.
+- **Go to… (Cmd+K).** Finds projects, tasks and actions from any window of the app.
+- **A guided start.** The app explains itself when there is no project yet, and a new project lists its first steps.
 - **Repairs.** When a check fails, or the work conflicts with its target, the agent gets the output and up to three attempts to fix it. After that the task waits for you with the reason, and the run goes on with the next one.
 - **Reviewer (optional, off by default).** A second agent can read the diff against the acceptance criteria before the merge. If it cannot answer, the work still merges and the result says it was not reviewed.
 - **Task dependencies.** `depends_on` holds a task back until the tasks it needs have landed. The task list says what a task is waiting for, and Generate and Plan can set it.
@@ -19,12 +24,15 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 
 ### Changed
 
+- **A project in the app has four tabs: Work, Review, Plan and Settings.** They replace eight. Definition is in Plan, Insights in Review, and Secrets, Worktrees and Trash in Settings. Insights over all projects have their own page.
+- **The app can be used from the keyboard and with a screen reader** in more places: dialogs keep and return the focus, tabs and buttons have names, and the focused element is visible.
 - **The daemon is private to your machine.** It accepted unauthenticated calls on every network interface and from any web page. It now listens on `127.0.0.1` only, requires a token that is new at every start, and refuses other web origins.
 - **A failed merge or check no longer ends a run in a project with checks.** The task waits for you and tasks that depend on it are held back.
 - **Work from a hand-started session is checked and merged when its agent exits by itself**, in a project with checks and no finish action of its own. A session you stop still waits for you.
 
 ### Fixed
 
+- **The terminal interface no longer repeats an agent's last output** over and over while its finished work is being merged or checked.
 - **Reopening a finished task clears its old outcome**, so the new work is merged too.
 - **Quitting the daemon waits for a merge in progress**, and stops agents in parallel.
 - **Resizing a terminal while it prints can no longer crash the daemon.**

@@ -272,7 +272,7 @@ describe('Sessions tab', () => {
 
   test('tab badge counts everything but the idle project chat', () => {
     assert.deepEqual(sessionsTabBadge([primaryChat]), { count: 0, attention: false })
-    assert.deepEqual(sessionsTabBadge([primaryChat, hand, waitingTask]), { count: 2, attention: false })
+    assert.deepEqual(sessionsTabBadge([primaryChat, hand, waitingTask]), { count: 1, attention: false })
     assert.deepEqual(sessionsTabBadge([wildfire, needsYou]), { count: 2, attention: true })
     assert.deepEqual(sessionsTabBadge(undefined), { count: 0, attention: false })
   })

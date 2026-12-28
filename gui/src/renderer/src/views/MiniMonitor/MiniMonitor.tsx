@@ -4,8 +4,9 @@ import { useProjectsStore } from '../../stores/projects-store'
 import { useTasksStore } from '../../stores/tasks-store'
 import { StatusDot } from '../../components/StatusDot'
 import { isAgentWorking } from '../../lib/agent-utils'
-import { sortProjectsByActivity, hasFailedTask } from '../../lib/dashboard-filters'
-import { useNeedsAttention } from '../../hooks/useNeedsAttention'
+import { sortProjectsByActivity } from '../../lib/dashboard-filters'
+import { useFleetPoll } from '../../hooks/useFleetPoll'
+import { useAttention, useInboxStore } from '../../stores/inbox-store'
 import { formatTaskNumber } from '../../lib/utils'
 import { useSessionsStore } from '../../stores/sessions-store'
 import { useSessionsSupported } from '../../stores/daemon-store'
@@ -22,9 +23,8 @@ import type { AgentStatus, Project, Session, Task } from '../../generated/watchf
  * the ready/idle task summary).
  *
  * Lives in its own renderer, so it keeps its data fresh independently: it polls
- * the project list + agent statuses, and reuses `useNeedsAttention` (which polls
- * tasks and subscribes to agent-issue streams) for the attention flags. Clicking
- * a row opens (or focuses) that project's own window.
+ * the project list, agent statuses and tasks, and reads what needs the user from
+ * the inbox store App keeps fresh. Clicking a row opens (or focuses) that project's own window.
  */
 export function MiniMonitor() {
   const projects = useProjectsStore((s) => s.projects)
@@ -34,7 +34,9 @@ export function MiniMonitor() {
   const tasksByProjectId = useTasksStore((s) => s.tasks)
   // Drives the per-row attention flag and the header count. Also keeps the
   // tasks store populated, which the activity sort below consumes.
-  const attention = useNeedsAttention()
+  useFleetPoll()
+  const inbox = useInboxStore((s) => s.items)
+  const attention = useAttention()
   // v11 — a project running more than one session gets one line per session
   // instead of its single row. Empty (and never fetched) on an older daemon.
   const sessionsSupported = useSessionsSupported()
@@ -61,15 +63,15 @@ export function MiniMonitor() {
 
   const attentionByProject = useMemo(() => {
     const map = new Map<string, number>()
-    for (const entry of attention) {
-      map.set(entry.projectId, (map.get(entry.projectId) ?? 0) + 1)
+    for (const entry of inbox) {
+      if (entry.needsYou) map.set(entry.projectId, (map.get(entry.projectId) ?? 0) + 1)
     }
     return map
-  }, [attention])
+  }, [inbox])
 
   const sorted = useMemo(
-    () => sortProjectsByActivity(projects, tasksByProjectId, agentStatuses),
-    [projects, tasksByProjectId, agentStatuses]
+    () => sortProjectsByActivity(projects, tasksByProjectId, agentStatuses, attention),
+    [projects, tasksByProjectId, agentStatuses, attention]
   )
 
   // A project whose only running agent is an additional session is working too.
@@ -77,7 +79,7 @@ export function MiniMonitor() {
     () => workingProjectIds(projects, agentStatuses, sessionsSupported ? allSessions : []).size,
     [projects, agentStatuses, sessionsSupported, allSessions]
   )
-  const attentionCount = attentionByProject.size
+  const attentionCount = attention.size
 
   return (
     <div className="flex flex-col h-screen bg-[var(--wf-bg-primary)] text-[var(--wf-text-primary)] overflow-hidden">
@@ -99,7 +101,7 @@ export function MiniMonitor() {
         <button
           type="button"
           onClick={() => window.watchfire.openHomeWindow()}
-          title="Open dashboard"
+          title="Open Watchfire" aria-label="Open Watchfire"
           className="titlebar-no-drag p-1 rounded-[var(--wf-radius-md)] text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)] hover:bg-[var(--wf-bg-elevated)] transition-colors shrink-0"
         >
           <LayoutDashboard size={13} />
@@ -154,7 +156,6 @@ function MonitorRow({
 }) {
   const working = isAgentWorking(status)
   const tasks = tasksByProjectId[project.projectId]
-  const needsAttention = attentionCount > 0 || hasFailedTask(tasks)
 
   return (
     <button
@@ -168,10 +169,10 @@ function MonitorRow({
       <span className="shrink-0 text-[10px] max-w-[55%] truncate text-right">
         {working ? (
           <span className="text-fire-400">{workingLabel(status)}</span>
-        ) : needsAttention ? (
+        ) : attentionCount > 0 ? (
           <span className="inline-flex items-center gap-1 text-[var(--wf-error)]">
             <AlertTriangle size={10} className="shrink-0" />
-            {attentionCount > 0 ? `${attentionCount} issue${attentionCount === 1 ? '' : 's'}` : 'Failed'}
+            {attentionCount === 1 ? '1 needs you' : `${attentionCount} need you`}
           </span>
         ) : (
           <span className="text-[var(--wf-text-muted)]">{idleLabel(tasks)}</span>

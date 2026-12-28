@@ -10,24 +10,8 @@ export const DASHBOARD_FILTERS: DashboardFilter[] = [
   'has-ready'
 ]
 
-/**
- * Project has at least one non-deleted task in a "needs attention" state:
- * either an agent-reported failure (`status === 'done' && success === false`)
- * or a v5.0 post-task auto-merge failure (`mergeFailureReason` populated).
- * Merge failures keep `success: true` because the agent's work is fine —
- * only the merge into the default branch failed — so we have to consult
- * `mergeFailureReason` explicitly. Without this the dashboard chip would
- * stay dark on a silent run-all halt, which is exactly what v5.0 fixes.
- */
-export function hasFailedTask(tasks: Task[] | undefined): boolean {
-  if (!tasks) return false
-  return tasks.some(
-    (t) =>
-      t.status === 'done' &&
-      !t.deletedAt &&
-      (t.success === false || (t.mergeFailureReason ?? '') !== '')
-  )
-}
+/** IDs of the projects with something in the Inbox that needs the user. */
+export type Attention = ReadonlySet<string>
 
 /** Project has at least one non-deleted task with `status === 'ready'`. */
 export function hasReadyTask(tasks: Task[] | undefined): boolean {
@@ -41,16 +25,13 @@ export function isProjectWorking(status: AgentStatus | undefined): boolean {
 }
 
 /** Project is neither working nor in a needs-attention state. */
-export function isProjectIdle(
-  tasks: Task[] | undefined,
-  status: AgentStatus | undefined
-): boolean {
-  return !isProjectWorking(status) && !hasFailedTask(tasks)
+export function isProjectIdle(needsYou: boolean, status: AgentStatus | undefined): boolean {
+  return !isProjectWorking(status) && !needsYou
 }
 
 /**
  * Activity-sort priority. Lower number = higher priority.
- *   0 — needs attention (any failed task)
+ *   0 — needs attention (something in the Inbox needs the user)
  *   1 — working (agent currently running)
  *   2 — has ready tasks (and not working / not needs-attention)
  *   3 — idle / no tasks
@@ -58,10 +39,11 @@ export function isProjectIdle(
 export type ActivityGroup = 0 | 1 | 2 | 3
 
 export function projectActivityGroup(
+  needsYou: boolean,
   tasks: Task[] | undefined,
   status: AgentStatus | undefined
 ): ActivityGroup {
-  if (hasFailedTask(tasks)) return 0
+  if (needsYou) return 0
   if (isProjectWorking(status)) return 1
   if (hasReadyTask(tasks)) return 2
   return 3
@@ -74,13 +56,15 @@ export function projectActivityGroup(
 export function sortProjectsByActivity(
   projects: Project[],
   tasksByProjectId: Record<string, Task[]>,
-  agentStatuses: Record<string, AgentStatus>
+  agentStatuses: Record<string, AgentStatus>,
+  attention: Attention
 ): Project[] {
   return projects
     .map((project, idx) => ({
       project,
       idx,
       group: projectActivityGroup(
+        attention.has(project.projectId),
         tasksByProjectId[project.projectId],
         agentStatuses[project.projectId]
       )
@@ -101,6 +85,7 @@ export function projectOrderDiffers(a: Project[], b: Project[]): boolean {
 /** Whether a project matches the given dashboard filter. */
 export function projectMatchesFilter(
   filter: DashboardFilter,
+  needsYou: boolean,
   tasks: Task[] | undefined,
   status: AgentStatus | undefined
 ): boolean {
@@ -110,9 +95,9 @@ export function projectMatchesFilter(
     case 'working':
       return isProjectWorking(status)
     case 'needs-attention':
-      return hasFailedTask(tasks)
+      return needsYou
     case 'idle':
-      return isProjectIdle(tasks, status)
+      return isProjectIdle(needsYou, status)
     case 'has-ready':
       return hasReadyTask(tasks)
   }
@@ -134,7 +119,8 @@ export interface DashboardCounts {
 export function dashboardCounts(
   projects: Project[],
   tasksByProjectId: Record<string, Task[]>,
-  agentStatuses: Record<string, AgentStatus>
+  agentStatuses: Record<string, AgentStatus>,
+  attention: Attention
 ): DashboardCounts {
   const counts: DashboardCounts = {
     all: projects.length,
@@ -147,8 +133,9 @@ export function dashboardCounts(
     const tasks = tasksByProjectId[project.projectId]
     const status = agentStatuses[project.projectId]
     if (isProjectWorking(status)) counts.working++
-    if (hasFailedTask(tasks)) counts['needs-attention']++
-    if (isProjectIdle(tasks, status)) counts.idle++
+    const needsYou = attention.has(project.projectId)
+    if (needsYou) counts['needs-attention']++
+    if (isProjectIdle(needsYou, status)) counts.idle++
     if (hasReadyTask(tasks)) counts['has-ready']++
   }
   return counts
@@ -159,10 +146,11 @@ export function filterProjects(
   projects: Project[],
   filter: DashboardFilter,
   tasksByProjectId: Record<string, Task[]>,
-  agentStatuses: Record<string, AgentStatus>
+  agentStatuses: Record<string, AgentStatus>,
+  attention: Attention
 ): Project[] {
   if (filter === 'all') return projects
   return projects.filter((p) =>
-    projectMatchesFilter(filter, tasksByProjectId[p.projectId], agentStatuses[p.projectId])
+    projectMatchesFilter(filter, attention.has(p.projectId), tasksByProjectId[p.projectId], agentStatuses[p.projectId])
   )
 }

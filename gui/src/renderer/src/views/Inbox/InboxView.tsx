@@ -1,0 +1,405 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Check, CheckCheck, GitPullRequest, MessageCircleQuestion, X } from 'lucide-react'
+import type { InboxItem, Task } from '../../generated/watchfire_pb'
+import { ReviewScreen } from '../../components/review/ReviewScreen'
+import { Button } from '../../components/ui/Button'
+import { useToast } from '../../components/ui/Toast'
+import { dialogOpen } from '../../hooks/useDialog'
+import { usePanelResize } from '../../hooks/usePanelResize'
+import { daemonErrorText } from '../../lib/finish-actions'
+import { relativeTime, timestampToMs } from '../../lib/relative-time'
+import { inboxKey, inboxKindLabel, nextSelection, sentence, stepSelection, whileAwayText } from '../../lib/review'
+import { cn, formatTaskNumber } from '../../lib/utils'
+import { useAppStore } from '../../stores/app-store'
+import { useChecksSupported, useDaemonStore } from '../../stores/daemon-store'
+import { useInboxStore } from '../../stores/inbox-store'
+import { useProjectsStore } from '../../stores/projects-store'
+import { useTasksStore } from '../../stores/tasks-store'
+import { FirstRun } from './FirstRun'
+
+const NO_TASKS: Task[] = []
+const REVIEWED_PAGE = 30
+const AWAY_KEY = 'wf-inbox-left-at'
+const AWAY_MS = 10 * 60 * 1000
+
+// The last request handled; module scope, so coming back does not replay it.
+let lastFocusId = 0
+
+interface Props {
+  /** Only this project's items, plus its reviewed results. */
+  projectId?: string
+}
+
+interface Row {
+  key: string
+  projectId: string
+  taskNumber: number
+  item?: InboxItem
+  title: string
+  detail: string
+  at: number | null
+}
+
+const taskRow = (projectId: string, t: Task): Row => ({
+  key: `${projectId}/${t.taskNumber}`,
+  projectId,
+  taskNumber: t.taskNumber,
+  title: t.title,
+  detail: '',
+  at: timestampToMs(t.completedAt)
+})
+
+/** v12 — what waits for the user on the left, the picked result on the right. */
+export function InboxView({ projectId }: Props) {
+  const items = useInboxStore((s) => s.items)
+  const loaded = useInboxStore((s) => s.loaded)
+  const inboxError = useInboxStore((s) => s.error)
+  const setReviewed = useInboxStore((s) => s.setReviewed)
+  const supported = useChecksSupported()
+  const daemonKnown = useDaemonStore((s) => s.apiLevel !== null)
+  const projects = useProjectsStore((s) => s.projects)
+  const projectsLoading = useProjectsStore((s) => s.loading)
+  const projectTasks = useTasksStore((s) => (projectId ? (s.tasks[projectId] ?? NO_TASKS) : NO_TASKS))
+  const requestFocus = useAppStore((s) => s.requestFocus)
+  const focusRequest = useAppStore((s) => s.focusRequest)
+  const { toast } = useToast()
+  const [selected, setSelected] = useState('')
+  const [reviewedLimit, setReviewedLimit] = useState(REVIEWED_PAGE)
+  const { width, handleDragStart } = usePanelResize({
+    storageKey: 'wf-inbox-list-width',
+    defaultWidth: 340,
+    minWidth: 240,
+    maxWidth: 560,
+    side: 'left'
+  })
+
+  const { needsYou, toReview } = useMemo(() => {
+    const rows = items
+      .filter((it) => !projectId || it.projectId === projectId)
+      .map((it): Row => ({
+        key: inboxKey(it),
+        projectId: it.projectId,
+        taskNumber: it.task?.taskNumber ?? 0,
+        item: it,
+        title: it.title,
+        detail: it.detail,
+        at: timestampToMs(it.at)
+      }))
+    return { needsYou: rows.filter((r) => r.item?.needsYou), toReview: rows.filter((r) => !r.item?.needsYou) }
+  }, [items, projectId])
+
+  const reviewed = useMemo(() => {
+    if (!projectId) return []
+    const waiting = new Set([...needsYou, ...toReview].map((r) => r.taskNumber))
+    return projectTasks
+      .filter((t) => t.status === 'done' && !t.deletedAt && !waiting.has(t.taskNumber))
+      .map((t) => taskRow(projectId, t))
+      .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+  }, [projectId, projectTasks, needsYou, toReview])
+
+  const rows = useMemo(() => [...needsYou, ...toReview, ...reviewed.slice(0, reviewedLimit)], [needsYou, toReview, reviewed, reviewedLimit])
+
+  // Asked for from elsewhere: a notification, the palette, the task list. It
+  // may be a task that is in none of the lists.
+  const [pinned, setPinned] = useState<Row | null>(null)
+  const pinnedKey = useRef('')
+  useEffect(() => {
+    if (!focusRequest || !projectId || focusRequest.projectId !== projectId || focusRequest.id <= lastFocusId) return
+    lastFocusId = focusRequest.id
+    const n = focusRequest.taskNumber ?? 0
+    if ((focusRequest.target !== 'review' && focusRequest.target !== 'task') || n === 0) return
+    const key = `${projectId}/${n}`
+    pinnedKey.current = key
+    setPinned({ key, projectId, taskNumber: n, title: '', detail: '', at: null })
+    setSelected(key)
+  }, [focusRequest, projectId])
+
+  // Keep something selected; when the picked row is dealt with, go to the next.
+  const keys = useMemo(() => rows.map((r) => r.key), [rows])
+  const before = useRef<string[]>([])
+  useEffect(() => {
+    const previous = before.current
+    before.current = keys
+    setSelected((cur) => (cur !== '' && cur === pinnedKey.current ? cur : nextSelection(previous, keys, cur)))
+  }, [keys])
+
+  const pick = useCallback((key: string) => {
+    pinnedKey.current = ''
+    setPinned(null)
+    setSelected(key)
+  }, [])
+
+  const listRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const el = e.target as HTMLElement | null
+      if (dialogOpen() || e.metaKey || e.ctrlKey || e.altKey) return
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
+      const inList = listRef.current?.contains(el) ?? false
+      const down = e.key === 'j' || (inList && e.key === 'ArrowDown')
+      const up = e.key === 'k' || (inList && e.key === 'ArrowUp')
+      if (down || up) {
+        e.preventDefault()
+        const to = stepSelection(keys, selected, down ? 1 : -1)
+        pick(to)
+        const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(to)}"]`)
+        row?.scrollIntoView({ block: 'nearest' })
+        if (inList) row?.focus()
+      } else if (e.key === 'e') {
+        document.querySelector<HTMLElement>('[data-review-action="reviewed"], [data-review-action="dismiss"]')?.click()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [keys, selected, pick])
+
+  const reviewAll = async (): Promise<void> => {
+    const byProject = new Map<string, number[]>()
+    for (const r of toReview) byProject.set(r.projectId, [...(byProject.get(r.projectId) ?? []), r.taskNumber])
+    try {
+      await Promise.all([...byProject].map(([id, numbers]) => setReviewed(id, numbers, true)))
+      toast(`${toReview.length} reviewed`, 'success')
+    } catch (err) {
+      toast(daemonErrorText(err), 'error')
+    }
+  }
+
+  if (!projectId && projects.length === 0 && !projectsLoading) return <FirstRun />
+  if (daemonKnown && !supported) {
+    return (
+      <Centered title="Restart Watchfire to use the Inbox">
+        The Watchfire daemon that is running is older than this app. Quit it from the menu bar and open the app again.
+      </Centered>
+    )
+  }
+  if (!loaded) {
+    return <Centered title={inboxError ? 'The Inbox could not be read' : 'Loading'}>{inboxError}</Centered>
+  }
+
+  const current = rows.find((r) => r.key === selected) ?? (pinned?.key === selected ? pinned : undefined)
+  const nameOf = (id: string): string => projects.find((p) => p.projectId === id)?.name ?? ''
+
+  if (rows.length === 0 && !current) {
+    return (
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {!projectId && <AwayNote items={items} />}
+        <Centered title="Nothing waits for you">
+          {projectId
+            ? 'Finished tasks of this project show up here to be reviewed.'
+            : 'Finished tasks, failed checks and agents with a question show up here.'}
+        </Centered>
+      </div>
+    )
+  }
+
+  const renderRow = (r: Row) => (
+    <InboxRow key={r.key} row={r} selected={r.key === selected} showProject={!projectId} onPick={() => pick(r.key)} />
+  )
+
+  return (
+    <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+      {!projectId && <AwayNote items={items} />}
+      <div className="flex-1 flex overflow-hidden min-h-0">
+        <div ref={listRef} style={{ width }} className="shrink-0 max-w-[42%] overflow-y-auto border-r border-[var(--wf-border)] px-2 py-3 space-y-4">
+          {needsYou.length > 0 && (
+            <ListGroup title="Needs you" count={needsYou.length}>
+              {needsYou.map(renderRow)}
+            </ListGroup>
+          )}
+          {toReview.length > 0 && (
+            <ListGroup
+              title="To review"
+              count={toReview.length}
+              action={
+                toReview.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => void reviewAll()}
+                    className="inline-flex items-center gap-1 text-xs text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)]"
+                  >
+                    <CheckCheck size={12} /> Mark all reviewed
+                  </button>
+                ) : undefined
+              }
+            >
+              {toReview.map(renderRow)}
+            </ListGroup>
+          )}
+          {reviewed.length > 0 && (
+            <ListGroup title="Earlier" count={reviewed.length}>
+              {reviewed.slice(0, reviewedLimit).map(renderRow)}
+              {reviewed.length > reviewedLimit && (
+                <button
+                  type="button"
+                  onClick={() => setReviewedLimit((n) => n + REVIEWED_PAGE)}
+                  className="px-3 py-1 text-xs text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)]"
+                >
+                  Show more
+                </button>
+              )}
+            </ListGroup>
+          )}
+        </div>
+        <div onMouseDown={handleDragStart} title="Drag to resize" className="shrink-0 w-1 cursor-col-resize hover:bg-[var(--wf-accent,var(--wf-fire))]" />
+        {current?.item?.kind === 'agent' ? (
+          <AgentPane
+            item={current.item}
+            onOpen={() =>
+              requestFocus({ projectId: current.projectId, target: 'main', sessionId: current.item?.sessionId || undefined })
+            }
+          />
+        ) : current ? (
+          <ReviewScreen
+            key={current.key}
+            projectId={current.projectId}
+            taskNumber={current.taskNumber}
+            projectName={projectId ? undefined : nameOf(current.projectId)}
+            onOpenProject={() => requestFocus({ projectId: current.projectId, target: 'main' })}
+            onEditTask={() => requestFocus({ projectId: current.projectId, target: 'tasks', taskNumber: current.taskNumber })}
+          />
+        ) : (
+          <div className="flex-1" />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ListGroup({ title, count, action, children }: { title: string; count: number; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section aria-label={title}>
+      <div className="flex items-center gap-2 px-3 mb-1">
+        <h3 className="text-xs font-semibold text-[var(--wf-text-primary)]">{title}</h3>
+        <span className="text-xs text-[var(--wf-text-muted)] tabular-nums">{count}</span>
+        <div className="flex-1" />
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function InboxRow({ row, selected, showProject, onPick }: { row: Row; selected: boolean; showProject: boolean; onPick: () => void }) {
+  const it = row.item
+  const Icon = !it || it.kind === 'review' ? Check : it.kind === 'agent' ? MessageCircleQuestion : it.kind === 'finish' || it.kind === 'pull_request' ? GitPullRequest : AlertTriangle
+  const bad = it && ['checks_failed', 'merge_failed', 'task_failed'].includes(it.kind)
+  return (
+    <button
+      type="button"
+      data-row={row.key}
+      aria-current={selected ? 'true' : undefined}
+      onClick={onPick}
+      className={cn(
+        'w-full text-left px-3 py-2 rounded-[var(--wf-radius-md)] border border-transparent transition-colors',
+        selected ? 'bg-fire-500/10 border-fire-500/30' : 'hover:bg-[var(--wf-bg-elevated)]'
+      )}
+    >
+      <span className="flex items-start gap-2">
+        <Icon
+          size={14}
+          aria-hidden="true"
+          className={cn(
+            'shrink-0 mt-[3px]',
+            bad ? 'text-[var(--wf-error)]' : it?.needsYou ? 'text-[var(--wf-warning)]' : it ? 'text-[var(--wf-success)]' : 'text-[var(--wf-text-muted)]'
+          )}
+        />
+        <span className={cn('flex-1 min-w-0 text-sm line-clamp-2', !it && 'text-[var(--wf-text-secondary)]')}>{row.title}</span>
+        {row.at !== null && (
+          <span className="shrink-0 mt-0.5 text-[11px] text-[var(--wf-text-muted)] tabular-nums">{relativeTime(row.at).replace(' ago', '')}</span>
+        )}
+      </span>
+      <span className="flex items-center gap-2 pl-[22px] mt-0.5 text-xs text-[var(--wf-text-muted)] min-w-0">
+        {showProject && it && (
+          <span className="inline-flex items-center gap-1.5 shrink-0 max-w-[45%]">
+            <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: it.projectColor || '#e07040' }} />
+            <span className="truncate">{it.projectName}</span>
+          </span>
+        )}
+        {row.taskNumber > 0 && <span className="font-mono shrink-0">{formatTaskNumber(row.taskNumber)}</span>}
+        {it?.needsYou && <span className="truncate">{sentence(it.task?.failureReason || row.detail) || inboxKindLabel(it.kind)}</span>}
+        {it && !it.needsYou && it.files > 0 && (
+          <span className="tabular-nums">
+            <span className="text-[var(--wf-diff-add-text)]">+{it.additions}</span>{' '}
+            <span className="text-[var(--wf-diff-del-text)]">−{it.deletions}</span>
+          </span>
+        )}
+      </span>
+    </button>
+  )
+}
+
+function AgentPane({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
+  return (
+    <div className="flex-1 min-w-0 overflow-y-auto px-5 py-3">
+      <h2 className="font-heading text-lg font-semibold leading-snug">{item.title}</h2>
+      <p className="mt-1 text-xs text-[var(--wf-text-muted)]">
+        <span className="font-medium text-[var(--wf-warning)]">{inboxKindLabel(item.kind)}</span> · {item.projectName}
+      </p>
+      <p className="mt-4 text-sm whitespace-pre-wrap max-w-[75ch]">{item.detail}</p>
+      <Button className="mt-4" size="sm" onClick={onOpen}>
+        Open the session
+      </Button>
+    </div>
+  )
+}
+
+function Centered({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex-1 flex items-center justify-center px-6">
+      <div className="text-center max-w-sm">
+        <h2 className="font-heading text-lg font-semibold">{title}</h2>
+        {children && <p className="mt-1 text-sm text-[var(--wf-text-muted)]">{children}</p>}
+      </div>
+    </div>
+  )
+}
+
+function readAway(): number {
+  try {
+    return Number(localStorage.getItem(AWAY_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+/** What finished while nobody was looking at Watchfire. */
+function AwayNote({ items }: { items: InboxItem[] }) {
+  const [since, setSince] = useState(() => {
+    const left = readAway()
+    return left > 0 && Date.now() - left > AWAY_MS ? left : 0
+  })
+  useEffect(() => {
+    const leave = (): void => {
+      try {
+        localStorage.setItem(AWAY_KEY, String(Date.now()))
+      } catch {
+        /* storage unavailable — ignore */
+      }
+    }
+    const back = (): void => {
+      const left = readAway()
+      if (left > 0 && Date.now() - left > AWAY_MS) setSince(left)
+    }
+    window.addEventListener('blur', leave)
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('focus', back)
+    return () => {
+      leave()
+      window.removeEventListener('blur', leave)
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('focus', back)
+    }
+  }, [])
+  const text = since > 0 ? whileAwayText(items, since) : ''
+  if (text === '') return null
+  return (
+    <div role="status" className="flex items-center gap-3 mx-4 mb-3 px-4 py-2.5 rounded-[var(--wf-radius-md)] bg-fire-500/10 text-sm">
+      <span className="flex-1">
+        While you were away, since {new Date(since).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}: {text}.
+      </span>
+      <button type="button" aria-label="Hide" onClick={() => setSince(0)} className="text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)]">
+        <X size={14} />
+      </button>
+    </div>
+  )
+}

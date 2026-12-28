@@ -1,9 +1,8 @@
 import { useMemo } from 'react'
 import type { AgentStatus, Project, Task } from '../../generated/watchfire_pb'
-import { useAgentStore } from '../../stores/agent-store'
+import { useInboxStore } from '../../stores/inbox-store'
 import { useSessionsStore } from '../../stores/sessions-store'
 import { useSessionsSupported } from '../../stores/daemon-store'
-import { buildAttentionEntries } from '../../lib/needs-attention'
 import { summaryCounts } from '../../lib/dashboard-summary'
 import { cn } from '../../lib/utils'
 
@@ -14,11 +13,9 @@ interface StatusBarProps {
 }
 
 export function StatusBar({ projects, tasksByProjectId, agentStatuses }: StatusBarProps) {
-  // "needs attention" is the number of rows the Needs attention panel shows:
-  // built from the very same inputs (the panel's hook keeps them fresh), so
-  // the line and the panel cannot disagree. "working" also covers a project
-  // whose only running agent is an additional session (v11).
-  const issues = useAgentStore((s) => s.issues)
+  // "working" also covers a project whose only running agent is an
+  // additional session (v11).
+  const inbox = useInboxStore((s) => s.items)
   const sessionsSupported = useSessionsSupported()
   const allSessions = useSessionsStore((s) => s.all)
   const counts = useMemo(
@@ -28,9 +25,9 @@ export function StatusBar({ projects, tasksByProjectId, agentStatuses }: StatusB
         tasksByProjectId,
         agentStatuses,
         sessionsSupported ? allSessions : [],
-        buildAttentionEntries(projects, tasksByProjectId, issues)
+        inbox.filter((it) => it.needsYou)
       ),
-    [projects, tasksByProjectId, agentStatuses, sessionsSupported, allSessions, issues]
+    [projects, tasksByProjectId, agentStatuses, sessionsSupported, allSessions, inbox]
   )
 
   const segments: Array<{ label: string; value: number; warn?: boolean }> = [

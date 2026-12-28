@@ -19,6 +19,7 @@ var (
 	styleValue   = lipgloss.NewStyle().Foreground(colorWhite)
 	styleSuccess = lipgloss.NewStyle().Foreground(colorGreen)
 	styleHint    = lipgloss.NewStyle().Foreground(colorDim)
+	styleError   = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "160", Dark: "196"})
 	styleCommand = lipgloss.NewStyle().Bold(true).Foreground(colorWhite)
 	styleUpdate  = lipgloss.NewStyle().Bold(true).Foreground(colorOrange)
 	styleWarn    = lipgloss.NewStyle().Bold(true).Foreground(colorOrange)

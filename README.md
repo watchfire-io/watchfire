@@ -71,6 +71,18 @@ Define your project once. Watchfire feeds agents the right specs, constraints, a
 
 Break big projects into tasks with clear specs. Agents tackle them in order, each in an isolated git worktree branch. Quick-add turns a bullet list into a batch of tasks in one go — GUI modal, TUI overlay, or `watchfire task quick` in your `$EDITOR`.
 
+### ✅ Work That Lands Is Work That Passed
+
+Give a project checks, such as `npm test`, and Watchfire merges a finished task only once it passes them on top of the current branch. When a check fails, the agent gets the output and up to three attempts to fix it; then the task waits for you and the run goes on.
+
+```bash
+watchfire checks suggest --apply   # take the commands from your build files
+watchfire inbox                    # what waits for you, in every project
+watchfire review 12 --diff         # look at a task's work; undo it, or ask for changes
+```
+
+The app opens on the **Inbox**, and the terminal interface shows it with `v`. A review shows the checks and the diff; comment on lines and send the comments back to an agent.
+
 ### 🌳 Sessions in Parallel Worktrees
 
 Run several agents side by side in one project, each in its own git worktree: work through the task queue in parallel lanes, or start a session by hand with a prompt. Then choose how each one ends — open a pull request, push, merge locally, keep the branch, or discard. Import GitHub issues as tasks and let the agents work through them. See [Sessions, worktrees and finish actions](#sessions-worktrees-and-finish-actions).
@@ -121,15 +133,15 @@ watchfire run all --parallel 3                     # work through the task queue
 watchfire run 12 --alongside                       # run one queue task next to the running agent
 ```
 
-In the GUI every project opens on its **Sessions** tab: the agents at work, split into *Interactive* (sessions you chat with — the project chat and the ones you start with **New session**) and *Automated* (wildfire, Run All, task runs), with the selected session's terminal next to the list. **New session** asks where it works: a new worktree branched from any local or remote branch, the worktree of a stopped session, or the main checkout. The **Worktrees** tab lists the worktrees those sessions and tasks made. The TUI has the same shape: tabs across the top, opening on **Sessions**.
+In the GUI every project opens on its **Work** tab: the agents at work, split into *Interactive* (sessions you chat with — the project chat and the ones you start with **New session**) and *Automated* (wildfire, Run All, task runs), with the selected session's terminal next to the list. **New session** asks where it works: a new worktree branched from any local or remote branch, the worktree of a stopped session, or the main checkout. **Settings → Worktrees** lists the worktrees those sessions and tasks made. The TUI opens on **Sessions**, which shows the same.
 
 **Past sessions stay around**
 
-Sessions that have ended are listed under **History** in the Sessions tab, one row per conversation, and survive daemon and app restarts. Open one to read it as a conversation — your messages, the agent's replies, tool calls folded away — and press **Resume** to continue it in a live session, in the folder it ran in. A resumed session joins the conversation it continues, so it never shows up twice. Resume works for Claude Code sessions that left a transcript.
+Sessions that have ended are listed under **History** in the Work tab, one row per conversation, and survive daemon and app restarts. Open one to read it as a conversation — your messages, the agent's replies, tool calls folded away — and press **Resume** to continue it in a live session, in the folder it ran in. A resumed session joins the conversation it continues, so it never shows up twice. Resume works for Claude Code sessions that left a transcript.
 
 **See what the agents did**
 
-The dashboard and each project's **Insights** tab lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
+The **Insights** page and each project's **Review → Insights** lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
 
 **Choose how work finishes**
 

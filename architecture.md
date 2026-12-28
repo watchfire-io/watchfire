@@ -456,6 +456,22 @@ Verifications of one project run one at a time (`verifyQueues`). The project loc
 
 Results are stored as `<n>.checks.yaml` next to the task. `config.SuggestChecks` proposes checks from build files (Makefile, package.json, Go, Cargo, Python, Gradle, Maven); the user confirms them.
 
+### Inbox and Review (v12)
+
+`ReviewService` answers two questions for every client: what waits for the user, and what became of one task's work.
+
+**Inbox** (`internal/daemon/server/inbox.go`). `ListInbox` returns, for one or all projects, first what needs the user — agents with an open question, work that failed its checks or could not be merged, failed tasks, work waiting for a finish choice, pull requests that need attention — then results nobody has reviewed. It is computed from the tasks and running agents; only two things are stored: `reviewed_at` on a task, and `~/.watchfire/inbox.yaml` with the time the Inbox was first asked for, so that work from before v12 does not flood it.
+
+**Review.** `GetReview` gives the task, its last checks, the merge commit, why an undo or running the app is not possible, and the app's state. `GetTaskDiff` gives the changes. What a task's state is called and which actions it offers is decided in the clients by one rule set, kept in step in two places: `internal/review` (TUI, CLI) and `gui/src/renderer/src/lib/review.ts`.
+
+| Action | What the daemon does |
+|--------|----------------------|
+| Mark reviewed | `SetReviewed` stamps or clears `reviewed_at` |
+| Request changes | `RequestChanges` with a message and line comments. Work that has not landed: the same task is queued again on its own branch (`retry`). An open pull request: a follow-up session starts (`follow_up`). Merged work: a new task is queued (`new_task`) |
+| Undo merge | `UndoMerge` reverts the task's merge commit with a new commit on the checked-out branch and records it as `undone_commit`. Refused while the task is worked on, when the checkout has edits in the way, or when the revert conflicts |
+| Run the app | `StartApp` runs the project's `run_command` in the task's worktree, or in the project folder when the work is merged there, with a free port in `PORT` (`agent/app.go`). The address is read from its output. Stopped by `StopApp`, by any action that changes the work, and with the daemon |
+| Merge, merge anyway, discard, other finish actions | `SessionService.FinishSession` |
+
 ### Crash Recovery
 
 | Scenario | Behavior |
@@ -551,6 +567,8 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 | `watchfire define` | `def` | Edit project definition in $EDITOR |
 | `watchfire configure` | `config` | Configure project settings (interactive) |
 | `watchfire sandbox` | | v11.1: show or change whether agents run sandboxed — `on` / `off` / `global` for the project, `--global on|off` for the default. No argument = print the setting and what it resolves to |
+| `watchfire inbox` | | v12: what waits for the user in every project (`--here`: only this one) |
+| `watchfire review <task>` | | v12: where a task's work stands and what can be done with it. `--diff`; `done <task...>\|--all`, `changes <task> <text>`, `undo <task>`, `run <task>` |
 | `watchfire checks` | | v12: show the project's checks. `suggest [--apply]`, `add <name> <command>`, `remove <name>`, `set --reviewer --timeout --run`, `result <task>` |
 | `watchfire workflow` | | v11: show or change workflow settings — `--finish`, `--pr-draft`, `--base`, `--branch-template`, `--push-remote`, `--pr-base`, `--pr-base-branch`, `--worktree-root`, `--setup`, `--max-parallel`; `--reset` returns to v10 behaviour. No flags = print current settings |
 
@@ -716,10 +734,13 @@ The header and the status bar are exactly one line each and the view exactly as 
 | `s` | Start task (move to Ready + start agent) |
 | `r` | Move task to Ready |
 | `t` | Move task to Draft |
-| `d` | Mark done |
+| `d` | Mark done; on a done task, open its review |
+| `v` | Inbox (also from the Sessions tab) |
 | `x` | Delete (soft) |
 
 **Note:** Single-letter shortcuts only work when task list panel is focused. When agent terminal is focused, all input goes to the agent.
+
+**Output is opened once per process.** An agent whose process ended still counts as running while its work is checked; `Model.terminalRun` / `endedRun` keep the terminal from opening, and so replaying, its output again.
 
 ### TUI Features
 
@@ -934,6 +955,8 @@ Overlays render on top of the main layout and capture all input until dismissed.
 | **Help** | `Ctrl+h` | Keybinding reference table | `Esc` or `Ctrl+h` |
 | **Add Task** | `a` (task list focused) | Title (text), Prompt (textarea), Criteria (textarea), Status (draft/ready) | `Ctrl+s` saves, `Esc` cancels |
 | **Edit Task** | `e` or `Enter` (task list focused) | Same fields as Add, pre-filled | `Ctrl+s` saves, `Esc` cancels |
+| **Inbox** | `v` | What waits for the user in every project (`inbox.go`), refreshed every 5 s; the status bar shows how many. `Enter` opens a review or the agent's terminal, `e` marks reviewed, `E` all | `Esc` |
+| **Review** | `Enter` in the Inbox, `d` on a done task, `Enter` on waiting work | Checks, app and diff on one page (`review.go`) with a cursor on its lines: `c` comments on a line, `s` sends the request for changes, `e` `r` `m` `u` `x` `f` `o` act on the work. Shows only the diff against a daemon older than v12 | `Esc` (back to the Inbox) |
 | **Confirm Delete** | `x` (task list focused) | Inline in status bar: `Delete task #0001? (y/n)` | `y` confirms, `n` or `Esc` cancels |
 | **Quit Confirm** | `Ctrl+q` (if agent running) | Inline in status bar: `Agent running. Quit? (y/n)` | `y` quits, `n` or `Esc` cancels |
 
@@ -1207,14 +1230,17 @@ type WindowScope = { kind: 'home' } | { kind: 'project'; projectId: string } | {
 
 ### Views
 
-#### Home Window — Dashboard / Mission Control
+#### Home Window
 
-The home window is the cross-window monitor: "what's running everywhere, and what needs me?" It hosts the dashboard (and a denser row view) over all registered projects, the sidebar, and global Settings.
+A sidebar (Go to…, Inbox, Projects, Insights, the project list, Settings) and one page:
 
-- Project cards/rows reuse the Beacon Glance treatment: status dot, task counts (Draft/Ready/Done), current task, per-card live PTY preview, elapsed timers, last-activity timestamp, needs-attention treatment, auto-sort by activity — plus a wildfire phase badge when a project is looping (see Wildfire below).
-- "Open in new window" (context menu / modifier-click) on each card and sidebar row → `createProjectWindow(projectId)`; a plain click also opens the project's window.
-- Needs-attention aggregates across all projects (auth/rate-limit issues, TASK_FAILED) with click-through that opens/focuses the relevant project window. The system tray's Needs-attention / Working / Idle sections route clicks the same way.
-- "Add Project" button.
+- **Inbox** (`views/Inbox/`) — where the app opens. *Needs you* and *To review* across projects on the left, the selected item on the right: a review, or the way to an agent's terminal. `stores/inbox-store.ts` polls it every 5 s and feeds every needs-attention mark in the app (`useAttention`). `j`/`k` move, `e` marks reviewed. After an absence a line says what happened meanwhile. Without projects it is the first-run page.
+- **Projects** (`views/Dashboard/`) — cards or rows for all projects: status dot, task counts, current task, live PTY preview, timers, wildfire phase, sorted by activity. A plain or modifier-click opens the project's window.
+- **Insights** (`views/Insights/`) — numbers over all projects.
+
+**Review** (`components/review/`): `ReviewScreen` is the same in the Inbox and in a project's Review tab. The diff is highlighted (`lib/highlight.ts`) and goes side by side when there is room; a line number opens a comment on that line. Unsent comments are kept per task (`stores/review-draft-store.ts`).
+
+**Go to…** (Cmd+K, `components/CommandPalette.tsx`) finds pages, projects, tasks and actions in any window. Dialogs trap focus and give it back (`hooks/useDialog.ts`).
 
 #### Add Project Wizard (3 steps)
 
@@ -1237,45 +1263,23 @@ The home window is the cross-window monitor: "what's running everywhere, and wha
 
 #### Project View (per-project window)
 
-Each project window is one project's cockpit. From v11 everything inside a project is **one row of tabs**, each shown full-width (v8–v10 used a split: chat on the left, a tabbed reference region on the right — that split, its `RightPanel` sub-tabs and the "focus chat" toggle are gone).
+Each project window is one project's cockpit: four tabs, each full-width (`lib/project-nav.ts`), with pages inside a tab on its right.
 
-```
-┌───────────────────────────────────────────────────────────────┐
-│  ● project  [mode badge]              Export  Open  ⚙         │
-│  branch · remote · changes · run status                       │
-├───────────────────────────────────────────────────────────────┤
-│ Sessions | Tasks | Definition | Insights | Worktrees | Logs 🔑🗑⚙│
-├───────────────────────────────────────────────────────────────┤
-│ [+ New session]            Automate: Wildfire Generate Plan … │
-│ INTERACTIVE          ║                                        │
-│  ● Chat      main    ║   terminal of the selected session     │
-│  ● Fix login worktree║                                        │
-│ AUTOMATED            ║                                        │
-│  ● Wildfire  …       ║                                        │
-├───────────────────────────────────────────────────────────────┤
-│  Integrated terminal (bottom, Cmd+`)                          │
-└───────────────────────────────────────────────────────────────┘
-```
+| Tab | Pages |
+|-----|-------|
+| **Work** | Where a project opens: the agents at work, the queue, ended sessions and the selected terminal — see below. The badge counts sessions, amber when one needs the user |
+| **Review** | **Results** — this project's part of the Inbox plus what was reviewed earlier, with the Review screen. **Insights** — sessions, lines, tokens, time, a calendar grid, per-agent numbers, export |
+| **Plan** | **Tasks** — by status, search, quick add, issue import; a done task opens its review. **Definition** — markdown editor. A project without work shows *Get started* (`GetStarted.tsx`) above them |
+| **Settings** | **General** — agent, sandbox, automation, checks, run command, reviewer, workflow. **Secrets**, **Worktrees** (every worktree Watchfire made: merge, remove, prune), **Trash** |
 
-| Tab | Content |
-|-----|---------|
-| **Sessions** | Where a project opens. The agents at work in this project and their terminal, plus the history of ended sessions with their transcripts — see below. A count badge on the tab shows sessions running or waiting to be finished (amber when one needs the user) |
-| **Tasks** | Grouped by status (Draft, Ready, Done). Search, filters. Add task button. Status transition buttons. Issue import |
-| **Definition** | Rich markdown editor for the project definition (see below) |
-| **Insights** | Per-project analytics. Headline: sessions run (interactive / automated), lines changed, tokens spent, agent time. Then commits, net lines, files, tasks done; a sessions-per-day calendar grid (a column per week, a square per day, shaded by session count, filling the width — also the dashboard card's per-day view) and a lines-changed-per-day chart; per-agent sessions, tokens and output |
-| **Worktrees** | Every worktree Watchfire made for the project (`WorktreesTab.tsx`, over `BranchService`): folder, branch, task, merge status, an "In use" marker while a running session works there (merge/remove are disabled then); merge, remove (worktree + branch), prune. Branches whose worktree is already gone are listed below, so they can still be merged or deleted. Replaced the Branches tab in v11 |
-| **Secrets** | `.watchfire/secrets/instructions.md` editor |
-| **Trash** | Soft-deleted tasks. Restore, permanent delete, empty trash. |
-| **Settings** | Git config, automation toggles, workflow, project color |
+Cmd+, opens Settings. Focus requests from notifications, the tray and other windows name a target (`review`, `task`, `tasks`, `new-task`, `definition`, `insights`, `settings`, `main`) that `pageForTarget` turns into a page.
 
-There is no Logs tab: past sessions are the Sessions tab's History (in the TUI as well). Sessions … Worktrees carry icon + label; Secrets, Trash and Settings are an icon-only utility cluster at the end of the strip. The header gear and Cmd+, also open Settings. Focus requests route to a tab: `tasks`/`task` → Tasks, `settings` → Settings, `main` → Sessions. Attaching to a session or selecting waiting work from anywhere (a task's Run, the dashboard) brings the Sessions tab forward.
-
-**Sessions tab** (`views/ProjectView/SessionsTab/`). A session is an agent at work in the project. There are two types:
+**Work tab** (`views/ProjectView/SessionsTab/`). A session is an agent at work in the project. There are two types:
 
 | Type | What it is | How it starts |
 |------|------------|---------------|
 | **Interactive** | The user chats with it: the project's chat (the primary agent in `chat` mode, auto-started as before), and sessions started by hand | "New session" — the user picks **where it works**: a *new worktree* (own branch, finished with a finish action) or the *main checkout* (the project folder itself; nothing to finish) |
-| **Automated** | It runs by itself: wildfire, Run All lanes, single task runs, Generate / Plan; also queue work waiting for a finish choice | The "Automate" cluster in the tab's toolbar (Wildfire first, confirm-gated), or Run on a task |
+| **Automated** | It runs by itself: wildfire, Run All lanes, single task runs, Generate / Plan. Once ended, its work is in Review | The "Automate" cluster in the tab's toolbar (Wildfire first, confirm-gated), or Run on a task |
 
 Layout: a toolbar that starts either type; on the left the session list (`SessionsList.tsx`, resizable, width in `wf-sessions-list-width`), grouped Interactive / Automated, each row showing state, title, workspace (main checkout or branch), agent and slot, with Stop / Resume / Finish…; on the right the terminal of the selected session (`SessionTerminal.tsx`) with its finish bar and issue banner. The grouping uses `Session.interactive` and `Session.workspace` from the daemon (`lib/sessions.ts:groupSessions`).
 
@@ -1287,7 +1291,7 @@ Layout: a toolbar that starts either type; on the left the session list (`Sessio
 
 Autonomous wildfire mode (Execute → Refine → Generate) runs in the GUI (v8 Inferno — parity with the TUI/daemon). It reuses the existing gRPC surface — `StartAgent` with `mode = "wildfire"` and the `AgentStatus.wildfire_phase` field (`"execute" | "refine" | "generate" | ""`) — so no new RPC was needed.
 
-- **`views/ProjectView/WildfireControl.tsx`** — a start control in the Sessions tab toolbar, a **confirm-before-start modal** ("Start Wildfire?" — autonomous, runs unattended, spends tokens continuously), a live phase indicator, the current task number, and a stop control.
+- **`views/ProjectView/WildfireControl.tsx`** — a start control in the Work tab toolbar, a **confirm-before-start modal** ("Start Wildfire?" — autonomous, runs unattended, spends tokens continuously), a live phase indicator, the current task number, and a stop control.
 - **`components/WildfirePhaseBadge.tsx`** — an Execute → Refine → Generate stepper (a flame icon pulses on the active phase), plus a `compact` single-line variant ("Wildfire · Execute" / "Idle") for space-constrained surfaces.
 - **Mission control:** the home window's project cards (`Dashboard/ProjectCard.tsx`) and rows (`Dashboard/ProjectRow.tsx`) render the compact badge, so you can see which projects are looping and where.
 
@@ -1301,7 +1305,7 @@ An always-on-top, floating mini-window that gives a glanceable, ambient view of 
 
 - **Window**: created by `createMonitorWindow()` in `gui/src/main/windows.ts` as a separate registry entry of `kind: 'monitor'` (singleton). It bypasses the 900×600 `baseWindowOptions` floor (default 320×460, min 240×200), sets `alwaysOnTop: true`, and `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })` so it floats above other apps and over fullscreen spaces. It is excluded from the Cmd+Shift+]/[ window-cycle. Bounds are saved under the `monitor` key in `window-state.json`.
 - **Scope**: the renderer boots with `?monitor=1`; `lib/window-scope.ts` resolves this to `{ kind: 'monitor' }` (`isMonitorWindow()`). `App.tsx` renders only `views/MiniMonitor/MiniMonitor.tsx` for this scope — no sidebar, header, or reconnect overlays. Like project windows (and unlike the home window), it does **not** subscribe to the daemon notification/focus streams, so it never adds a duplicate OS toast (D1).
-- **Content**: one compact row per project (activity-sorted via `sortProjectsByActivity`): a status dot that pulses when the agent is working, the name, and a one-line status — what the agent is doing, a red needs-attention flag (reusing `useNeedsAttention`), or the ready/idle task counts. Clicking a row opens (or focuses) that project's own window. It owns its own light poll of the project list + agent statuses while open.
+- **Content**: one compact row per project (activity-sorted via `sortProjectsByActivity`): a status dot that pulses when the agent is working, the name, and a one-line status — what the agent is doing, a red needs-attention flag (from the Inbox), or the ready/idle task counts. Clicking a row opens (or focuses) that project's own window. It owns its own light poll of the project list + agent statuses while open.
 
 #### Global Settings
 
@@ -1326,7 +1330,7 @@ An always-on-top, floating mini-window that gives a glanceable, ambient view of 
 
 **Included:**
 - Multi-window model: home window (dashboard / mission control) + independent per-project windows + optional mini-monitor (window registry, per-window PTY routing, `window-state.json` + session restore, single-instance lock)
-- Home window dashboard with Glance project cards/rows + cross-project needs-attention + tray click-through
+- Home window with Inbox, Projects and Insights + tray click-through
 - Add Project wizard
 - Chat-primary Project View (Chat/Branches/Logs left; Tasks/Definition/Insights/Secrets/Trash/Settings right; integrated terminal footer)
 - Wildfire mode in the GUI (control + confirm modal + Execute/Refine/Generate phase indicator)
@@ -1792,6 +1796,8 @@ follow_up_of: 7                       # Session that follows up on task 7's pull
 depends_on: [3, 4]                    # Not started by a run until these have landed
 verify_state: "fixing"                # checking | fixing | passed | failed | overridden — written by the daemon
 verify_attempts: 1                    # Fix attempts used
+reviewed_at: 2026-12-28T10:00:00Z     # When the user marked the result reviewed
+undone_commit: "<sha>"                # Merge commit the user undid
 ```
 
 **Task Status Flow:**
@@ -2130,6 +2136,7 @@ message RequestMeta {
 | `ProjectService` | Project CRUD |
 | `TaskService` | Task CRUD + bulk operations |
 | `AgentService` | Agent control, terminal streaming |
+| `ReviewService` | v12: the Inbox, the review of a task's work, undo a merge, request changes, run the app |
 | `SessionService` | v11: list sessions, start sessions by hand, stop, apply finish actions |
 | `BranchService` | Worktree/branch management |
 | `LogService` | Session logs |

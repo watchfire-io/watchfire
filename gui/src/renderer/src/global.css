@@ -114,3 +114,66 @@ body {
   animation: settingsHighlightPulse 1.5s ease-out;
   border-radius: var(--wf-radius-md);
 }
+
+/* A visible keyboard focus everywhere, and only for the keyboard. */
+:where(button, a, summary, select, [role='button'], [role='tab'], [tabindex]):focus-visible {
+  outline: 2px solid var(--wf-fire);
+  outline-offset: 1px;
+}
+[role='dialog']:focus-visible {
+  outline: none;
+}
+
+/* Controls that appear on hover also appear when the keyboard reaches them. */
+.group-hover\:opacity-100:focus-visible,
+.group-hover\:opacity-100:focus-within {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Diffs. The syntax colours are the lezer classes used by lib/highlight.ts. */
+:root {
+  --wf-diff-add-text: #4fc26b;
+  --wf-diff-del-text: #f0776c;
+  --wf-diff-add: rgba(40, 201, 64, 0.11);
+  --wf-diff-del: rgba(255, 95, 87, 0.12);
+  --wf-code-keyword: #e88f66;
+  --wf-code-string: #a5c587;
+  --wf-code-comment: #8b8f99;
+  --wf-code-number: #e2b35c;
+  --wf-code-name: #8fb8e0;
+  --wf-code-type: #7cc4bd;
+}
+[data-theme='light'] {
+  --wf-diff-add-text: #1b7a34;
+  --wf-diff-del-text: #b8322a;
+  --wf-diff-add: rgba(27, 122, 52, 0.1);
+  --wf-diff-del: rgba(184, 50, 42, 0.09);
+  --wf-code-keyword: #a5431c;
+  --wf-code-string: #3f6d1d;
+  --wf-code-comment: #6b6b6b;
+  --wf-code-number: #8a5a00;
+  --wf-code-name: #1f5a94;
+  --wf-code-type: #14695f;
+}
+.wf-diff-add { background: var(--wf-diff-add); }
+.wf-diff-del { background: var(--wf-diff-del); }
+/* Code is read character by character here: no ligatures. */
+.wf-diff { font-variant-ligatures: none; }
+.wf-diff-none { background: var(--wf-bg-secondary); }
+.tok-keyword, .tok-operatorKeyword { color: var(--wf-code-keyword); }
+.tok-string, .tok-string2 { color: var(--wf-code-string); }
+.tok-comment { color: var(--wf-code-comment); }
+.tok-number, .tok-bool, .tok-atom, .tok-literal { color: var(--wf-code-number); }
+.tok-propertyName, .tok-definition, .tok-labelName { color: var(--wf-code-name); }
+.tok-typeName, .tok-className, .tok-namespace, .tok-macroName { color: var(--wf-code-type); }

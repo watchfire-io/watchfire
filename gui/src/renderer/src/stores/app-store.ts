@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { getWindowScope, type WindowScope } from '../lib/window-scope'
+import type { FocusRequestTarget } from '../lib/project-nav'
 
 function safeGetItem(key: string): string | null {
   try {
@@ -17,10 +18,8 @@ function safeSetItem(key: string, value: string): void {
   }
 }
 
-export type AppView = 'dashboard' | 'project' | 'add-project' | 'settings'
-// 'settings' (v10 Torch, task 0148) routes a project window to its project
-// Settings tab — used by Cmd+, and the app-menu Settings item.
-export type FocusRequestTarget = 'main' | 'tasks' | 'task' | 'settings'
+export type AppView = 'inbox' | 'dashboard' | 'insights' | 'project' | 'add-project' | 'settings'
+export type { FocusRequestTarget }
 
 export interface FocusRequest {
   // Monotonic id so consumers can detect a fresh request even when the
@@ -34,8 +33,6 @@ export interface FocusRequest {
   sessionId?: string
   // …or select this task's waiting work so its finish bar shows.
   finishTask?: number
-  // …or open the Follow up dialog for this task's pull request.
-  followUpTask?: number
 }
 
 interface AppState {
@@ -71,7 +68,7 @@ const bootScope = getWindowScope()
 
 export const useAppStore = create<AppState>((set) => ({
   windowScope: bootScope,
-  view: bootScope.kind === 'project' ? 'project' : 'dashboard',
+  view: bootScope.kind === 'project' ? 'project' : 'inbox',
   selectedProjectId: bootScope.kind === 'project' ? bootScope.projectId : null,
   connected: false,
   daemonPort: null,
@@ -106,7 +103,7 @@ export const useAppStore = create<AppState>((set) => ({
 
   requestFocus: (req) =>
     set({
-      view: req.projectId ? 'project' : 'dashboard',
+      view: req.projectId ? 'project' : 'inbox',
       selectedProjectId: req.projectId || null,
       focusRequest: { id: ++focusRequestSeq, ...req }
     })

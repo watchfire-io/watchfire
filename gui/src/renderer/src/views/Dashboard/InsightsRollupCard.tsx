@@ -113,14 +113,14 @@ export function InsightsRollupCard({
 
   return (
     <section
-      aria-label="Fleet insights"
+      aria-label="All projects"
       className="rounded-[var(--wf-radius-md)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-4"
     >
       <header className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles size={14} className="text-[var(--wf-fire)] shrink-0" />
           <h3 className="text-sm font-semibold text-[var(--wf-text-primary)] truncate">
-            Fleet insights
+            All projects
           </h3>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">

@@ -18,7 +18,7 @@ interface FocusStoreState {
 function targetToRequest(t: FocusTarget): FocusRequestTarget {
   switch (t) {
     case FocusTarget.TASKS:
-      return 'tasks'
+      return 'review'
     case FocusTarget.TASK:
       return 'task'
     default:
@@ -49,10 +49,10 @@ async function consume(abort: AbortController): Promise<void> {
         continue
       }
       // No project ID means "open Watchfire / dashboard" — focus the home
-      // window and switch it to the dashboard view.
+      // window and switch it to the Inbox.
       if (!ev.projectId) {
         void window.watchfire.openHomeWindow()
-        useAppStore.getState().setView('dashboard')
+        useAppStore.getState().setView('inbox')
         continue
       }
       // A project event opens (or focuses) that project's own window and routes

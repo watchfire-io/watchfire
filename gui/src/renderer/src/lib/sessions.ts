@@ -141,13 +141,18 @@ export function groupSessions<T extends SessionLike>(sessions: T[] | undefined):
   }
 }
 
+/** Queue work that has ended waits in Review, not among the sessions. */
+export function waitsInReview(s: SessionLike): boolean {
+  return !s.isRunning && !isInteractiveSession(s)
+}
+
 /**
- * The count shown on the Sessions tab: running sessions other than the
- * project's idle chat, plus work waiting for a finish choice. `attention`
+ * The count shown on the Work tab: running sessions other than the
+ * project's idle chat, plus hand-started ones that have stopped. `attention`
  * is true when any of them needs the user.
  */
 export function sessionsTabBadge(sessions: SessionLike[] | undefined): { count: number; attention: boolean } {
-  const rows = visibleSessions(sessions)
+  const rows = visibleSessions(sessions).filter((s) => !waitsInReview(s))
   return { count: rows.length, attention: rows.some((s) => s.state === 'needs_input') }
 }
 

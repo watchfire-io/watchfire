@@ -231,7 +231,9 @@ func issueDetail(kind, message string, until *time.Time) string {
 		}
 		return "Out of quota"
 	case "input_required", "trust_dialog":
-		if m := firstLine(message); m != "" {
+		// The context and the question; the options follow an empty line.
+		question, _, _ := strings.Cut(strings.TrimSpace(message), "\n\n")
+		if m := strings.Join(strings.Fields(question), " "); m != "" {
 			return "Asks: " + m
 		}
 		return "The agent has a question"

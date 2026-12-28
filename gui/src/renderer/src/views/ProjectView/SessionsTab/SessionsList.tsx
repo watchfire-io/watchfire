@@ -1,3 +1,4 @@
+import { QueueGroup } from './QueueGroup'
 import { useEffect, useState } from 'react'
 import { Bot, FolderGit2, GitBranch, History, MessageSquare, Play } from 'lucide-react'
 import type { Session } from '../../../generated/watchfire_pb'
@@ -28,6 +29,7 @@ import { cn, formatTaskNumber } from '../../../lib/utils'
 import {
   WORKSPACE_MAIN,
   groupSessions,
+  waitsInReview,
   isSelectedSessionRow,
   sessionRowActions,
   sessionRowKey,
@@ -63,8 +65,7 @@ function stateDot(state: string): { color: string; pulsing: boolean } {
  *  - Interactive: sessions a person chats with — the project's chat, and
  *    sessions started by hand in the main checkout or in a worktree.
  *  - Automated: sessions that run by themselves — wildfire, Run All lanes,
- *    task runs, the generate modes — and queue work waiting for a finish
- *    choice.
+ *    task runs, the generate modes. Once ended, their work is in Review.
  *
  *  - History: sessions that have ended. They are read from the session logs
  *    on disk, so they are still listed after the daemon or the app restarts.
@@ -92,7 +93,8 @@ export function SessionsList({ projectId }: Props) {
   const [finishing, setFinishing] = useState<Session | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
-  const groups = groupSessions(supported ? sessions : EMPTY)
+  const all = groupSessions(supported ? sessions : EMPTY)
+  const groups = { ...all, automated: all.automated.filter((s) => !waitsInReview(s)) }
   const rowCount = groups.interactive.length + groups.automated.length
 
   // History — finished sessions, newest first. Refetched whenever the set of
@@ -285,6 +287,8 @@ export function SessionsList({ projectId }: Props) {
       >
         {groups.automated.map(renderRow)}
       </Group>
+
+      <QueueGroup projectId={projectId} />
 
       <Group
         icon={History}

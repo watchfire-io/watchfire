@@ -146,6 +146,9 @@ func renderStatusBar(m *Model, width int) string {
 	if m.attachedSessionID != "" {
 		right += lipgloss.NewStyle().Foreground(colorCyan).Bold(true).Render(m.attachedSessionNote()) + "  "
 	}
+	if n := m.inbox.needsYou(); n > 0 {
+		right += lipgloss.NewStyle().Foreground(colorYellow).Bold(true).Render(fmt.Sprintf("v Inbox %d", n)) + "  "
+	}
 	if m.connected {
 		right += lipgloss.NewStyle().Foreground(colorGreen).Render("● Connected") + " "
 	} else {
@@ -174,6 +177,8 @@ type hint struct {
 func getKeyHints(m *Model, available int) string {
 	switch m.activeOverlay {
 	case overlayNone:
+	case overlayInbox, overlayReview:
+		return keyHint("Esc", "back")
 	case overlayNewSession:
 		return keyHint("Enter", "start") + "  " + keyHint("Esc", "cancel")
 	case overlayFinishMenu:

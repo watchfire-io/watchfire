@@ -3,6 +3,7 @@ import { GitBranch, GitMerge, ChevronRight, ExternalLink, X } from 'lucide-react
 import type { Project } from '../../generated/watchfire_pb'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useAppStore } from '../../stores/app-store'
+import { useAttention } from '../../stores/inbox-store'
 import { useTasksStore } from '../../stores/tasks-store'
 import { useGitStore } from '../../stores/git-store'
 import { StatusDot } from '../../components/StatusDot'
@@ -49,7 +50,7 @@ export function ProjectRow({ project, hasWindow = false, churn }: ProjectRowProp
 
   const running = !!agentStatus?.isRunning
   const isWildfire = running && agentStatus?.mode === 'wildfire'
-  const hasFailed = taskCounts.failed > 0
+  const needsYou = useAttention().has(project.projectId)
   // v8 Inferno — compact "shipped" chip from the shared fleet-insights rollup;
   // omitted when the project shipped no code in the window.
   const shippedLine = churn ? formatShippedLine(churn) : null
@@ -68,7 +69,7 @@ export function ProjectRow({ project, hasWindow = false, churn }: ProjectRowProp
         }}
         className={cn(
           'group relative flex items-center gap-3 h-[46px] px-4 bg-[var(--wf-bg-secondary)] border border-[var(--wf-border)] rounded-[var(--wf-radius-lg)] transition-all hover:border-[var(--wf-fire)] hover:-translate-y-0.5 cursor-pointer overflow-hidden',
-          hasFailed && 'border-l-2 border-l-[var(--wf-error)]'
+          needsYou && 'border-l-2 border-l-[var(--wf-error)]'
         )}
       >
         <StatusDot

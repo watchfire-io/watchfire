@@ -41,7 +41,7 @@ chmod +x "$home/bin/"*
 
 printf 'version: 1\nagents:\n  claude-code:\n    path: %s\ndefaults:\n  default_agent: claude-code\n' "$home/bin/pretend-agent" > "$home/.watchfire/settings.yaml"
 printf 'version: 1\nprojects:\n  - project_id: try-demo\n    name: demo\n    path: %s\n    position: 1\n' "$demo" > "$home/.watchfire/projects.yaml"
-printf 'version: 1\nproject_id: try-demo\nname: demo\nstatus: active\ndefault_agent: claude-code\nsandbox: auto\nauto_merge: true\nauto_delete_branch: true\nauto_start_tasks: true\nnext_task_number: 5\n' > "$demo/.watchfire/project.yaml"
+printf 'version: 1\nproject_id: try-demo\nname: demo\nstatus: active\ndefault_agent: claude-code\nsandbox: auto\nauto_merge: true\nauto_delete_branch: true\nauto_start_tasks: true\nnext_task_number: 5\nrun_command: sh serve.sh\n' > "$demo/.watchfire/project.yaml"
 task() { printf "version: 1\ntask_id: trydemo$1\ntask_number: $1\ntitle: '$2'\nprompt: Pretend work.\nstatus: ready\nposition: $1\n${3:-}" > "$demo/.watchfire/tasks/000$1.yaml"; }
 task 1 'Fails once, then gets repaired'
 task 2 'Never passes'
@@ -49,6 +49,7 @@ task 3 'Passes at once'
 task 4 'Waits for task 2' 'depends_on: [2]\n'
 cd "$demo"
 git init -qb main; echo '.watchfire/' > .gitignore; printf 'test:\n\t@sh test.sh\n' > Makefile; echo 'echo "4 tests passed"' > test.sh
+echo 'echo "Demo app on http://localhost:$PORT"; exec python3 -m http.server "$PORT" --bind 127.0.0.1' > serve.sh
 git add -A; git commit -qm "Demo project"
 
 watchfired > "$home/daemon.log" 2>&1 & daemon=$!
@@ -64,8 +65,11 @@ You are in a demo project with 4 tasks. Your own Watchfire is not involved.
   watchfire run all                  run the tasks (under a minute)
   watchfire task list                1 and 3 merged, 2 waits for you, 4 waits for 2
   watchfire checks result 1          how a task did
+  watchfire inbox                    what waits for you
+  watchfire review 1 --diff          a task's work, and what to do with it
+  watchfire review run 1             the demo app on that work
   git --no-pager log --oneline       what reached main
-  watchfire                          the terminal interface
+  watchfire                          the terminal interface (v opens the Inbox)
   watchfire-app                      the app
   exit                               stop everything
 

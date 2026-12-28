@@ -38,6 +38,10 @@ export function sessionsSupported(): boolean {
   return supportsSessions(useDaemonStore.getState().apiLevel)
 }
 
+export function checksSupported(): boolean {
+  return supportsChecks(useDaemonStore.getState().apiLevel)
+}
+
 /** Reactive gate for components: true only against a v12+ daemon. */
 export function useChecksSupported(): boolean {
   return useDaemonStore((s) => supportsChecks(s.apiLevel))

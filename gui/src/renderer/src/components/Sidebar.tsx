@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { LayoutDashboard, Plus, Settings, PanelLeftClose, PanelLeft, Wifi, WifiOff, Trash2, Bell, ExternalLink, PictureInPicture2 } from 'lucide-react'
+import { Inbox, LayoutDashboard, ChartColumn, Search, Plus, Settings, PanelLeftClose, PanelLeft, Wifi, WifiOff, Trash2, Bell, ExternalLink, PictureInPicture2 } from 'lucide-react'
 import { useDigestStore } from '../stores/digest-store'
 import { useNotificationsStore, type NotificationRecord } from '../stores/notifications-store'
 import { DndContext, closestCenter, type DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -9,6 +9,8 @@ import { useAppStore } from '../stores/app-store'
 import { useProjectsStore } from '../stores/projects-store'
 import { StatusDot } from './StatusDot'
 import { isAgentWorking } from '../lib/agent-utils'
+import { useInboxStore } from '../stores/inbox-store'
+import { CountBadge } from './ui/Tabs'
 import { cn } from '../lib/utils'
 import { Modal } from './ui/Modal'
 import watchfireIcon from '../assets/watchfire-icon.svg'
@@ -26,6 +28,10 @@ export function Sidebar() {
   const agentStatuses = useProjectsStore((s) => s.agentStatuses)
   const reorderProjects = useProjectsStore((s) => s.reorderProjects)
   const removeProject = useProjectsStore((s) => s.removeProject)
+
+  const inbox = useInboxStore((s) => s.items)
+  const needsYou = inbox.filter((it) => it.needsYou).length
+  const waiting = needsYou || inbox.length
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; projectId: string; projectName: string } | null>(null)
   const [confirmRemove, setConfirmRemove] = useState<{ projectId: string; projectName: string } | null>(null)
@@ -102,19 +108,45 @@ export function Sidebar() {
       {/* Nav items */}
       <nav className="flex-1 flex flex-col gap-0.5 px-2 py-1 overflow-y-auto">
         <SidebarItem
+          icon={<Search size={16} />}
+          label="Go to…"
+          hint="⌘K"
+          collapsed={collapsed}
+          onClick={() => window.dispatchEvent(new Event('wf-open-palette'))}
+        />
+        <SidebarItem
+          icon={<Inbox size={16} />}
+          label="Inbox"
+          active={view === 'inbox'}
+          collapsed={collapsed}
+          badge={
+            <CountBadge
+              count={waiting}
+              urgent={needsYou > 0}
+              title={needsYou > 0 ? `${needsYou} need you` : `${inbox.length} to review`}
+            />
+          }
+          onClick={() => setView('inbox')}
+        />
+        <SidebarItem
           icon={<LayoutDashboard size={16} />}
-          label="Dashboard"
+          label="Projects"
           active={view === 'dashboard'}
           collapsed={collapsed}
           onClick={() => setView('dashboard')}
+        />
+        <SidebarItem
+          icon={<ChartColumn size={16} />}
+          label="Insights"
+          active={view === 'insights'}
+          collapsed={collapsed}
+          onClick={() => setView('insights')}
         />
 
         {/* Project list */}
         {!collapsed && projects.length > 0 && (
           <div className="mt-3 mb-1 px-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--wf-text-muted)]">
-              Projects
-            </span>
+            <span className="text-xs text-[var(--wf-text-muted)]">Your projects</span>
           </div>
         )}
 
@@ -193,6 +225,8 @@ export function Sidebar() {
           )}
           <button
             onClick={toggleSidebar}
+            aria-label={collapsed ? 'Widen the sidebar' : 'Narrow the sidebar'}
+            title={collapsed ? 'Widen the sidebar' : 'Narrow the sidebar'}
             className="p-1 text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)] transition-colors"
           >
             {collapsed ? <PanelLeft size={14} /> : <PanelLeftClose size={14} />}
@@ -270,16 +304,20 @@ interface SidebarItemProps {
   label: string
   active?: boolean
   collapsed?: boolean
+  badge?: React.ReactNode
+  hint?: string
   onClick: (e: React.MouseEvent) => void
 }
 
-function SidebarItem({ icon, label, active, collapsed, onClick }: SidebarItemProps) {
+function SidebarItem({ icon, label, active, collapsed, badge, hint, onClick }: SidebarItemProps) {
   return (
     <button
       onClick={onClick}
       title={collapsed ? label : undefined}
+      aria-label={collapsed ? label : undefined}
+      aria-current={active ? 'page' : undefined}
       className={cn(
-        'flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--wf-radius-md)] text-sm transition-colors w-full text-left',
+        'relative flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--wf-radius-md)] text-sm transition-colors w-full text-left',
         active
           ? 'bg-[var(--wf-bg-elevated)] text-[var(--wf-fire)]'
           : 'text-[var(--wf-text-secondary)] hover:bg-[var(--wf-bg-elevated)] hover:text-[var(--wf-text-primary)]',
@@ -288,6 +326,8 @@ function SidebarItem({ icon, label, active, collapsed, onClick }: SidebarItemPro
     >
       <span className="shrink-0 flex items-center justify-center w-4 h-4">{icon}</span>
       {!collapsed && <span className="truncate text-sm">{label}</span>}
+      {!collapsed && hint && <span className="ml-auto text-xs text-[var(--wf-text-muted)]">{hint}</span>}
+      {badge && <span className={collapsed ? 'absolute -top-0.5 right-0 scale-75' : 'ml-auto'}>{badge}</span>}
     </button>
   )
 }
@@ -325,7 +365,7 @@ function NotificationCenterButton({ collapsed }: { collapsed: boolean }) {
   // Click-through routing (#49). Mirrors the OS-toast click path in
   // App.tsx/ipc.ts: WEEKLY_DIGEST opens the most recent saved digest;
   // project events open (or focus) the project's own window routed to its
-  // Tasks tab via the main-process window registry, which works from the
+  // Review tab via the main-process window registry, which works from the
   // home window and any project window alike.
   const activateNotification = (n: NotificationRecord): void => {
     markRead(n.id)
@@ -338,7 +378,7 @@ function NotificationCenterButton({ collapsed }: { collapsed: boolean }) {
       return
     }
     if (n.projectId) {
-      void window.watchfire.focusProjectWindow(n.projectId, 'tasks', n.taskNumber || undefined)
+      void window.watchfire.focusProjectWindow(n.projectId, 'review', n.taskNumber || undefined)
     }
   }
 
@@ -347,6 +387,8 @@ function NotificationCenterButton({ collapsed }: { collapsed: boolean }) {
       <button
         onClick={() => setOpen((v) => !v)}
         title={collapsed ? 'Notifications' : undefined}
+        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+        aria-expanded={open}
         className={cn(
           'flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--wf-radius-md)] text-sm transition-colors w-full text-left',
           'text-[var(--wf-text-secondary)] hover:bg-[var(--wf-bg-elevated)] hover:text-[var(--wf-text-primary)]',
@@ -456,7 +498,7 @@ function SortableProjectItem({ id, icon, label, active, collapsed, onClick, onCo
   }
 
   return (
-    <div ref={setNodeRef} style={style} {...attributes} {...listeners} onContextMenu={onContextMenu}>
+    <div ref={setNodeRef} style={style} {...attributes} {...listeners} role={undefined} tabIndex={-1} onContextMenu={onContextMenu}>
       <SidebarItem
         icon={icon}
         label={label}

@@ -76,6 +76,11 @@ See `architecture.md` → "Verified Merge (v12)".
   and reload the task afterwards — the user may have changed it.
 - A failed check never halts a run: fix, then park, then go on.
 
+- **What a task's state is called and offers has two copies**: `internal/review`
+  (TUI, CLI) and `gui/src/renderer/src/lib/review.ts`. Change both, with tests.
+- **Everything that marks "needs you" comes from the Inbox**
+  (`internal/daemon/server/inbox.go`), not from rules in a client.
+
 ## Daemon access and recovery (v12)
 
 - **Dial the daemon through `internal/daemonclient`.** It listens on

@@ -4,9 +4,8 @@
 // v11 changed two things:
 //  - "working" also covers a project whose only activity is an additional
 //    session (the primary agent may be idle while a session runs); and
-//  - "needs attention" is the number of ROWS the Needs attention panel shows
-//    (agent issues, failed tasks, work waiting for a finish choice), so the
-//    line and the panel can never disagree.
+//  - "needs attention" is the number of Inbox items that need the user, so
+//    the line and the Inbox can never disagree.
 
 export interface SummaryCounts {
   working: number

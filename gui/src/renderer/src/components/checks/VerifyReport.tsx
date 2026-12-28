@@ -1,35 +1,16 @@
-import { useEffect, useState } from 'react'
 import type { VerifyResult } from '../../generated/watchfire_pb'
-import { getTaskClient } from '../../lib/grpc-client'
 import { checkDuration, checkStatusLabel } from '../../lib/checks'
 import { cn } from '../../lib/utils'
 
 interface Props {
-  projectId: string
-  taskNumber: number
+  result?: VerifyResult
 }
 
 const OUTPUT_CLASS =
   'mt-1.5 max-h-56 overflow-auto rounded-[var(--wf-radius-md)] bg-[var(--wf-bg-primary)] border border-[var(--wf-border)] p-2 text-[11px] leading-relaxed font-mono whitespace-pre-wrap break-words text-[var(--wf-text-secondary)]'
 
 /** v12 — how a task's latest verification went, with the output of what failed. */
-export function VerifyReport({ projectId, taskNumber }: Props) {
-  const [result, setResult] = useState<VerifyResult | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    setResult(null)
-    getTaskClient()
-      .getVerifyResult({ projectId, taskNumber })
-      .then((r) => {
-        if (!cancelled) setResult(r)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [projectId, taskNumber])
-
+export function VerifyReport({ result }: Props) {
   if (!result || result.status === '') return null
   return (
     <div className="space-y-2">
@@ -49,6 +30,7 @@ export function VerifyReport({ projectId, taskNumber }: Props) {
           <details key={c.name} open={bad} className="text-xs">
             <summary className="cursor-pointer text-[var(--wf-text-primary)]">
               {c.name}
+              <code className="ml-2 text-[11px] text-[var(--wf-text-muted)]">{c.command}</code>
               <span className={cn('ml-2', bad ? 'text-red-400' : 'text-[var(--wf-text-muted)]')}>
                 {checkStatusLabel(c.status)} · {checkDuration(c.durationMs)}
               </span>

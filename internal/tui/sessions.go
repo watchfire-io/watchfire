@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/watchfire-io/watchfire/internal/review"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
@@ -211,6 +212,9 @@ func sessionSuffix(s *pb.Session) string {
 		return strings.Join(parts, " · ")
 	}
 	if msg := firstLine(s.FinishError); msg != "" {
+		if strings.HasPrefix(msg, "checks failed") || strings.HasPrefix(msg, "the agent reported") {
+			return msg
+		}
 		return "finish failed: " + msg
 	}
 	if s.FinishAction == "" || s.FinishAction == "ask" {
@@ -247,7 +251,9 @@ func taskMetaBadges(t *pb.Task) string {
 	case "fixing":
 		parts = append(parts, lipgloss.NewStyle().Foreground(colorYellow).Render("fixing"))
 	case "failed":
-		parts = append(parts, lipgloss.NewStyle().Foreground(colorRed).Render("checks failed"))
+		if !review.AgentGaveUp(t) {
+			parts = append(parts, lipgloss.NewStyle().Foreground(colorRed).Render("checks failed"))
+		}
 	}
 	if t.FinishState == "pending" {
 		parts = append(parts, lipgloss.NewStyle().Foreground(colorYellow).Render("needs finish"))
@@ -365,7 +371,7 @@ func (m *Model) applyDaemonStatus(st *pb.DaemonStatus) tea.Cmd {
 		}
 		return nil
 	}
-	return m.refreshSessionsCmd()
+	return tea.Batch(m.refreshSessionsCmd(), m.startInboxPoll())
 }
 
 // workflowFinishAction returns the project's configured finish action;
@@ -514,12 +520,31 @@ func (m *Model) terminalTargetRunning() bool {
 	return m.agentStatus != nil && m.agentStatus.IsRunning
 }
 
+// terminalRun identifies the process the terminal's target runs in: a chained
+// task or a fix after a failed check starts a new one under the same key.
+func (m *Model) terminalRun() string {
+	if s := m.runningSession(m.attachedSessionID); s != nil && m.attachedSessionID != "" {
+		return fmt.Sprintf("%d %s %d %s", m.streamGen, s.SessionId, s.TaskNumber, s.StartedAt.AsTime())
+	}
+	if st := m.agentStatus; st != nil {
+		return fmt.Sprintf("%d primary %d %s %s", m.streamGen, st.TaskNumber, st.Mode, st.StartedAt.AsTime())
+	}
+	return ""
+}
+
 // ensureSubscribed opens the output + issue streams for the terminal's
 // target when it is running and no stream is open yet.
 func (m *Model) ensureSubscribed() tea.Cmd {
 	if m.subscribed || m.program == nil || !m.terminalTargetRunning() {
 		return nil
 	}
+	// An agent whose process has ended still counts as running while its
+	// work is checked. Opening its stream again would replay all of it.
+	run := m.terminalRun()
+	if run == m.endedRun {
+		return nil
+	}
+	m.streamRun = run
 	m.subscribed = true
 	rows, cols := m.ptyDimensions()
 	return tea.Batch(
@@ -657,6 +682,9 @@ func (m *Model) handleSessionKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		// returns to it); waiting work opens the finish menu.
 		if s.IsRunning {
 			return m.switchTerminal(s.SessionId), true
+		}
+		if m.v12() && s.TaskNumber > 0 {
+			return m.openReview(m.projectID, taskByNumber(m.tasks, s.TaskNumber), false), true
 		}
 		if sessionCanFinish(s) {
 			m.openFinishMenu(s.TaskNumber, s.Title, s.FinishAction, s.FinishError, false)

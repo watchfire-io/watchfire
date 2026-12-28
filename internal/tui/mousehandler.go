@@ -65,6 +65,15 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	// focus or engaging divider drag. Routed first so the click-press
 	// branch below never sees them — otherwise wheel would steal focus
 	// every tick while hovering.
+	if m.activeOverlay == overlayReview || m.activeOverlay == overlayInbox {
+		switch {
+		case msg.Button == tea.MouseButtonWheelDown && m.activeOverlay == overlayReview:
+			m.review.move(3)
+		case msg.Button == tea.MouseButtonWheelUp && m.activeOverlay == overlayReview:
+			m.review.move(-3)
+		}
+		return nil
+	}
 	if isWheelMsg(msg) && msg.Action == tea.MouseActionPress {
 		return m.dispatchWheel(msg, layout)
 	}

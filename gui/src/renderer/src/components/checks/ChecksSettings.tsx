@@ -191,6 +191,21 @@ export function ChecksSettings({ projectId, project, agentOptions }: Props) {
         />
       </div>
 
+      <div>
+        <Input
+          label="Run command"
+          id="checks-run-command"
+          className="font-mono"
+          value={form.runCommand}
+          placeholder="npm run dev"
+          onChange={(e) => patch({ runCommand: e.target.value })}
+        />
+        <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
+          Starts the app, so that you can try finished work from its review. The port to listen on is
+          in PORT.
+        </p>
+      </div>
+
       {error !== '' && <p className="text-xs text-[var(--wf-error)]">{error}</p>}
       {dirty && (
         <div className="flex items-center gap-2">

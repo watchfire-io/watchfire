@@ -20,6 +20,11 @@ import { GlobalSettings } from './views/Settings/GlobalSettings'
 import { UpdateBanner } from './components/UpdateBanner'
 import { DaemonOutdatedBanner } from './components/DaemonOutdatedBanner'
 import { DigestModal } from './components/digest/DigestModal'
+import { CommandPalette } from './components/CommandPalette'
+import { InboxView } from './views/Inbox/InboxView'
+import { InsightsPage } from './views/Insights/InsightsPage'
+import { useInboxStore } from './stores/inbox-store'
+import { asFocusTarget } from './lib/project-nav'
 
 // Eagerly read the store so its factory runs at app load — that's where the
 // two notification-sound Audio elements get preloaded so the first play()
@@ -57,7 +62,7 @@ export default function App() {
 
   // When the user clicks an OS notification, route by kind. v6.0 Ember
   // WEEKLY_DIGEST clicks open the DigestModal with today's digest;
-  // TASK_FAILED / RUN_COMPLETE route to the failing project's TasksTab.
+  // TASK_FAILED / RUN_COMPLETE route to the project's Review tab.
   useEffect(() => {
     window.watchfire.onNotificationClick(({ kind, projectId, taskNumber }) => {
       if (kind === 'WEEKLY_DIGEST') {
@@ -75,7 +80,7 @@ export default function App() {
       if (!projectId) return
       requestFocus({
         projectId,
-        target: 'tasks',
+        target: 'review',
         taskNumber: taskNumber || undefined
       })
     })
@@ -87,17 +92,15 @@ export default function App() {
   // so this (project) window surfaces the relevant tab/task. Reuses the same
   // requestFocus path as notification clicks.
   useEffect(() => {
-    window.watchfire.onProjectFocus(({ projectId, target, taskNumber, sessionId, finishTask, followUpTask }) => {
+    window.watchfire.onProjectFocus(({ projectId, target, taskNumber, sessionId, finishTask }) => {
       if (!projectId) return
-      const t = target === 'tasks' || target === 'task' ? target : 'main'
       requestFocus({
         projectId,
-        target: t,
+        target: asFocusTarget(target),
         taskNumber: taskNumber || undefined,
         // v11 — dashboard Sessions click-through.
         sessionId: sessionId || undefined,
-        finishTask: finishTask || undefined,
-        followUpTask: followUpTask || undefined
+        finishTask: finishTask || undefined
       })
     })
   }, [requestFocus])
@@ -126,6 +129,16 @@ export default function App() {
       if (timer) clearTimeout(timer)
     }
   }, [connected, daemonPort, refreshDaemon])
+
+  // v12 — the Inbox, read once here for every view and badge in this window.
+  const refreshInbox = useInboxStore((s) => s.refresh)
+  const apiLevel = useDaemonStore((s) => s.apiLevel)
+  useEffect(() => {
+    if (!connected || apiLevel === null) return
+    void refreshInbox()
+    const interval = setInterval(() => void refreshInbox(), 5000)
+    return () => clearInterval(interval)
+  }, [connected, apiLevel, refreshInbox])
 
   // Open the tray-driven focus stream when the daemon connects so a click
   // in the menu bar can route the GUI to a specific project / tab. The
@@ -253,7 +266,9 @@ export default function App() {
               view === 'settings' ? <GlobalSettings /> : <ProjectView />
             ) : (
               <>
+                {view === 'inbox' && <InboxView />}
                 {view === 'dashboard' && <Dashboard />}
+                {view === 'insights' && <InsightsPage />}
                 {view === 'add-project' && <AddProjectWizard />}
                 {view === 'project' && <ProjectView />}
                 {view === 'settings' && <GlobalSettings />}
@@ -281,6 +296,7 @@ export default function App() {
           WEEKLY_DIGEST event lands or the user clicks the bell-icon
           notification center's Digests tab. */}
       <DigestModal />
+      <CommandPalette />
     </div>
   )
 }

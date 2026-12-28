@@ -451,6 +451,8 @@ func (m *Model) handleSessionListKey(msg tea.KeyMsg) tea.Cmd {
 	case key.Matches(msg, taskListKeys.Down):
 		m.sessList().MoveDown()
 		return nil
+	case key.Matches(msg, taskListKeys.Inbox):
+		return m.openInbox()
 	}
 
 	if c := m.sessList().selectedConversation(); c != nil {

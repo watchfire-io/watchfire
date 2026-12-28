@@ -140,7 +140,7 @@ const api = {
     taskNumber?: number,
     // v11 — optional session routing: attach to a running session, or select
     // a task's waiting work so its finish bar shows.
-    session?: { sessionId?: string; finishTask?: number; followUpTask?: number }
+    session?: { sessionId?: string; finishTask?: number }
   ): Promise<void> =>
     ipcRenderer.invoke('focus-project-window', projectId, target, taskNumber, session),
 
@@ -153,7 +153,6 @@ const api = {
       taskNumber?: number
       sessionId?: string
       finishTask?: number
-      followUpTask?: number
     }) => void
   ): void => {
     ipcRenderer.on('project-focus', (_ev, payload) => callback(payload))

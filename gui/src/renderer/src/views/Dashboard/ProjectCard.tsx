@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, Clock, ExternalLink, Flame, Folder, GitBranch,
 import type { Project } from '../../generated/watchfire_pb'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useAppStore } from '../../stores/app-store'
+import { useAttention } from '../../stores/inbox-store'
 import { useTasksStore } from '../../stores/tasks-store'
 import { useGitStore } from '../../stores/git-store'
 import { useTerminalStore } from '../../stores/terminal-store'
@@ -91,6 +92,7 @@ export function ProjectCard({ project, hasWindow = false, churn }: ProjectCardPr
   }
   const total = taskCounts.draft + taskCounts.ready + taskCounts.done + taskCounts.failed
   const hasFailed = taskCounts.failed > 0
+  const needsYou = useAttention().has(project.projectId)
 
   // Find next upcoming task
   const nextTask = tasks?.find((t) => t.status === 'draft' && !t.deletedAt)
@@ -127,7 +129,7 @@ export function ProjectCard({ project, hasWindow = false, churn }: ProjectCardPr
         }
       }}
       className={`group relative h-56 flex flex-col bg-[var(--wf-bg-secondary)] border rounded-[var(--wf-radius-lg)] p-4 transition-all hover:border-[var(--wf-fire)] hover:-translate-y-0.5 cursor-pointer ${
-        hasFailed ? 'border-[var(--wf-error)]/50' : 'border-[var(--wf-border)]'
+        needsYou ? 'border-[var(--wf-error)]/50' : 'border-[var(--wf-border)]'
       }`}
     >
       {/* Hover actions: open-in-new-window + remove. When a window for this

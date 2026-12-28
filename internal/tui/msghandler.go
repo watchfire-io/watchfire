@@ -293,6 +293,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 			return true, nil
 		}
 		m.subscribed = false
+		m.endedRun = m.streamRun
 		cmds = append(cmds, getAgentStatusCmd(m.conn, m.projectID), m.refreshSessionsCmd())
 		return true, tea.Batch(cmds...)
 
@@ -419,16 +420,26 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 		return true, nil
 
 	// ── Inline diff viewer overlay (v6.0 Ember) ───────────────────
-	case TaskDiffLoadedMsg:
-		// Late responses for a different task get dropped — the user
-		// could have closed and re-opened the overlay on another task
-		// before the in-flight RPC returned.
-		if msg.TaskNumber == m.taskDiff.TaskNumber {
-			m.taskDiff.Loading = false
-			m.taskDiff.Data = msg.Data
-			m.taskDiff.Err = msg.Err
+	case InboxLoadedMsg:
+		if msg.Err != nil {
+			m.inbox.Err = msg.Err
+		} else {
+			m.inbox.set(msg.Items)
 		}
 		return true, nil
+
+	case InboxTickedMsg:
+		m.inbox.Note = fmt.Sprintf("%d reviewed", msg.Count)
+		if msg.Err != nil {
+			m.inbox.Note = grpcErrText(msg.Err)
+		}
+		return true, loadInboxCmd(m.conn)
+
+	case inboxPollMsg:
+		return true, tea.Batch(loadInboxCmd(m.conn), inboxPollTick())
+
+	case ReviewLoadedMsg, ReviewDiffMsg, ReviewActionMsg, reviewPollMsg:
+		return true, m.handleReviewMsg(msg)
 
 	// ── Log viewer ────────────────────────────────────────────────
 	case LogsLoadedMsg:

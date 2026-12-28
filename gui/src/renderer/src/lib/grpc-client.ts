@@ -5,6 +5,7 @@ import {
   TaskService,
   DaemonService,
   AgentService,
+  ReviewService,
   SessionService,
   LogService,
   BranchService,
@@ -77,4 +78,9 @@ export function getInsightsClient(): Client<typeof InsightsService> {
 
 export function getIntegrationsClient(): Client<typeof IntegrationsService> {
   return createClient(IntegrationsService, getTransport())
+}
+
+// v12 — the Inbox and the Review screen. Only called against apiLevel >= 12.
+export function getReviewClient(): Client<typeof ReviewService> {
+  return createClient(ReviewService, getTransport())
 }
