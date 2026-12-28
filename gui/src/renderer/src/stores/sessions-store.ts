@@ -22,6 +22,8 @@ export interface FinishResult {
   taskNumber: number
   action: string
   prUrl: string
+  /** v12 — the action follows once the checks pass. */
+  checking?: boolean
 }
 
 export interface StartSessionOptions {
@@ -256,7 +258,12 @@ export const useSessionsStore = create<SessionsState>((set, get) => {
         set((s) => ({
           lastFinished: {
             ...s.lastFinished,
-            [projectId]: { taskNumber, action, prUrl: task.prUrl ?? '' }
+            [projectId]: {
+              taskNumber,
+              action,
+              prUrl: task.prUrl ?? '',
+              checking: task.verifyState === 'checking'
+            }
           }
         }))
         return task

@@ -137,11 +137,45 @@ func resetGHFallbackWarnedForTest() { ghFallbackWarned = sync.Map{} }
 // api error) the function logs loudly then falls through to silent merge so
 // the user's work never strands inside an unmerged worktree.
 func HandleTaskDone(projectPath string, taskNumber int, worktreePath string, bus *notify.Bus) TaskDoneResult {
+	if taskNumber > 0 && worktreePath != "" && taskNeedsVerification(projectPath, taskNumber) {
+		return verifyAndFinish(defaultTaskDoneFns, projectPath, taskNumber, bus)
+	}
+	if taskNumber > 0 && worktreePath != "" {
+		clearVerifyState(projectPath, taskNumber)
+	}
 	// v11 — several sessions per project can finish at once; completion
 	// work on one checkout must not interleave.
 	unlock := lockProject(projectPath)
 	defer unlock()
 	return handleTaskDoneWith(defaultTaskDoneFns, projectPath, taskNumber, worktreePath, bus)
+}
+
+// clearVerifyState drops the "fixing" of a done task whose project stopped
+// asking for checks meanwhile, so that nothing keeps waiting for a verdict.
+func clearVerifyState(projectPath string, taskNumber int) {
+	defer lockProject(projectPath)()
+	t, err := config.LoadTask(projectPath, taskNumber)
+	if err != nil || t == nil || t.Status != models.TaskStatusDone ||
+		(t.VerifyState != models.VerifyFixing && t.VerifyState != models.VerifyChecking) {
+		return
+	}
+	t.VerifyState, t.VerifyAttempts = "", 0
+	_ = config.SaveTask(projectPath, t)
+}
+
+// taskNeedsVerification reports whether a task is done and has checks to pass
+// (v12, see verify.go) before its finish step.
+func taskNeedsVerification(projectPath string, taskNumber int) bool {
+	proj, err := config.LoadProject(projectPath)
+	if err != nil || proj == nil || !proj.Required() {
+		return false
+	}
+	t, err := config.LoadTask(projectPath, taskNumber)
+	if err != nil || t == nil || t.Status != models.TaskStatusDone || t.FinishState == models.FinishStateFinished {
+		return false
+	}
+	ic, _ := config.LoadIntegrations()
+	return gateFor(proj, t, ic) != gateNone
 }
 
 func handleTaskDoneWith(fns taskDoneFns, projectPath string, taskNumber int, worktreePath string, bus *notify.Bus) TaskDoneResult {

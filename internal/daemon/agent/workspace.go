@@ -63,6 +63,13 @@ func PrepareWorkspace(projectPath string, proj *models.Project, t *models.Task) 
 	if info, statErr := os.Stat(ws.Path); statErr == nil && info.IsDir() {
 		return ws, false, nil
 	}
+	if !ws.Managed && (t.VerifyState == models.VerifyFixing || t.VerifyState == models.VerifyFailed) && branchExists(projectPath, ws.Branch) {
+		// v12: the branch holds work that is to be repaired, not a leftover.
+		if stepErr := ensureCheckout(projectPath, ws); stepErr != nil {
+			return ws, false, stepErr
+		}
+		return ws, true, nil
+	}
 	if !ws.Managed {
 		// v10 path, untouched: stale watchfire/<n> branch is deleted and
 		// recreated from HEAD.
@@ -286,12 +293,17 @@ func PromptWorkspace(projectPath string, proj *models.Project, t *models.Task, w
 // to create the worktree.
 func ComposeTaskPrompts(projectPath string, proj *models.Project, t *models.Task) (userPrompt, systemPrompt string) {
 	userPrompt = prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title)
+	notes := checksNote(proj)
+	if fix := fixNote(projectPath, t); fix != "" {
+		notes += fix
+		userPrompt = fmt.Sprintf("Repair Task #%04d: %s — it did not pass verification; your instructions say why", t.TaskNumber, t.Title)
+	}
 	ws, err := PlanWorkspace(projectPath, proj, t)
 	if err != nil {
-		return userPrompt, prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria)
+		return userPrompt, prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria) + notes
 	}
 	return userPrompt, prompts.ComposeTaskSystemPromptIn(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria,
-		PromptWorkspace(projectPath, proj, t, ws))
+		PromptWorkspace(projectPath, proj, t, ws)) + notes
 }
 
 // RestoreTaskBookkeeping puts back the daemon-owned fields of a task file
@@ -323,6 +335,15 @@ func RestoreTaskBookkeeping(projectPath string, guard *models.Task) bool {
 	restore(&t.Kind, guard.Kind)
 	restore(&t.Branch, guard.Branch)
 	restore(&t.WorktreePath, guard.WorktreePath)
+	restore(&t.VerifyState, guard.VerifyState)
+	if t.VerifyAttempts != guard.VerifyAttempts {
+		t.VerifyAttempts = guard.VerifyAttempts
+		changed = true
+	}
+	if len(t.DependsOn) == 0 && len(guard.DependsOn) > 0 {
+		t.DependsOn = guard.DependsOn
+		changed = true
+	}
 	if t.FollowUpOf != guard.FollowUpOf {
 		t.FollowUpOf = guard.FollowUpOf
 		changed = true

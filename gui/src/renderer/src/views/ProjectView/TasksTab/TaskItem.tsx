@@ -14,6 +14,7 @@ import { FinishModal } from '../../../components/sessions/FinishModal'
 import { PrBadge } from '../../../components/sessions/PrBadge'
 import { FollowUpModal } from '../../../components/sessions/FollowUpModal'
 import { canFollowUp, followUpProminent, prBadge } from '../../../lib/pull-requests'
+import { verifyBadge } from '../../../lib/checks'
 import { TaskStatusBadge } from '../../../components/TaskStatusBadge'
 import { AgentOverrideBadge } from '../../../components/AgentBadge'
 import { formatTaskNumber, cn } from '../../../lib/utils'
@@ -67,6 +68,8 @@ export function TaskItem({ task, projectId, sortable }: Props) {
     (sessionsSupported && !!taskSession?.isRunning)
 
   const needsFinish = sessionsSupported && (task.finishState ?? '') === 'pending'
+  const verify = verifyBadge(task)
+  const checksFailed = task.verifyState === 'failed'
   const prUrl = sessionsSupported ? (task.prUrl ?? '') : ''
   // v11 — PR status badge (replaces the plain "PR" link once the daemon has
   // read the PR's state) and the Follow up action on an open/draft PR.
@@ -223,6 +226,25 @@ export function TaskItem({ task, projectId, sortable }: Props) {
             PR
           </a>
         )}
+        {task.status !== 'done' && task.dependsOn.length > 0 && (
+          <span
+            title="A run starts this task once the work of these tasks has landed"
+            className="shrink-0 text-xs text-[var(--wf-text-muted)]"
+          >
+            After {task.dependsOn.map(formatTaskNumber).join(', ')}
+          </span>
+        )}
+        {verify && !checksFailed && (
+          <span
+            title={verify.title}
+            className={cn(
+              'shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium',
+              verify.tone === 'busy' ? 'bg-sky-900/30 text-sky-400' : 'bg-amber-900/30 text-amber-400'
+            )}
+          >
+            {verify.label}
+          </span>
+        )}
         {needsFinish && (
           <button
             type="button"
@@ -230,7 +252,7 @@ export function TaskItem({ task, projectId, sortable }: Props) {
               e.stopPropagation()
               setFinishOpen(true)
             }}
-            title={task.finishError ? `Finish failed: ${task.finishError}` : 'Work is done — choose what happens to it'}
+            title={checksFailed ? verify?.title : task.finishError ? `Finish failed: ${task.finishError}` : 'Work is done — choose what happens to it'}
             className={cn(
               'shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium transition-colors',
               task.finishError
@@ -238,7 +260,7 @@ export function TaskItem({ task, projectId, sortable }: Props) {
                 : 'bg-amber-900/30 text-amber-400 hover:bg-amber-900/50'
             )}
           >
-            Needs finish
+            {checksFailed ? 'Checks failed' : 'Needs finish'}
           </button>
         )}
         <TaskStatusBadge
@@ -344,7 +366,12 @@ export function TaskItem({ task, projectId, sortable }: Props) {
           taskNumber={task.taskNumber}
           title={task.title}
           branch={taskSession?.branch || task.branch}
-          finishError={task.finishError}
+          finishError={checksFailed ? undefined : task.finishError}
+          checksFailed={checksFailed}
+          onRetry={() => {
+            void handleStatusChange('ready')
+            setFinishOpen(false)
+          }}
         />
       )}
     </>

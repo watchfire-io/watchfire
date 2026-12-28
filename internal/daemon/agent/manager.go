@@ -108,7 +108,8 @@ type RunningAgent struct {
 	// rewrites the whole file can drop the daemon's bookkeeping. The guard
 	// lets the daemon put those fields back before acting on the result.
 	taskGuard   *models.Task
-	userStopped bool // set by StopAgentByUser to prevent chaining in wildfire/start-all
+	checksGuard *models.ProjectChecks // v12 — the project's checks at that moment, for automated modes
+	userStopped bool                  // set by StopAgentByUser to prevent chaining in wildfire/start-all
 
 	// v12 — run journal and recovery (journal.go, ratelimit.go).
 	startOpts    StartOptions // as given, to start the same work again
@@ -250,6 +251,7 @@ type Manager struct {
 
 	// v12 — run journal (journal.go) and usage-limit waits (ratelimit.go).
 	// All keyed by slot.
+	repairing          map[string]repair                  // slot key → task about to get its agent back after failed checks
 	inTransit          map[string]models.RunningAgentInfo // runs with no agent right now: between two tasks, or being recovered
 	rateWaits          map[string]int                     // waits with no announced reset time, on the current task
 	monitors           sync.WaitGroup                     // running monitorProcess goroutines
@@ -270,6 +272,7 @@ func NewManager() *Manager {
 		replacing:       make(map[string]bool),
 		preflightIssues: make(map[string]*AgentIssue),
 
+		repairing:          make(map[string]repair),
 		inTransit:          make(map[string]models.RunningAgentInfo),
 		rateWaits:          make(map[string]int),
 		finishedAtShutdown: make(map[string]bool),
@@ -343,6 +346,11 @@ func (m *Manager) BusyTasks(projectID string) map[int]bool {
 	for _, a := range m.agents {
 		if a.ProjectID == projectID && a.TaskNumber > 0 {
 			out[a.TaskNumber] = true
+		}
+	}
+	for _, r := range m.repairing {
+		if r.projectID == projectID {
+			out[r.taskNumber] = true
 		}
 	}
 	return out
@@ -478,6 +486,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		m.mu.Unlock()
 		return nil, ErrShuttingDown
 	}
+	if opts.TaskNumber > 0 && IsVerifying(opts.ProjectPath, opts.TaskNumber) {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("the work of task #%04d is being checked — wait for the result, or stop the checks first", opts.TaskNumber)
+	}
 
 	// Additional sessions are never replaced, and no task may run in two
 	// sessions of one project at once.
@@ -524,6 +536,7 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		m.mu.Unlock() // release lock — monitorProcess needs it for cleanup
 
 		proc.Stop() // blocking: sends SIGTERM, waits for exit
+		m.stopChecksOf(key, existing)
 
 		// Poll until monitorProcess finishes cleanup (removes from map)
 		for i := 0; i < 100; i++ { // 10s max (100 × 100ms)
@@ -861,6 +874,19 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 
 	config.ProjectLogf(opts.ProjectID, "[agent] started (%s mode)", opts.Mode)
 
+	if project != nil && opts.Mode != ModeChat && opts.Mode != ModeSession {
+		checks := project.ProjectChecks
+		// Another agent of this run may have changed them already; go by what
+		// they were when it started, unless the user set the current ones.
+		for _, other := range m.agents {
+			if other != ra && other.ProjectID == opts.ProjectID && other.checksGuard != nil && !config.ChecksApproved(opts.ProjectID, checks) {
+				checks = *other.checksGuard
+				break
+			}
+		}
+		ra.checksGuard = &checks
+	}
+
 	// Monitor process in background
 	m.monitors.Add(1)
 	go func() {
@@ -912,6 +938,18 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 	// home scratch dir under ~/.watchfire/<agent>-home/ (#47).
 	cleanupSessionHome(ag.ProjectID, ag.BackendName, ag.SessionName)
 
+	if ag.checksGuard != nil {
+		m.mu.Unlock() // may wait for the project lock, which a push can hold
+		if RestoreChecks(ag.ProjectPath, *ag.checksGuard) {
+			config.ProjectLogf(projectID, "[verify] The agent changed the project's checks — restored. Change them in Settings or with `watchfire checks`")
+		}
+		m.mu.Lock()
+		if curr, ok := m.agents[key]; !ok || curr.Process != proc {
+			m.mu.Unlock()
+			return
+		}
+	}
+
 	// Run post-task cleanup (merge + worktree removal) for any mode with a task.
 	// v5.0 — onTaskDoneFn now returns a structured TaskDoneResult so
 	// monitorProcess can distinguish a clean merge from a silent-halting
@@ -927,15 +965,20 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		projPath := ag.ProjectPath
 		wtPath := ag.WorktreePath
 		guard := ag.taskGuard
+		sessionEnded := ag.Mode == ModeSession && !ag.userStopped && proc.ExitErr() == nil
 		m.mu.Unlock()
 		if RestoreTaskBookkeeping(projPath, guard) {
 			config.ProjectLogf(projectID, "[agent] Task #%04d: restored bookkeeping fields the agent removed from the task file", taskNum)
+		}
+		if sessionEnded {
+			closeEndedSession(projPath, taskNum)
 		}
 		taskDoneResult = taskDoneFn(projPath, taskNum, wtPath)
 		config.ProjectLogf(projectID, "[chain] onTaskDoneFn returned outcome=%v reason=%q for task #%04d", taskDoneResult.Outcome, taskDoneResult.Reason, taskNum)
 		// The hook also runs, and reports OK, for an agent that ended with
 		// its task still open; there is nothing finished about that one.
-		done := taskIsDone(projPath, taskNum)
+		// Nor is one whose verification the shutdown cut short.
+		done := taskIsDone(projPath, taskNum) && taskDoneResult.Outcome != TaskDoneInterrupted
 		m.mu.Lock()
 		// Re-check agent is still ours after releasing lock
 		if curr, ok := m.agents[key]; !ok || curr.Process != proc {
@@ -945,7 +988,7 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		}
 		ag.taskFinished = done
 		if m.shuttingDown && done {
-			if taskDoneResult.ShouldContinueChain() {
+			if taskDoneResult.Outcome != TaskDoneMergeFailed {
 				m.finishedAtShutdown[key] = true
 			} else {
 				m.haltedAtShutdown[key] = true
@@ -961,6 +1004,19 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 	// indirect-coupling story documented in lib/dashboard-filters.ts.
 	if taskDoneResult.Outcome == TaskDoneMergeFailed {
 		emitTaskDoneFailure(m.notifyBus, ag.ProjectID, ag.ProjectPath, ag.ProjectName, ag.TaskNumber, taskDoneResult.Reason)
+	}
+
+	// v12 — the work did not pass verification: the same slot goes back to it.
+	if taskDoneResult.Outcome == TaskDoneFix && !ag.userStopped {
+		opts := ag.startOpts
+		opts.RunStartedAt = ag.RunStartedAt
+		opts.Sandbox = ag.Sandbox
+		opts.Rows, opts.Cols = proc.TerminalSize()
+		info := journalEntryLocked(ag)
+		proc.Cleanup()
+		delete(m.agents, key)
+		m.startFixLocked(key, opts, info)
+		return
 	}
 
 	// Before chaining, check if there's an active issue (auth error, rate limit)
@@ -1262,7 +1318,25 @@ func (m *Manager) StopAgentByUser(projectID string) error {
 	m.mu.Unlock()
 
 	ag.Process.Stop()
+	m.stopChecksOf(ag.Key(), ag)
 	return nil
+}
+
+// stopChecksOf stops the checks that follow an agent the user stopped. They
+// may only be about to start, so it stays on it until the slot is released.
+func (m *Manager) stopChecksOf(key string, ag *RunningAgent) {
+	if ag.TaskNumber <= 0 || !taskNeedsVerification(ag.ProjectPath, ag.TaskNumber) {
+		return
+	}
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		m.mu.RLock()
+		held := m.agents[key] == ag
+		m.mu.RUnlock()
+		if !held {
+			return
+		}
+		StopVerification(ag.ProjectPath, ag.TaskNumber)
+	}
 }
 
 // StopRunByUser stops the project's primary agent and every additional
@@ -1272,14 +1346,14 @@ func (m *Manager) StopAgentByUser(projectID string) error {
 // by hand are left alone. Returns an error only when nothing was running.
 func (m *Manager) StopRunByUser(projectID string) error {
 	m.mu.Lock()
-	var procs []*Process
+	var procs []*RunningAgent
 	for k, a := range m.agents {
 		if a.ProjectID != projectID {
 			continue
 		}
 		if k == projectID || (a.SessionID != "" && a.Mode == ModeStartAll) {
 			a.userStopped = true
-			procs = append(procs, a.Process)
+			procs = append(procs, a)
 		}
 	}
 	m.mu.Unlock()
@@ -1290,9 +1364,10 @@ func (m *Manager) StopRunByUser(projectID string) error {
 	var wg sync.WaitGroup
 	for _, p := range procs {
 		wg.Add(1)
-		go func(p *Process) {
+		go func(a *RunningAgent) {
 			defer wg.Done()
-			p.Stop()
+			a.Process.Stop()
+			m.stopChecksOf(a.Key(), a)
 		}(p)
 	}
 	wg.Wait()
@@ -1305,11 +1380,11 @@ func (m *Manager) StopRunByUser(projectID string) error {
 // one session.
 func (m *Manager) StopProjectByUser(projectID string) error {
 	m.mu.Lock()
-	var procs []*Process
+	var procs []*RunningAgent
 	for _, a := range m.agents {
 		if a.ProjectID == projectID {
 			a.userStopped = true
-			procs = append(procs, a.Process)
+			procs = append(procs, a)
 		}
 	}
 	m.mu.Unlock()
@@ -1319,9 +1394,10 @@ func (m *Manager) StopProjectByUser(projectID string) error {
 	var wg sync.WaitGroup
 	for _, p := range procs {
 		wg.Add(1)
-		go func(p *Process) {
+		go func(a *RunningAgent) {
 			defer wg.Done()
-			p.Stop()
+			a.Process.Stop()
+			m.stopChecksOf(a.Key(), a)
 		}(p)
 	}
 	wg.Wait()

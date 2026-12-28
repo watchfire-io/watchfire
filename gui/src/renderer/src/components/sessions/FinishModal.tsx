@@ -3,6 +3,7 @@ import { ExternalLink, GitBranch } from 'lucide-react'
 import { Modal } from '../ui/Modal'
 import { Button } from '../ui/Button'
 import { FinishActions } from './FinishActions'
+import { VerifyReport } from '../checks/VerifyReport'
 import { finishedText } from '../../lib/finish-actions'
 import { formatTaskNumber } from '../../lib/utils'
 
@@ -15,6 +16,9 @@ interface Props {
   branch?: string
   finishError?: string
   running?: boolean
+  /** v12 — the work did not pass its checks: show why, and offer a retry. */
+  checksFailed?: boolean
+  onRetry?: () => void
 }
 
 /**
@@ -22,8 +26,8 @@ interface Props {
  * badge or a Sessions row's "Finish…" action. Same six actions as the bar
  * above the terminal; on success it shows the PR link when there is one.
  */
-export function FinishModal({ open, onClose, projectId, taskNumber, title, branch, finishError, running }: Props) {
-  const [done, setDone] = useState<{ action: string; prUrl: string } | null>(null)
+export function FinishModal({ open, onClose, projectId, taskNumber, title, branch, finishError, running, checksFailed, onRetry }: Props) {
+  const [done, setDone] = useState<{ action: string; prUrl: string; checking: boolean } | null>(null)
 
   useEffect(() => {
     if (!open) setDone(null)
@@ -35,9 +39,16 @@ export function FinishModal({ open, onClose, projectId, taskNumber, title, branc
       onClose={onClose}
       title={`Finish ${formatTaskNumber(taskNumber)}`}
       footer={
-        <Button variant="ghost" size="sm" onClick={onClose}>
-          {done ? 'Close' : 'Not now'}
-        </Button>
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            {done ? 'Close' : 'Not now'}
+          </Button>
+          {checksFailed && !done && onRetry && (
+            <Button size="sm" onClick={onRetry} title="Back to Ready; the next agent starts from what failed">
+              Queue another try
+            </Button>
+          )}
+        </>
       }
     >
       <div className="space-y-3">
@@ -50,7 +61,7 @@ export function FinishModal({ open, onClose, projectId, taskNumber, title, branc
         )}
         {done ? (
           <div className="rounded-[var(--wf-radius-md)] border border-emerald-700/40 bg-emerald-900/20 px-3 py-2 text-sm text-emerald-300">
-            {finishedText(done.action, done.prUrl !== '')}
+            {finishedText(done.action, done.prUrl !== '', done.checking)}
             {done.prUrl !== '' && (
               <a
                 href={done.prUrl}
@@ -65,8 +76,11 @@ export function FinishModal({ open, onClose, projectId, taskNumber, title, branc
           </div>
         ) : (
           <>
+            {checksFailed && <VerifyReport projectId={projectId} taskNumber={taskNumber} />}
             <p className="text-xs text-[var(--wf-text-muted)]">
-              {running
+              {checksFailed
+                ? 'This work did not pass. Merging, pushing or opening a pull request now takes it as it is, without checking again.'
+                : running
                 ? 'The agent is still running on this work; it is stopped before the action runs.'
                 : 'The agent is done. Choose what happens to the branch and worktree.'}
             </p>
@@ -75,7 +89,7 @@ export function FinishModal({ open, onClose, projectId, taskNumber, title, branc
               taskNumber={taskNumber}
               finishError={finishError}
               running={running}
-              onFinished={(task, action) => setDone({ action, prUrl: task.prUrl ?? '' })}
+              onFinished={(task, action) => setDone({ action, prUrl: task.prUrl ?? '', checking: task.verifyState === 'checking' })}
             />
           </>
         )}

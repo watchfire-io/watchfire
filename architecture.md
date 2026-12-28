@@ -424,6 +424,38 @@ The daemon sends desktop notifications on agent completion/error via the `intern
 
 The `tray` package calls `notify.Send(title, message)` — the icon is embedded in the `notify` package.
 
+### Verified Merge (v12)
+
+A project may say what finished work must pass: `checks` (commands) and `reviewer` (an agent), stored in `project.yaml`. **With neither set, nothing in this section applies** and tasks finish as in v11.
+
+When a task with something to pass is done and its finish action is merge, pr or push, the daemon verifies the work before the finish step (`internal/daemon/agent/verify.go`):
+
+1. Commit what the agent left uncommitted.
+2. **Merge:** merge the target branch's current commit into the task's branch, in the task's own worktree (its dependencies are installed there). **PR / push:** the branch is checked as it is.
+3. Run the checks one after the other in the worktree, under the project's sandbox, with `CI=1`, a time limit (`check_timeout`, 15 minutes by default) and their own process group. All checks run even if one fails, so the agent sees every failure at once.
+4. If they pass and a reviewer is set, that agent reads the diff against the acceptance criteria and answers `VERDICT: PASS` or `FAIL`. A reviewer that cannot answer (not installed, out of quota) is recorded as an error and does not hold work back.
+5. **Merge:** land exactly the tested commit. If the target branch moved meanwhile, go back to 2. The merge never resets the user's checkout; git refuses it when it would touch a file with uncommitted edits, and the work then waits as `finish_state: pending`.
+
+Verifications of one project run one at a time (`verifyQueues`). The project lock (`lockProject`) is only held while state is saved or the merge lands, never while checks run.
+
+| Outcome | What happens |
+|---------|--------------|
+| Passed | Finish step runs; `verify_state: passed` |
+| Failed, attempts left | `ready` + `verify_state: fixing`; the same slot starts the agent on the same branch with the failing output, the conflicting files or the review in its prompt |
+| Failed after 3 fixes | **Parked:** `verify_state: failed`, `finish_state: pending`, `success: false`. The user is notified and the run goes on. Retrying starts from the failure; choosing merge, PR or push takes the work as it is (`overridden`) |
+| Merge conflict | Counts as a failure; the agent repairs it |
+| Agent reported `success: false` | Not checked; parked with its reason |
+| Checks stopped by the user | Kept, `finish_state: pending`, no verdict |
+| Daemon stops during checks | Not waited for. The next daemon verifies again (run journal); a verification a person started is handed back as pending |
+
+**Sessions.** A hand-started session whose agent ends by itself is verified and merged like a task, unless it is a follow-up on a pull request or started from another branch. Stopping a session still means "wait for me". Choosing merge, PR or push for unchecked work verifies it first (`Manager.VerifyThenFinish`): `FinishSession` returns with `verify_state: checking`, and a repair runs in a session of its own.
+
+**Agents cannot change what they must pass.** An automated run snapshots the checks when it starts and restores them afterwards, unless they were changed through Watchfire, which records a digest under `~/.watchfire/approved-checks/`, outside the agent's sandbox.
+
+**Dependencies.** `depends_on` on a task keeps Run All and wildfire from starting it until those tasks have landed (`Task.Landed`). A parked task blocks only what depends on it. Starting one task by hand ignores it.
+
+Results are stored as `<n>.checks.yaml` next to the task. `config.SuggestChecks` proposes checks from build files (Makefile, package.json, Go, Cargo, Python, Gradle, Maven); the user confirms them.
+
 ### Crash Recovery
 
 | Scenario | Behavior |
@@ -519,6 +551,7 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 | `watchfire define` | `def` | Edit project definition in $EDITOR |
 | `watchfire configure` | `config` | Configure project settings (interactive) |
 | `watchfire sandbox` | | v11.1: show or change whether agents run sandboxed — `on` / `off` / `global` for the project, `--global on|off` for the default. No argument = print the setting and what it resolves to |
+| `watchfire checks` | | v12: show the project's checks. `suggest [--apply]`, `add <name> <command>`, `remove <name>`, `set --reviewer --timeout --run`, `result <task>` |
 | `watchfire workflow` | | v11: show or change workflow settings — `--finish`, `--pr-draft`, `--base`, `--branch-template`, `--push-remote`, `--pr-base`, `--pr-base-branch`, `--worktree-root`, `--setup`, `--max-parallel`; `--reset` returns to v10 behaviour. No flags = print current settings |
 
 #### Task
@@ -1754,6 +1787,11 @@ pr_checks: "failing"                  # pending | passing | failing
 pr_review: "changes_requested"        # approved | changes_requested
 pr_checked_at: "2026-12-02T09:00:00Z"
 follow_up_of: 7                       # Session that follows up on task 7's pull request
+
+# v12 — optional
+depends_on: [3, 4]                    # Not started by a run until these have landed
+verify_state: "fixing"                # checking | fixing | passed | failed | overridden — written by the daemon
+verify_attempts: 1                    # Fix attempts used
 ```
 
 **Task Status Flow:**
@@ -1815,6 +1853,14 @@ pr_base_branch: "main"                # Default: branch part of base_ref, else t
 worktree_root: "~/.watchfire/worktrees"  # Default <project>/.watchfire/worktrees
 setup_command: "yarn kbn bootstrap"   # Run once per new worktree, before the agent
 max_parallel: 3                       # Default run-all lanes (0/1 = one at a time)
+
+# v12 — what finished work must pass (all optional; see "Verified Merge")
+checks:
+  - name: "test"
+    command: "npm test"
+check_timeout: 15                     # Minutes per check
+reviewer: "codex"                     # Agent that reviews the diff; absent = no review
+run_command: "npm run dev"            # Starts the app, for trying work out
 ```
 
 ### Global Settings File Format
@@ -2102,6 +2148,7 @@ message RequestMeta {
 | `CreateProject` | `CreateProjectRequest` | `Project` | Init new project |
 | `UpdateProject` | `UpdateProjectRequest` | `Project` | Update settings/definition |
 | `DeleteProject` | `ProjectId` | `Empty` | Unregister project |
+| `SuggestChecks` | `ProjectId` | `CheckSuggestion` | v12: checks read from the repository's build files; nothing is applied |
 
 ### TaskService
 
@@ -2121,6 +2168,8 @@ message RequestMeta {
 | `CreateTasksBatch` | `CreateTasksBatchRequest` | `TaskList` | v10 Torch quick-add: server-side `task.ParseQuickAdd` splits a free-text bullet list into tasks (one per top-level bullet; `AC:`/`Acceptance:` lines become acceptance criteria; title derived from the first sentence, ≤70 runes). Creates through the same validated path as `CreateTask` — a bad item fails the whole batch atomically. `status` is `draft`\|`ready` only |
 | `ListGitHubIssues` | `ListGitHubIssuesRequest` | `GitHubIssueList` | v11: issues of the project's repository via `gh api` search (`query`, `labels`, `assignee`, `state`, `limit`; `repo` overrides). `imported_task_number` marks issues that already have a task |
 | `ImportGitHubIssues` | `ImportGitHubIssuesRequest` | `ImportGitHubIssuesResponse` | v11: one task per issue number (`status` `draft` default \| `ready`, `include_comments`, `finish`). Already-imported issues come back in `skipped` |
+| `GetVerifyResult` | `TaskId` | `VerifyResult` | v12: the task's latest verification, with check output; empty status if never verified |
+| `StopVerification` | `TaskId` | `Task` | v12: end running checks; the work waits for the user |
 | `ArchiveRetrofitTasks` | `ArchiveRetrofitRequest` | `TaskList` | v10 Torch definition retrofit: soft-deletes the folded done tasks at or below the project's retrofit watermark. The request never names task numbers (server-authoritative window); `dry_run: true` returns candidates for the confirm prompt. Archived tasks carry `retrofit_archived: true` and keep counting in insights (`Task.HiddenFromInsights()`) |
 
 ```protobuf

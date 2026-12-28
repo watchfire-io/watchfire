@@ -181,7 +181,7 @@ export function SessionTerminal({ projectId }: Props) {
       {sessionsSupported && lastFinished && (
         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-emerald-700/30 bg-emerald-900/15 text-xs text-emerald-300 min-w-0">
           <span className="shrink-0 font-mono">{formatTaskNumber(lastFinished.taskNumber)}</span>
-          <span className="shrink-0">{finishedText(lastFinished.action, lastFinished.prUrl !== '')}</span>
+          <span className="shrink-0">{finishedText(lastFinished.action, lastFinished.prUrl !== '', lastFinished.checking)}</span>
           {lastFinished.prUrl !== '' && (
             <a
               href={lastFinished.prUrl}

@@ -126,10 +126,19 @@ func (m *Manager) StopAll() {
 		m.monitors.Wait()
 		close(finished)
 	}()
-	select {
-	case <-finished:
-	case <-time.After(shutdownFinishTimeout):
-		log.Printf("[shutdown] still finishing a task after %s — the next start completes it", shutdownFinishTimeout)
+	// Checks can take many minutes, so they are not waited for: the next
+	// daemon runs them again. One may only just be starting, hence the loop.
+	deadline := time.After(shutdownFinishTimeout)
+	for waiting := true; waiting; {
+		cancelVerifications(errVerifyShutdown)
+		select {
+		case <-finished:
+			waiting = false
+		case <-deadline:
+			log.Printf("[shutdown] still finishing a task after %s — the next start completes it", shutdownFinishTimeout)
+			waiting = false
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 
 	m.mu.Lock()
@@ -194,6 +203,15 @@ func (m *Manager) ResumeRun(info models.RunningAgentInfo, next func() (*StartOpt
 	lane.Lock()
 	defer lane.Unlock()
 
+	// Finishing the interrupted task may have taken a while, and the user may
+	// have started something else in the slot. That wins.
+	m.mu.RLock()
+	_, taken := m.agents[key]
+	m.mu.RUnlock()
+	if taken {
+		return nil
+	}
+
 	opts, err := next()
 	if err != nil {
 		m.EndRecovery(info)
@@ -221,11 +239,12 @@ func (m *Manager) ResumeRun(info models.RunningAgentInfo, next func() (*StartOpt
 // Work that is no longer there, or already handed over, is left alone.
 func FinishInterrupted(projectPath string, taskNumber int, bus *notify.Bus) TaskDoneResult {
 	t, err := config.LoadTask(projectPath, taskNumber)
-	if err != nil || t == nil || t.Status != models.TaskStatusDone || t.FinishState != "" {
+	if err != nil || t == nil || t.Status != models.TaskStatusDone || t.FinishState != "" || t.VerifyState == models.VerifyFailed {
 		return TaskDoneResult{Outcome: TaskDoneOK}
 	}
 	ws := config.WorkspaceOf(projectPath, t)
 	if !branchExists(projectPath, ws.Branch) {
+		settleLostVerification(projectPath, t, ws)
 		return TaskDoneResult{Outcome: TaskDoneOK} // merged and removed already
 	}
 	proj, err := config.LoadProject(projectPath)
@@ -239,10 +258,31 @@ func FinishInterrupted(projectPath string, taskNumber int, bus *notify.Bus) Task
 		if ic, _ := config.LoadIntegrations(); ic != nil && ic.GitHub.AutoPRApplies(proj.ProjectID) &&
 			gitRun(projectPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+ws.Branch) == nil {
 			config.ProjectLogf(proj.ProjectID, "[recovery] Task #%04d: branch %s was already pushed — left as it is", taskNumber, ws.Branch)
+			settleLostVerification(projectPath, t, ws)
 			return TaskDoneResult{Outcome: TaskDoneOK}
 		}
 	}
 	return HandleTaskDone(projectPath, taskNumber, ws.Path, bus)
+}
+
+// settleLostVerification records how a verification ended whose daemon went
+// away after acting on the result and before saving it.
+func settleLostVerification(projectPath string, t *models.Task, ws config.Workspace) {
+	if t.VerifyState != models.VerifyChecking {
+		return
+	}
+	merged, _ := gitOutputErr(projectPath, "log", "-1", "--format=%H", "--fixed-strings", "--grep", "Merge "+ws.Branch)
+	switch {
+	case branchExists(projectPath, ws.Branch): // published by auto-PR
+		t.VerifyState = models.VerifyPassed
+	case merged != "":
+		t.VerifyState = models.VerifyPassed
+		t.FinishState, t.FinishedWith = models.FinishStateFinished, models.FinishMerge
+	default:
+		t.VerifyState, t.FinishState = "", models.FinishStatePending
+		t.FinishError = "the branch " + ws.Branch + " is gone"
+	}
+	_ = config.SaveTask(projectPath, t)
 }
 
 // ReportInterruptedFinish raises the same notification a live run does when

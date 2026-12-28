@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { getDaemonClient } from '../lib/grpc-client'
 import { supportsSessions } from '../lib/api-level'
+import { supportsChecks } from '../lib/checks'
 
 // v11 — what the connected daemon can serve. `apiLevel` is read from
 // DaemonService.GetStatus once connected (and again on every reconnect, since
@@ -35,6 +36,11 @@ export const useDaemonStore = create<DaemonState>((set) => ({
 /** Non-reactive read for stores / event handlers. */
 export function sessionsSupported(): boolean {
   return supportsSessions(useDaemonStore.getState().apiLevel)
+}
+
+/** Reactive gate for components: true only against a v12+ daemon. */
+export function useChecksSupported(): boolean {
+  return useDaemonStore((s) => supportsChecks(s.apiLevel))
 }
 
 /** Reactive gate for components: true only against a v11+ daemon. */

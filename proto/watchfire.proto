@@ -44,6 +44,59 @@ message Project {
   ProjectIntegrations integrations = 19;        // v6 (#0091) per-project integration bindings
   int32 last_retrofit_task_number = 20;         // v10 Torch — definition-retrofit watermark (0 = never retrofitted)
   ProjectWorkflow workflow = 21;                // v11 — finish action, branch/worktree naming, PR target. All-empty = v10 behaviour
+  ProjectChecks checks = 22;                    // v12 — what finished work must pass before it lands
+}
+
+// ProjectChecks (v12) is what a project requires of finished work. All-empty
+// = nothing is checked, as in v11.
+message ProjectChecks {
+  repeated Check checks = 1;                    // Commands that must succeed, run in the task's worktree
+  int32 timeout_minutes = 2;                    // Per check; 0 = 15
+  string reviewer = 3;                          // Agent that reviews the diff; "" = no review
+  string run_command = 4;                       // Starts the app, for trying work out
+}
+
+message Check {
+  string name = 1;
+  string command = 2;
+}
+
+// CheckSuggestion is read from the repository's build files, for the user to
+// confirm. Nothing is applied by itself.
+message CheckSuggestion {
+  ProjectChecks checks = 1;
+  string setup_command = 2;                     // Installs dependencies in a new worktree
+}
+
+// VerifyResult is a task's latest verification.
+message VerifyResult {
+  string status = 1;                            // "" (never verified) | "running" | "passed" | "failed"
+  int32 attempt = 2;                            // 1 = first verification; +1 per fix
+  string base_commit = 3;
+  string commit = 4;
+  google.protobuf.Timestamp started_at = 5;
+  optional google.protobuf.Timestamp finished_at = 6;
+  repeated string conflicts = 7;                // Files conflicting with the target branch
+  repeated CheckResult checks = 8;
+  ReviewResult review = 9;
+  string summary = 10;                          // Why it failed, in one line
+}
+
+message CheckResult {
+  string name = 1;
+  string command = 2;
+  string status = 3;                            // "running" | "passed" | "failed" | "timed_out"
+  int32 exit_code = 4;
+  int64 duration_ms = 5;
+  string output = 6;                            // End of the combined output
+}
+
+message ReviewResult {
+  string agent = 1;
+  string status = 2;                            // "running" | "passed" | "failed"; "" when error is set
+  string text = 3;
+  string error = 4;                             // Why there was no verdict; the work was not held back for it
+  int64 duration_ms = 5;
 }
 
 // ProjectWorkflow (v11) groups the optional settings that control where a
@@ -136,6 +189,8 @@ message UpdateProjectRequest {
   ProjectNotifications notifications = 15;
   // v11 — when non-nil, replaces the project's whole workflow block.
   ProjectWorkflow workflow = 16;
+  // v12 — when non-nil, replaces the project's whole checks block.
+  ProjectChecks checks = 17;
 }
 
 message ReorderProjectsRequest {
@@ -196,6 +251,10 @@ message Task {
   int32 follow_up_of = 33;                      // Task whose PR this session follows up on (0 = none)
   int32 pr_number = 34;                         // Parsed from pr_url (0 = none)
   bool pr_needs_attention = 35;                 // Open PR with failing checks or changes requested
+  // v12 — dependencies and verification.
+  repeated int32 depends_on = 36;               // Tasks whose work must land before this one starts
+  string verify_state = 37;                     // "" | "checking" | "fixing" | "passed" | "failed" | "overridden"
+  int32 verify_attempts = 38;                   // Fix attempts used
 }
 
 // TaskSource records where an imported task came from.
@@ -252,6 +311,7 @@ message CreateTaskRequest {
   optional int32 position = 7;                  // Position in list
   optional string agent = 8;                    // Backend name override; empty = use project default
   optional string finish = 9;                   // v11 — finish action override
+  repeated int32 depends_on = 10;               // v12 — tasks whose work must land first
 }
 
 message UpdateTaskRequest {
@@ -267,6 +327,11 @@ message UpdateTaskRequest {
   optional int32 position = 10;
   optional string agent = 11;                   // Backend name override; empty = use project default
   optional string finish = 12;                  // v11 — finish action override ("" clears it)
+  TaskNumbers depends_on = 13;                  // v12 — replaces the list; empty clears it
+}
+
+message TaskNumbers {
+  repeated int32 numbers = 1;
 }
 
 message BulkUpdateStatusRequest {
@@ -729,6 +794,7 @@ service ProjectService {
   rpc DeleteProject(ProjectId) returns (google.protobuf.Empty);
   rpc GetGitInfo(ProjectId) returns (GitInfo);
   rpc ReorderProjects(ReorderProjectsRequest) returns (ProjectList);
+  rpc SuggestChecks(ProjectId) returns (CheckSuggestion);  // v12
 
   // v6 (#0091) — Danger-zone actions
   // RegenerateProjectId mints a new UUID for the project, rewrites
@@ -792,6 +858,10 @@ service TaskService {
   // v11 — GitHub issue import. Both shell out to the `gh` CLI.
   rpc ListGitHubIssues(ListGitHubIssuesRequest) returns (GitHubIssueList);
   rpc ImportGitHubIssues(ImportGitHubIssuesRequest) returns (ImportGitHubIssuesResponse);
+  // v12 — the task's latest verification; empty status when there is none.
+  rpc GetVerifyResult(TaskId) returns (VerifyResult);
+  // StopVerification ends running checks; the work waits for the user.
+  rpc StopVerification(TaskId) returns (Task);
 }
 
 // DaemonService handles daemon status and lifecycle

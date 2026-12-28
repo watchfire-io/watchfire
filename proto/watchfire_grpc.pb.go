@@ -27,6 +27,7 @@ const (
 	ProjectService_DeleteProject_FullMethodName                 = "/watchfire.ProjectService/DeleteProject"
 	ProjectService_GetGitInfo_FullMethodName                    = "/watchfire.ProjectService/GetGitInfo"
 	ProjectService_ReorderProjects_FullMethodName               = "/watchfire.ProjectService/ReorderProjects"
+	ProjectService_SuggestChecks_FullMethodName                 = "/watchfire.ProjectService/SuggestChecks"
 	ProjectService_RegenerateProjectId_FullMethodName           = "/watchfire.ProjectService/RegenerateProjectId"
 	ProjectService_ResetTaskNumbering_FullMethodName            = "/watchfire.ProjectService/ResetTaskNumbering"
 	ProjectService_UnregisterProject_FullMethodName             = "/watchfire.ProjectService/UnregisterProject"
@@ -47,6 +48,7 @@ type ProjectServiceClient interface {
 	DeleteProject(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	GetGitInfo(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*GitInfo, error)
 	ReorderProjects(ctx context.Context, in *ReorderProjectsRequest, opts ...grpc.CallOption) (*ProjectList, error)
+	SuggestChecks(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*CheckSuggestion, error)
 	// v6 (#0091) — Danger-zone actions
 	// RegenerateProjectId mints a new UUID for the project, rewrites
 	// project.yaml + the global projects.yaml entry, and logs the prior ID
@@ -149,6 +151,16 @@ func (c *projectServiceClient) ReorderProjects(ctx context.Context, in *ReorderP
 	return out, nil
 }
 
+func (c *projectServiceClient) SuggestChecks(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*CheckSuggestion, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckSuggestion)
+	err := c.cc.Invoke(ctx, ProjectService_SuggestChecks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *projectServiceClient) RegenerateProjectId(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*Project, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Project)
@@ -212,6 +224,7 @@ type ProjectServiceServer interface {
 	DeleteProject(context.Context, *ProjectId) (*emptypb.Empty, error)
 	GetGitInfo(context.Context, *ProjectId) (*GitInfo, error)
 	ReorderProjects(context.Context, *ReorderProjectsRequest) (*ProjectList, error)
+	SuggestChecks(context.Context, *ProjectId) (*CheckSuggestion, error)
 	// v6 (#0091) — Danger-zone actions
 	// RegenerateProjectId mints a new UUID for the project, rewrites
 	// project.yaml + the global projects.yaml entry, and logs the prior ID
@@ -264,6 +277,9 @@ func (UnimplementedProjectServiceServer) GetGitInfo(context.Context, *ProjectId)
 }
 func (UnimplementedProjectServiceServer) ReorderProjects(context.Context, *ReorderProjectsRequest) (*ProjectList, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReorderProjects not implemented")
+}
+func (UnimplementedProjectServiceServer) SuggestChecks(context.Context, *ProjectId) (*CheckSuggestion, error) {
+	return nil, status.Error(codes.Unimplemented, "method SuggestChecks not implemented")
 }
 func (UnimplementedProjectServiceServer) RegenerateProjectId(context.Context, *ProjectId) (*Project, error) {
 	return nil, status.Error(codes.Unimplemented, "method RegenerateProjectId not implemented")
@@ -427,6 +443,24 @@ func _ProjectService_ReorderProjects_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProjectService_SuggestChecks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProjectId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).SuggestChecks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_SuggestChecks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).SuggestChecks(ctx, req.(*ProjectId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ProjectService_RegenerateProjectId_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ProjectId)
 	if err := dec(in); err != nil {
@@ -553,6 +587,10 @@ var ProjectService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ProjectService_ReorderProjects_Handler,
 		},
 		{
+			MethodName: "SuggestChecks",
+			Handler:    _ProjectService_SuggestChecks_Handler,
+		},
+		{
 			MethodName: "RegenerateProjectId",
 			Handler:    _ProjectService_RegenerateProjectId_Handler,
 		},
@@ -595,6 +633,8 @@ const (
 	TaskService_ArchiveRetrofitTasks_FullMethodName = "/watchfire.TaskService/ArchiveRetrofitTasks"
 	TaskService_ListGitHubIssues_FullMethodName     = "/watchfire.TaskService/ListGitHubIssues"
 	TaskService_ImportGitHubIssues_FullMethodName   = "/watchfire.TaskService/ImportGitHubIssues"
+	TaskService_GetVerifyResult_FullMethodName      = "/watchfire.TaskService/GetVerifyResult"
+	TaskService_StopVerification_FullMethodName     = "/watchfire.TaskService/StopVerification"
 )
 
 // TaskServiceClient is the client API for TaskService service.
@@ -626,6 +666,10 @@ type TaskServiceClient interface {
 	// v11 — GitHub issue import. Both shell out to the `gh` CLI.
 	ListGitHubIssues(ctx context.Context, in *ListGitHubIssuesRequest, opts ...grpc.CallOption) (*GitHubIssueList, error)
 	ImportGitHubIssues(ctx context.Context, in *ImportGitHubIssuesRequest, opts ...grpc.CallOption) (*ImportGitHubIssuesResponse, error)
+	// v12 — the task's latest verification; empty status when there is none.
+	GetVerifyResult(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*VerifyResult, error)
+	// StopVerification ends running checks; the work waits for the user.
+	StopVerification(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Task, error)
 }
 
 type taskServiceClient struct {
@@ -806,6 +850,26 @@ func (c *taskServiceClient) ImportGitHubIssues(ctx context.Context, in *ImportGi
 	return out, nil
 }
 
+func (c *taskServiceClient) GetVerifyResult(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*VerifyResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyResult)
+	err := c.cc.Invoke(ctx, TaskService_GetVerifyResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) StopVerification(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Task, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Task)
+	err := c.cc.Invoke(ctx, TaskService_StopVerification_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TaskServiceServer is the server API for TaskService service.
 // All implementations must embed UnimplementedTaskServiceServer
 // for forward compatibility.
@@ -835,6 +899,10 @@ type TaskServiceServer interface {
 	// v11 — GitHub issue import. Both shell out to the `gh` CLI.
 	ListGitHubIssues(context.Context, *ListGitHubIssuesRequest) (*GitHubIssueList, error)
 	ImportGitHubIssues(context.Context, *ImportGitHubIssuesRequest) (*ImportGitHubIssuesResponse, error)
+	// v12 — the task's latest verification; empty status when there is none.
+	GetVerifyResult(context.Context, *TaskId) (*VerifyResult, error)
+	// StopVerification ends running checks; the work waits for the user.
+	StopVerification(context.Context, *TaskId) (*Task, error)
 	mustEmbedUnimplementedTaskServiceServer()
 }
 
@@ -895,6 +963,12 @@ func (UnimplementedTaskServiceServer) ListGitHubIssues(context.Context, *ListGit
 }
 func (UnimplementedTaskServiceServer) ImportGitHubIssues(context.Context, *ImportGitHubIssuesRequest) (*ImportGitHubIssuesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ImportGitHubIssues not implemented")
+}
+func (UnimplementedTaskServiceServer) GetVerifyResult(context.Context, *TaskId) (*VerifyResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetVerifyResult not implemented")
+}
+func (UnimplementedTaskServiceServer) StopVerification(context.Context, *TaskId) (*Task, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopVerification not implemented")
 }
 func (UnimplementedTaskServiceServer) mustEmbedUnimplementedTaskServiceServer() {}
 func (UnimplementedTaskServiceServer) testEmbeddedByValue()                     {}
@@ -1223,6 +1297,42 @@ func _TaskService_ImportGitHubIssues_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_GetVerifyResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).GetVerifyResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_GetVerifyResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).GetVerifyResult(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_StopVerification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).StopVerification(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_StopVerification_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).StopVerification(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TaskService_ServiceDesc is the grpc.ServiceDesc for TaskService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1297,6 +1407,14 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ImportGitHubIssues",
 			Handler:    _TaskService_ImportGitHubIssues_Handler,
+		},
+		{
+			MethodName: "GetVerifyResult",
+			Handler:    _TaskService_GetVerifyResult_Handler,
+		},
+		{
+			MethodName: "StopVerification",
+			Handler:    _TaskService_StopVerification_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -902,6 +902,11 @@ func (s *Server) handleTaskChanged(event watcher.Event) {
 	// the event processing loop — StopAgent can take up to 5+ seconds.
 	config.ProjectLogf(event.ProjectID, "Task #%04d marked done — stopping agent", event.TaskNumber)
 	go func() {
+		// Checks may have sent the task back already; the agent repairing it
+		// is not the one that was done.
+		if now, err := config.LoadTask(projectPath, event.TaskNumber); err == nil && now != nil && now.Status != models.TaskStatusDone {
+			return
+		}
 		if err := s.agentManager.StopAgentForTask(event.ProjectID, event.TaskNumber); err != nil {
 			config.ProjectLogf(event.ProjectID, "[task-watch] Stop skipped for task #%04d: %v", event.TaskNumber, err)
 		}

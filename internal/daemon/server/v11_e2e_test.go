@@ -37,10 +37,11 @@ const fakeAgentScript = `#!/bin/bash
 name=""
 prompt=""
 resume=""
+system=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) name="$2"; shift 2 ;;
-    --append-system-prompt) shift 2 ;;
+    --append-system-prompt) system="$2"; shift 2 ;;
     --resume) resume="$2"; shift 2 ;;
     --*) shift ;;
     *) prompt="$1"; shift ;;
@@ -55,8 +56,14 @@ case "$name" in
     echo "from session: $prompt" > "session-$n.txt"
     git add -A && git commit -q -m "session $n work"
     echo "SESSION-READY"
+    [ -f "$log.session-exits" ] && exit 0
     while IFS= read -r line; do echo "GOT:$line"; echo "input $n $line" >> "$log"; done
     exec sleep 600
+    ;;
+  *:review:*)
+    echo "review $n" >> "$log"
+    . "$log.review"
+    exit 0
     ;;
   *:chat*)
     echo "CHAT-READY"
@@ -66,6 +73,8 @@ case "$name" in
     echo "start $n slot=$WATCHFIRE_SESSION_SLOT pwd=$PWD branch=$(git rev-parse --abbrev-ref HEAD)" >> "$log"
     sleep "${FAKE_AGENT_TASK_SECONDS:-2}"
     echo "task $n" >> "task-$n.txt"
+    # A test can add behaviour of its own; $n, $system and $prompt are set.
+    [ -f "$log.hook" ] && . "$log.hook"
     git add -A && git commit -q -m "task $n"
     echo "end $n" >> "$log"
     f="$WATCHFIRE_PROJECT_ROOT/.watchfire/tasks/$n.yaml"

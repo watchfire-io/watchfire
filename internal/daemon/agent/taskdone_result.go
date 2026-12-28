@@ -25,6 +25,15 @@ const (
 	// feature. No current code path produces it; defined so adding the
 	// behaviour later does not require another callback signature change.
 	TaskDoneCancelled
+
+	// TaskDoneFix — v12: the work did not pass verification. The task is
+	// ready again and its agent should be started once more on the same
+	// branch.
+	TaskDoneFix
+
+	// TaskDoneInterrupted — v12: the daemon is shutting down in the middle
+	// of a verification. The task stays unfinished; the next daemon does it.
+	TaskDoneInterrupted
 )
 
 // TaskDoneResult is what the post-task-done callback returns to the agent

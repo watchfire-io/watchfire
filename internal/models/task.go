@@ -60,6 +60,12 @@ type Task struct {
 	PRReview    string     `yaml:"pr_review,omitempty"`     // "" | approved | changes_requested
 	PRCheckedAt *time.Time `yaml:"pr_checked_at,omitempty"` // Last successful refresh
 	FollowUpOf  int        `yaml:"follow_up_of,omitempty"`  // Task whose PR this session follows up on
+
+	// v12 — dependencies and verification (see models/checks.go). The verify
+	// fields belong to the daemon.
+	DependsOn      []int  `yaml:"depends_on,omitempty"`      // Tasks whose work must land before this one starts
+	VerifyState    string `yaml:"verify_state,omitempty"`    // "" | checking | fixing | passed | failed | overridden
+	VerifyAttempts int    `yaml:"verify_attempts,omitempty"` // Fix attempts used
 }
 
 // PR states that end tracking.
@@ -144,6 +150,9 @@ func (t *Task) Delete() {
 func (t *Task) Restore() {
 	t.DeletedAt = nil
 	t.RetrofitArchived = false
+	if t.VerifyState == VerifyChecking { // cancelled by the deletion
+		t.VerifyState, t.FinishState = "", FinishStatePending
+	}
 	t.UpdatedAt = time.Now().UTC()
 }
 
@@ -178,6 +187,22 @@ func (t *Task) Reopen() {
 	t.FinishState = ""
 	t.FinishedWith = ""
 	t.FinishError = ""
+	// A parked task that is tried again starts from what went wrong, with a
+	// fresh set of attempts.
+	if t.VerifyState == VerifyFailed {
+		t.VerifyState = VerifyFixing
+	} else {
+		t.VerifyState = ""
+	}
+	t.VerifyAttempts = 0
+}
+
+// Landed reports whether tasks that depend on this one can start: it is done,
+// not reported as failed, and not waiting for the user.
+func (t *Task) Landed() bool {
+	return t.Status == TaskStatusDone && (t.Success == nil || *t.Success) &&
+		t.MergeFailureReason == "" && t.FinishState != FinishStatePending &&
+		t.VerifyState != VerifyChecking && t.VerifyState != VerifyFixing && t.VerifyState != VerifyFailed
 }
 
 // Start marks the task as started by an agent.

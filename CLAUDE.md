@@ -64,6 +64,18 @@ Actions (v11)". Invariants for anyone touching this code:
 - New task and project YAML fields must be `omitempty` so v10 files
   round-trip byte-for-byte.
 
+## Verified merge (v12)
+
+See `architecture.md` → "Verified Merge (v12)".
+
+- **No checks and no reviewer means v11 behaviour, exactly.** Everything new
+  sits behind `gateFor` in `internal/daemon/agent/verify.go`.
+- **Only the tested commit lands.** If the target moved, verify again. Never
+  `reset --hard` the user's checkout in new code.
+- **Checks run for minutes: never hold `lockProject` or `m.mu` around them**,
+  and reload the task afterwards — the user may have changed it.
+- A failed check never halts a run: fix, then park, then go on.
+
 ## Daemon access and recovery (v12)
 
 - **Dial the daemon through `internal/daemonclient`.** It listens on

@@ -14,6 +14,7 @@ import (
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent"
+	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
 	"github.com/watchfire-io/watchfire/internal/models"
 )
 
@@ -90,6 +91,25 @@ func applyWorkflow(p *models.Project, w *Workflow) error {
 	return nil
 }
 
+// applyChecks validates c, copies it onto p and records it as the user's
+// choice, which an agent editing project.yaml cannot do (see RestoreChecks).
+func applyChecks(p *models.Project, c *models.ProjectChecks) error {
+	if c == nil {
+		return nil
+	}
+	checks, err := c.Normalize()
+	if err != nil {
+		return err
+	}
+	if checks.Reviewer != "" {
+		if _, ok := backend.Get(checks.Reviewer); !ok {
+			return fmt.Errorf("unknown reviewer %q: %w", checks.Reviewer, backend.ErrUnknownBackend)
+		}
+	}
+	p.ProjectChecks = checks
+	return config.ApproveChecks(p.ProjectID, checks)
+}
+
 // ProjectWithEntry pairs a loaded project with its index entry data (path, position).
 type ProjectWithEntry struct {
 	Project  *models.Project
@@ -116,6 +136,9 @@ type UpdateOptions struct {
 
 	// v11 — when non-nil, replaces the project's whole workflow block.
 	Workflow *Workflow
+
+	// v12 — when non-nil, replaces the project's whole checks block.
+	Checks *models.ProjectChecks
 
 	// v6 (#0091) — full per-project notifications block override. When
 	// non-nil, replaces the entire on-disk notifications struct (including
@@ -355,6 +378,9 @@ func (m *Manager) UpdateProject(opts UpdateOptions) (ProjectWithEntry, error) {
 		p.Status = *opts.Status
 	}
 	if err := applyWorkflow(p, opts.Workflow); err != nil {
+		return ProjectWithEntry{}, err
+	}
+	if err := applyChecks(p, opts.Checks); err != nil {
 		return ProjectWithEntry{}, err
 	}
 	if opts.SlackChannel != nil {

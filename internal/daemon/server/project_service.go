@@ -109,12 +109,24 @@ func (s *projectService) UpdateProject(_ context.Context, req *pb.UpdateProjectR
 	}
 
 	opts.Workflow = projectWorkflowFromProto(req.Workflow)
+	opts.Checks = projectChecksFromProto(req.Checks)
 
 	pwe, err := s.manager.UpdateProject(opts)
 	if err != nil {
 		return nil, err
 	}
 	return modelToProtoProject(pwe), nil
+}
+
+// SuggestChecks reads the repository's build files for commands the user may
+// want as checks.
+func (s *projectService) SuggestChecks(_ context.Context, req *pb.ProjectId) (*pb.CheckSuggestion, error) {
+	projectPath, err := getProjectPath(req.ProjectId)
+	if err != nil {
+		return nil, err
+	}
+	sg := config.SuggestChecks(projectPath)
+	return &pb.CheckSuggestion{Checks: projectChecksToProto(sg.Checks), SetupCommand: sg.SetupCommand}, nil
 }
 
 func (s *projectService) DeleteProject(_ context.Context, req *pb.ProjectId) (*emptypb.Empty, error) {

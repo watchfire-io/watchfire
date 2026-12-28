@@ -200,3 +200,18 @@ func reset() {
 	registry = map[string]Backend{}
 	registryMu.Unlock()
 }
+
+// OneShotArgs returns the extra arguments that make a backend's command
+// answer its initial prompt on stdout and exit, instead of opening its
+// interactive interface.
+func OneShotArgs(name string) []string {
+	switch name {
+	case "claude-code":
+		return []string{"--print"}
+	case "codex":
+		return []string{"exec"}
+	case "copilot":
+		return []string{"--silent"}
+	}
+	return nil // the others already do
+}

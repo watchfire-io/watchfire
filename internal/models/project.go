@@ -104,6 +104,9 @@ type Project struct {
 	WorktreeRoot   string `yaml:"worktree_root,omitempty"`   // Directory worktrees are created under; empty = <project>/.watchfire/worktrees
 	SetupCommand   string `yaml:"setup_command,omitempty"`   // Shell command run once in each new worktree before the agent starts
 	MaxParallel    int    `yaml:"max_parallel,omitempty"`    // Concurrent queue sessions for run-all; 0 or 1 = one at a time
+
+	// v12 — what finished work must pass before it is merged or published.
+	ProjectChecks `yaml:",inline"`
 }
 
 // ProjectEntry represents an entry in the global projects.yaml index.

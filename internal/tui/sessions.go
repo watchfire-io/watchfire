@@ -241,6 +241,14 @@ func taskMetaBadges(t *pb.Task) string {
 	if n := t.GetSource().GetNumber(); n > 0 {
 		parts = append(parts, lipgloss.NewStyle().Foreground(colorDim).Render(fmt.Sprintf("gh#%d", n)))
 	}
+	switch t.VerifyState {
+	case "checking":
+		parts = append(parts, lipgloss.NewStyle().Foreground(colorCyan).Render("checking"))
+	case "fixing":
+		parts = append(parts, lipgloss.NewStyle().Foreground(colorYellow).Render("fixing"))
+	case "failed":
+		parts = append(parts, lipgloss.NewStyle().Foreground(colorRed).Render("checks failed"))
+	}
 	if t.FinishState == "pending" {
 		parts = append(parts, lipgloss.NewStyle().Foreground(colorYellow).Render("needs finish"))
 	}

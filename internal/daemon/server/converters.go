@@ -34,7 +34,52 @@ func modelToProtoProject(pwe project.ProjectWithEntry) *pb.Project {
 		Notifications:          projectNotificationsToProto(p.Notifications),
 		Integrations:           projectIntegrationsToProto(p),
 		Workflow:               projectWorkflowToProto(p),
+		Checks:                 projectChecksToProto(p.ProjectChecks),
 	}
+}
+
+func projectChecksToProto(c models.ProjectChecks) *pb.ProjectChecks {
+	out := &pb.ProjectChecks{TimeoutMinutes: int32(c.CheckTimeout), Reviewer: c.Reviewer, RunCommand: c.RunCommand}
+	for _, ch := range c.Checks {
+		out.Checks = append(out.Checks, &pb.Check{Name: ch.Name, Command: ch.Command})
+	}
+	return out
+}
+
+// projectChecksFromProto converts the wire block; nil stays nil ("leave the
+// checks alone").
+func projectChecksFromProto(c *pb.ProjectChecks) *models.ProjectChecks {
+	if c == nil {
+		return nil
+	}
+	out := &models.ProjectChecks{CheckTimeout: int(c.TimeoutMinutes), Reviewer: c.Reviewer, RunCommand: c.RunCommand}
+	for _, ch := range c.Checks {
+		out.Checks = append(out.Checks, models.Check{Name: ch.GetName(), Command: ch.GetCommand()})
+	}
+	return out
+}
+
+func verifyResultToProto(r *models.VerifyResult) *pb.VerifyResult {
+	if r == nil {
+		return &pb.VerifyResult{}
+	}
+	out := &pb.VerifyResult{
+		Status: r.Status, Attempt: int32(r.Attempt), BaseCommit: r.BaseCommit, Commit: r.Commit,
+		StartedAt: timestamppb.New(r.StartedAt), Conflicts: r.Conflicts, Summary: r.Summary(),
+	}
+	if r.FinishedAt != nil {
+		out.FinishedAt = timestamppb.New(*r.FinishedAt)
+	}
+	for _, c := range r.Checks {
+		out.Checks = append(out.Checks, &pb.CheckResult{
+			Name: c.Name, Command: c.Command, Status: c.Status,
+			ExitCode: int32(c.ExitCode), DurationMs: c.DurationMs, Output: c.Output,
+		})
+	}
+	if v := r.Review; v != nil {
+		out.Review = &pb.ReviewResult{Agent: v.Agent, Status: v.Status, Text: v.Text, Error: v.Error, DurationMs: v.DurationMs}
+	}
+	return out
 }
 
 // projectWorkflowToProto fans the v11 workflow settings into the wire block.
@@ -201,6 +246,11 @@ func modelToProtoTask(t *models.Task, projectID string) *pb.Task {
 	protoTask.PrReview = t.PRReview
 	protoTask.FollowUpOf = int32(t.FollowUpOf)
 	protoTask.PrNeedsAttention = t.PRNeedsAttention()
+	protoTask.VerifyState = t.VerifyState
+	protoTask.VerifyAttempts = int32(t.VerifyAttempts)
+	for _, n := range t.DependsOn {
+		protoTask.DependsOn = append(protoTask.DependsOn, int32(n))
+	}
 	if t.PRCheckedAt != nil {
 		protoTask.PrCheckedAt = timestamppb.New(*t.PRCheckedAt)
 	}

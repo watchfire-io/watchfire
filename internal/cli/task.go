@@ -383,7 +383,22 @@ func taskAnnotations(t *models.Task) string {
 	if t.Source != nil && t.Source.Number > 0 {
 		parts = append(parts, fmt.Sprintf("issue #%d", t.Source.Number))
 	}
+	if t.Status != models.TaskStatusDone && len(t.DependsOn) > 0 {
+		deps := make([]string, 0, len(t.DependsOn))
+		for _, n := range t.DependsOn {
+			deps = append(deps, fmt.Sprintf("#%04d", n))
+		}
+		parts = append(parts, "after "+strings.Join(deps, ", "))
+	}
+	switch t.VerifyState {
+	case models.VerifyChecking:
+		parts = append(parts, "checking")
+	case models.VerifyFixing:
+		parts = append(parts, fmt.Sprintf("fixing, attempt %d", t.VerifyAttempts))
+	}
 	switch {
+	case t.VerifyState == models.VerifyFailed:
+		parts = append(parts, "waits for you — "+t.FinishError)
 	case t.FinishState == models.FinishStatePending && t.FinishError != "":
 		parts = append(parts, "needs finish — "+t.FinishError)
 	case t.FinishState == models.FinishStatePending:

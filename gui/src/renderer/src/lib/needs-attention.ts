@@ -180,13 +180,14 @@ export function buildAttentionEntries(
     }
 
     for (const task of failed) {
+      const isCheckFailure = task.verifyState === 'failed'
       const isMergeFailure = task.success !== false && (task.mergeFailureReason ?? '') !== ''
       taskEntries.push({
         id: `task:${projectId}:${task.taskNumber}`,
         projectId,
         projectName,
         kind: isMergeFailure ? 'merge_failed' : 'task_failed',
-        label: isMergeFailure ? 'Merge failed' : 'Task failed',
+        label: isCheckFailure ? 'Checks failed' : isMergeFailure ? 'Merge failed' : 'Task failed',
         detail: task.title || `Task #${task.taskNumber}`,
         taskNumber: task.taskNumber,
         target: 'tasks'

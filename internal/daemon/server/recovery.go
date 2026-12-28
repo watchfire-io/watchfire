@@ -45,7 +45,7 @@ func (s *Server) journalHeartbeat(stop <-chan struct{}) {
 // slots are reserved before it returns; the work happens in the background so
 // that clients can connect meanwhile.
 func (s *Server) recoverRuns(previous *models.AgentState, next nextTaskFunc) {
-	if previous == nil || len(previous.Agents) == 0 {
+	if previous == nil {
 		return
 	}
 	index, err := config.LoadProjectsIndex()
@@ -66,6 +66,18 @@ func (s *Server) recoverRuns(previous *models.AgentState, next nextTaskFunc) {
 		// hand-started session keeps its worktree and waits for the user.
 		others = append(others, info)
 	}
+	for _, p := range index.Projects {
+		known := map[int]bool{}
+		for _, r := range runs {
+			if r.ProjectID == p.ProjectID {
+				known[r.TaskNumber] = true
+			}
+		}
+		agent.SettleInterruptedChecks(p.Path, known)
+	}
+	if len(previous.Agents) == 0 {
+		return
+	}
 	age := time.Since(previous.UpdatedAt)
 	s.agentManager.BeginRecovery(runs)
 
@@ -73,8 +85,17 @@ func (s *Server) recoverRuns(previous *models.AgentState, next nextTaskFunc) {
 		for _, info := range others {
 			agent.StopOrphan(info)
 		}
+		// One project's checks must not hold up the others.
+		byProject := map[string][]models.RunningAgentInfo{}
 		for _, info := range runs {
-			s.recoverRun(info, age, previous.Quit, next)
+			byProject[info.ProjectID] = append(byProject[info.ProjectID], info)
+		}
+		for _, list := range byProject {
+			go func() {
+				for _, info := range list {
+					s.recoverRun(info, age, previous.Quit, next)
+				}
+			}()
 		}
 	}()
 }
@@ -96,14 +117,20 @@ func (s *Server) recoverRun(info models.RunningAgentInfo, age time.Duration, qui
 			// Stamps completed_at and captures metrics, as a live run does.
 			s.handleTaskChanged(watcher.Event{ProjectID: info.ProjectID, TaskNumber: info.TaskNumber})
 			res := agent.FinishInterrupted(info.ProjectPath, info.TaskNumber, s.notifyBus)
-			if !res.ShouldContinueChain() {
+			switch {
+			case res.Outcome == agent.TaskDoneInterrupted:
+				return // stopped again; the journal still has the run
+			case res.Outcome == agent.TaskDoneFix:
+				info.Resumes = 0 // the task is ready again, with the reason in its prompt
+			case !res.ShouldContinueChain():
 				logf("Task #%04d could not be finished: %s", info.TaskNumber, res.Reason)
 				s.agentManager.ReportInterruptedFinish(info, res.Reason)
 				s.agentManager.EndRecovery(info)
 				return
+			default:
+				info.TaskFinished = true
+				info.Resumes = 0
 			}
-			info.TaskFinished = true
-			info.Resumes = 0
 			s.agentManager.UpdateRecovery(info)
 		}
 	}

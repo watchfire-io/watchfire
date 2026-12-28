@@ -531,6 +531,19 @@ func (s *sessionService) FinishSession(_ context.Context, req *pb.FinishSessionR
 		Set("origin", req.GetMeta().GetOrigin()).
 		Set("action", req.Action))
 
+	// v12 — work that has not been checked yet is checked first; the finish
+	// follows by itself when it passes.
+	agent.StopVerification(projectPath, int(req.TaskNumber))
+	if agent.NeedsVerification(projectPath, int(req.TaskNumber), req.Action) {
+		t, err := s.manager.VerifyThenFinish(projectPath, int(req.TaskNumber), req.Action, s.bus)
+		if err != nil {
+			return nil, err
+		}
+		pt := modelToProtoTask(t, req.ProjectId)
+		stampResolvedFinish(projectPath, pt)
+		return pt, nil
+	}
+
 	t, finishErr := agent.FinishTask(projectPath, int(req.TaskNumber), req.Action, s.bus)
 	if finishErr != nil {
 		return nil, finishErr

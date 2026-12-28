@@ -47,7 +47,7 @@ var runTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupRun, Name: "wait_for_task", Title: "Wait for task",
 		Idempotent:  true,
-		Description: "Block until a task reaches status \"done\" (polls the daemon every ~2s), then return its outcome: status, success, failure_reason, and seconds waited. This is the factory loop's synchronization point — call it right after run_task. On timeout (timeout_seconds, default 300, max 600) it returns the CURRENT state with timed_out: true plus live agent status; that is a normal result, not an error, and the run is still going — call wait_for_task again with the same arguments to keep waiting. Note \"done\" means the agent finished, not that it succeeded: always check the success flag.",
+		Description: "Block until a task reaches status \"done\" (polls the daemon every ~2s), then return its outcome: status, success, failure_reason, and seconds waited. This is the factory loop's synchronization point — call it right after run_task. On timeout (timeout_seconds, default 300, max 600) it returns the CURRENT state with timed_out: true plus live agent status; that is a normal result, not an error, and the run is still going — call wait_for_task again with the same arguments to keep waiting. Note \"done\" means the agent finished, not that it succeeded: always check the success flag. In a project with checks this also waits for them, including the agent's attempts to fix what fails.",
 	}, handleWaitForTask,
 		defaultProperty("timeout_seconds", "300"),
 		rangeProperty("timeout_seconds", 1, 600)),
@@ -99,6 +99,7 @@ type waitForTaskResult struct {
 	Success            *bool         `json:"success,omitempty"`
 	FailureReason      string        `json:"failure_reason,omitempty"`
 	MergeFailureReason string        `json:"merge_failure_reason,omitempty"`
+	VerifyState        string        `json:"verify_state,omitempty"`
 	TimedOut           bool          `json:"timed_out,omitempty"`
 	WaitedSeconds      int64         `json:"waited_seconds"`
 	Agent              *agentSummary `json:"agent,omitempty"`
@@ -238,6 +239,7 @@ func waitForTask(ctx context.Context, s *server, projectID string, taskNumber in
 	start := time.Now()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
+	settled := s.settledWhen(ctx, projectID)
 
 	for {
 		t, err := s.tasks.GetTask(ctx, &pb.TaskId{ProjectId: projectID, TaskNumber: taskNumber})
@@ -257,7 +259,8 @@ func waitForTask(ctx context.Context, s *server, projectID string, taskNumber in
 		if t.MergeFailureReason != nil {
 			res.MergeFailureReason = *t.MergeFailureReason
 		}
-		if t.Status == "done" {
+		res.VerifyState = t.VerifyState
+		if settled(t) {
 			return res, nil
 		}
 
@@ -274,6 +277,32 @@ func waitForTask(ctx context.Context, s *server, projectID string, taskNumber in
 			return res, nil
 		case <-poll.C:
 		}
+	}
+}
+
+// checksStartGrace is how long after "done" the daemon may take to stop the
+// agent and start the project's checks.
+const checksStartGrace = 15 * time.Second
+
+// settledWhen returns the test for "nothing more happens to this task by
+// itself". In a project with checks that is later than the agent's "done":
+// the checks follow, and may send the task back to be fixed.
+func (s *server) settledWhen(ctx context.Context, projectID string) func(*pb.Task) bool {
+	checked := false
+	if p, err := s.projects.GetProject(ctx, &pb.ProjectId{ProjectId: projectID}); err == nil {
+		checked = len(p.GetChecks().GetChecks()) > 0 || p.GetChecks().GetReviewer() != ""
+	}
+	return func(t *pb.Task) bool {
+		if t.Status != "done" || t.VerifyState == "checking" {
+			return false
+		}
+		if !checked || t.VerifyState == "passed" || t.VerifyState == "failed" || t.VerifyState == "overridden" || t.FinishState != "" {
+			return true
+		}
+		// Done, but the checks have not started. They may not apply to this
+		// task, so do not wait for them forever.
+		// The daemon stamps completed_at when it notices the agent's "done".
+		return t.CompletedAt != nil && t.UpdatedAt != nil && time.Since(t.UpdatedAt.AsTime()) > checksStartGrace
 	}
 }
 

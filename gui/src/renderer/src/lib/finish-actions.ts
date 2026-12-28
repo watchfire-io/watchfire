@@ -76,7 +76,8 @@ export function waitingFinishText(finishAction: string | undefined | null): stri
 }
 
 /** Past-tense confirmation shown after FinishSession succeeds. */
-export function finishedText(action: string, hasPrUrl: boolean): string {
+export function finishedText(action: string, hasPrUrl: boolean, checking = false): string {
+  if (checking) return `Checking the work first — then: ${finishActionLabel(action)}`
   switch (action) {
     case 'pr':
       return hasPrUrl ? 'Pull request opened' : 'Branch pushed for a pull request'
@@ -96,9 +97,9 @@ export function finishedText(action: string, hasPrUrl: boolean): string {
 }
 
 /** Toast text after a successful finish; carries the PR link when there is one. */
-export function finishedToastText(taskLabel: string, action: string, prUrl: string | undefined | null): string {
+export function finishedToastText(taskLabel: string, action: string, prUrl: string | undefined | null, checking = false): string {
   const url = (prUrl ?? '').trim()
-  const base = `${taskLabel} · ${finishedText(action, url !== '')}`
+  const base = `${taskLabel} · ${finishedText(action, url !== '', checking)}`
   return url !== '' ? `${base}: ${url}` : base
 }
 

@@ -69,6 +69,12 @@ func runFinishAction(fns taskDoneFns, proj *models.Project, t *models.Task, proj
 		t.FinishedWith = action
 		t.FinishError = ""
 		t.MergeFailureReason = ""
+		if t.VerifyState == models.VerifyFailed && action != models.FinishDiscard {
+			// Parked by verification and taken as it is: that is the user
+			// accepting the work.
+			accepted := true
+			t.VerifyState, t.Success, t.FailureReason = models.VerifyOverridden, &accepted, ""
+		}
 		save()
 	}
 	keepPending := func(reason string) (TaskDoneResult, error) {

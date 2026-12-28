@@ -9,7 +9,8 @@ import { useToast } from '../../components/ui/Toast'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useAppStore } from '../../stores/app-store'
 import { useAgentStore } from '../../stores/agent-store'
-import { useSessionsSupported } from '../../stores/daemon-store'
+import { ChecksSettings } from '../../components/checks/ChecksSettings'
+import { useChecksSupported, useSessionsSupported } from '../../stores/daemon-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { projectSandboxChoice, projectSandboxOptions } from '../../lib/sandbox'
 import { daemonErrorText, workflowFinishOptions } from '../../lib/finish-actions'
@@ -58,6 +59,7 @@ export function SettingsTab({ projectId, project }: Props) {
   // v11 — workflow block. Kept as one local object because an update
   // REPLACES the project's whole block: every save sends all of it.
   const sessionsSupported = useSessionsSupported()
+  const checksSupported = useChecksSupported()
   const [workflow, setWorkflow] = useState<WorkflowFields>(() => workflowFields(project.workflow))
   const workflowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // What the server block looked like when the form last synced from it (or
@@ -314,6 +316,10 @@ export function SettingsTab({ projectId, project }: Props) {
           description="Suppress task-failed and run-complete notifications globally for this project"
         />
       </div>
+
+      {checksSupported && (
+        <ChecksSettings key={projectId} projectId={projectId} project={project} agentOptions={agentOptions} />
+      )}
 
       {/* v11 — Workflow. Hidden against a pre-v11 daemon. */}
       {sessionsSupported && (
