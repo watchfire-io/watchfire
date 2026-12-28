@@ -10,6 +10,9 @@ type DaemonInfo struct {
 	Port      int       `yaml:"port"`
 	PID       int       `yaml:"pid"`
 	StartedAt time.Time `yaml:"started_at"`
+	// Token (v12) is the bearer token every RPC must carry. New for each
+	// daemon start; empty when the running daemon predates v12.
+	Token string `yaml:"token,omitempty"`
 }
 
 // NewDaemonInfo creates a new daemon info with current values.

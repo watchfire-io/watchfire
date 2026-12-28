@@ -7,12 +7,11 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/watchfire-io/watchfire/internal/buildinfo"
 	"github.com/watchfire-io/watchfire/internal/config"
+	"github.com/watchfire-io/watchfire/internal/daemonclient"
 	"github.com/watchfire-io/watchfire/internal/tui"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
@@ -60,8 +59,7 @@ func checkAndWarnUpdate() {
 		return
 	}
 
-	addr := fmt.Sprintf("%s:%d", info.Host, info.Port)
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := daemonclient.Dial(info)
 	if err != nil {
 		return
 	}

@@ -4,9 +4,9 @@ import (
 	"fmt"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/watchfire-io/watchfire/internal/config"
+	"github.com/watchfire-io/watchfire/internal/daemonclient"
 )
 
 // ConnectDaemon establishes a gRPC connection to the running daemon.
@@ -21,8 +21,7 @@ func ConnectDaemon() (*grpc.ClientConn, error) {
 		return nil, fmt.Errorf("daemon not running")
 	}
 
-	addr := fmt.Sprintf("%s:%d", info.Host, info.Port)
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := daemonclient.Dial(info)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to daemon: %w", err)
 	}

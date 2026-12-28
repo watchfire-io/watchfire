@@ -27,6 +27,7 @@ func LoadDaemonInfo() (*models.DaemonInfo, error) {
 }
 
 // SaveDaemonInfo saves the daemon connection info to ~/.watchfire/daemon.yaml.
+// The file carries the access token, so only the owner may read it.
 func SaveDaemonInfo(info *models.DaemonInfo) error {
 	if err := EnsureGlobalDir(); err != nil {
 		return err
@@ -36,7 +37,7 @@ func SaveDaemonInfo(info *models.DaemonInfo) error {
 	if err != nil {
 		return err
 	}
-	return SaveYAML(path, info)
+	return SaveYAMLPrivate(path, info)
 }
 
 // RemoveDaemonInfo removes the daemon.yaml file.

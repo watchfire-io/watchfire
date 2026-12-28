@@ -71,12 +71,14 @@ type Server struct {
 	telegramPairing *telegram.Pairing
 	integrationsSvc *integrationsService
 	updateState     UpdateState
+	token           string // bearer token every RPC must carry (see auth.go)
 }
 
-// New creates a new server listening on the specified port.
+// New creates a new server listening on the specified port of the loopback
+// interface. Other machines cannot reach it.
 // Pass port 0 for dynamic allocation.
 func New(port int) (*Server, error) {
-	listener, err := (&net.ListenConfig{}).Listen(context.TODO(), "tcp", fmt.Sprintf(":%d", port))
+	listener, err := (&net.ListenConfig{}).Listen(context.TODO(), "tcp", fmt.Sprintf("%s:%d", loopbackHost, port))
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen: %w", err)
 	}
@@ -84,7 +86,12 @@ func New(port int) (*Server, error) {
 	// Get actual port if dynamically allocated
 	actualPort := listener.Addr().(*net.TCPAddr).Port
 
-	grpcServer := grpc.NewServer()
+	token, err := newAccessToken()
+	if err != nil {
+		_ = listener.Close()
+		return nil, fmt.Errorf("failed to create access token: %w", err)
+	}
+	grpcServer := grpc.NewServer(authServerOptions(token)...)
 
 	// Initialize analytics
 	if installID, loadErr := config.LoadInstallationID(); loadErr == nil {
@@ -254,9 +261,7 @@ func New(port int) (*Server, error) {
 
 	// Wrap gRPC server with gRPC-Web for Electron GUI access
 	grpcWebWrapper := grpcweb.WrapServer(grpcServer,
-		grpcweb.WithOriginFunc(func(origin string) bool { return true }),
-		grpcweb.WithWebsockets(true),
-		grpcweb.WithWebsocketOriginFunc(func(req *http.Request) bool { return true }),
+		grpcweb.WithOriginFunc(allowedOrigin),
 	)
 
 	srv := &Server{
@@ -264,6 +269,7 @@ func New(port int) (*Server, error) {
 		grpcWebWrapper: grpcWebWrapper,
 		listener:       listener,
 		port:           actualPort,
+		token:          token,
 		projectManager: projectMgr,
 		taskManager:    taskMgr,
 		agentManager:   agentMgr,
@@ -337,6 +343,11 @@ func (s *Server) Port() int {
 	return s.port
 }
 
+// Token returns the access token clients must send with every call.
+func (s *Server) Token() string {
+	return s.token
+}
+
 // AgentManager returns the agent manager.
 func (s *Server) AgentManager() *agent.Manager {
 	return s.agentManager
@@ -349,7 +360,7 @@ func (s *Server) Serve() error {
 	// Handler that routes gRPC-Web requests to the wrapper,
 	// and native gRPC requests to the gRPC server directly.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.grpcWebWrapper.IsGrpcWebRequest(r) || s.grpcWebWrapper.IsGrpcWebSocketRequest(r) ||
+		if s.grpcWebWrapper.IsGrpcWebRequest(r) ||
 			s.grpcWebWrapper.IsAcceptableGrpcCorsRequest(r) {
 			s.grpcWebWrapper.ServeHTTP(w, r)
 			return
@@ -364,7 +375,7 @@ func (s *Server) Serve() error {
 	})
 
 	// h2c allows HTTP/2 cleartext (no TLS) — required for native gRPC
-	h2cHandler := h2c.NewHandler(handler, &http2.Server{})
+	h2cHandler := h2c.NewHandler(localOnly(handler), &http2.Server{})
 
 	s.httpServer = &http.Server{Handler: h2cHandler}
 	return s.httpServer.Serve(s.listener)

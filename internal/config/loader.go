@@ -28,6 +28,17 @@ func LoadYAML(path string, v interface{}) error {
 // struct and clobber project.yaml with `next_task_number: <N>` and zero
 // values for every other field.
 func SaveYAML(path string, v interface{}) error {
+	return saveYAMLMode(path, v, 0o644)
+}
+
+// SaveYAMLPrivate is SaveYAML for files that hold a secret: only the owner
+// can read the result. The mode is set before the rename, so the content is
+// never visible under a wider one.
+func SaveYAMLPrivate(path string, v interface{}) error {
+	return saveYAMLMode(path, v, 0o600)
+}
+
+func saveYAMLMode(path string, v interface{}, mode os.FileMode) error {
 	data, err := yaml.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("failed to marshal YAML: %w", err)
@@ -59,7 +70,7 @@ func SaveYAML(path string, v interface{}) error {
 		cleanup()
 		return fmt.Errorf("failed to close temp file %s: %w", tmpPath, err)
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	if err := os.Chmod(tmpPath, mode); err != nil {
 		cleanup()
 		return fmt.Errorf("failed to chmod temp file %s: %w", tmpPath, err)
 	}

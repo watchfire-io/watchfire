@@ -8,12 +8,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/watchfire-io/watchfire/internal/config"
+	"github.com/watchfire-io/watchfire/internal/daemonclient"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
@@ -24,8 +24,7 @@ func connectDaemonCmd() tea.Cmd {
 			return ErrorMsg{Err: fmt.Errorf("daemon not running")}
 		}
 
-		addr := fmt.Sprintf("%s:%d", info.Host, info.Port)
-		conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := daemonclient.Dial(info)
 		if err != nil {
 			return ErrorMsg{Err: fmt.Errorf("failed to connect to daemon: %w", err)}
 		}

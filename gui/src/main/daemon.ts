@@ -12,6 +12,8 @@ export interface DaemonInfo {
   port: number
   pid: number
   started_at: string
+  /** Bearer token for every RPC (v12+); absent from an older daemon. */
+  token?: string
 }
 
 const DAEMON_YAML = join(homedir(), '.watchfire', 'daemon.yaml')
@@ -152,7 +154,7 @@ function waitForPort(port: number, timeoutMs: number): Promise<boolean> {
         resolve(false)
         return
       }
-      const socket = createConnection({ host: 'localhost', port }, () => {
+      const socket = createConnection({ host: '127.0.0.1', port }, () => {
         socket.destroy()
         resolve(true)
       })

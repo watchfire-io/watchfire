@@ -1,5 +1,5 @@
 import { createGrpcWebTransport } from '@connectrpc/connect-web'
-import { createClient, type Client, type Transport } from '@connectrpc/connect'
+import { createClient, type Client, type Interceptor, type Transport } from '@connectrpc/connect'
 import {
   ProjectService,
   TaskService,
@@ -15,9 +15,19 @@ import {
 
 let transport: Transport | null = null
 
-export function initTransport(port: number, host = 'localhost'): void {
+// The daemon refuses calls without the token it wrote to daemon.yaml. A
+// pre-v12 daemon has none and expects none.
+function withToken(token: string): Interceptor {
+  return (next) => (req) => {
+    req.header.set('Authorization', `Bearer ${token}`)
+    return next(req)
+  }
+}
+
+export function initTransport(port: number, host = 'localhost', token?: string): void {
   transport = createGrpcWebTransport({
-    baseUrl: `http://${host}:${port}`
+    baseUrl: `http://${host}:${port}`,
+    interceptors: token ? [withToken(token)] : []
   })
 }
 

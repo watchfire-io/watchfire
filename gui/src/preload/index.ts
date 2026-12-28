@@ -5,6 +5,7 @@ export interface DaemonInfo {
   port: number
   pid: number
   started_at: string
+  token?: string
 }
 
 export interface CLIInstallStatus {

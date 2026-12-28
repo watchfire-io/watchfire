@@ -23,11 +23,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	gitpkg "github.com/watchfire-io/watchfire/internal/daemon/git"
+	"github.com/watchfire-io/watchfire/internal/daemonclient"
 	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
@@ -143,8 +143,9 @@ func newE2E(t *testing.T) *e2e {
 	go func() { _ = srv.Serve() }()
 	t.Cleanup(srv.Stop)
 
-	conn, err := grpc.NewClient(fmt.Sprintf("localhost:%d", srv.Port()),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	info := models.NewDaemonInfo("127.0.0.1", srv.Port(), os.Getpid())
+	info.Token = srv.Token()
+	conn, err := daemonclient.Dial(info)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
