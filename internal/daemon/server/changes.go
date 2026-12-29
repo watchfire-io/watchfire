@@ -79,7 +79,7 @@ func (s *changeSub) take() []*pb.Change {
 	return out
 }
 
-func (h *changeHub) subscribe() (*changeSub, func()) {
+func (h *changeHub) subscribe() (sub *changeSub, unsubscribe func()) {
 	s := &changeSub{pending: map[string]map[string]bool{}, wake: make(chan struct{}, 1)}
 	h.mu.Lock()
 	h.subs[s] = struct{}{}

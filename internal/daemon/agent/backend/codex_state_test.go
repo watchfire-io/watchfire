@@ -27,8 +27,8 @@ func TestCodexResumeRoundTrip(t *testing.T) {
 	if err != nil || id != "01a2c1e6-5175-7143-b131-103336deb070" || dir != "/work/repo" {
 		t.Fatalf("ResumeInfo = %q %q %v", id, dir, err)
 	}
-	if err := c.InstallResume("p:session", id, stored); err != nil {
-		t.Fatal(err)
+	if stepErr := c.InstallResume("p:session", id, stored); stepErr != nil {
+		t.Fatal(stepErr)
 	}
 	found, err := c.LocateTranscript("/work/repo", time.Now(), "p:session")
 	if err != nil || !strings.HasSuffix(found, "sessions/2026/12/29/rollout-2026-12-29T13-03-46-"+id+".jsonl") {
@@ -36,8 +36,8 @@ func TestCodexResumeRoundTrip(t *testing.T) {
 	}
 	// A helper agent's newer file is not the session's.
 	helper := filepath.Join(filepath.Dir(found), "rollout-2026-12-29T14-00-00-x.jsonl")
-	if err := os.WriteFile(helper, []byte(`{"type":"session_meta","payload":{"id":"x","source":{"subagent":"review"}}}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if stepErr := os.WriteFile(helper, []byte(`{"type":"session_meta","payload":{"id":"x","source":{"subagent":"review"}}}`+"\n"), 0o600); stepErr != nil {
+		t.Fatal(stepErr)
 	}
 	if again, _ := c.LocateTranscript("/work/repo", time.Now(), "p:session"); again != found {
 		t.Errorf("picked the helper's file %q", again)

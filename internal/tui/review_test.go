@@ -112,7 +112,7 @@ func TestReviewAsksBeforeUndoing(t *testing.T) {
 }
 
 func TestReviewAndInboxFitTheScreen(t *testing.T) {
-	var items []*pb.InboxItem
+	items := make([]*pb.InboxItem, 0, 30)
 	for i := range 30 {
 		items = append(items, &pb.InboxItem{Kind: "review", ProjectName: "p", ProjectId: "p",
 			Title: strings.Repeat("long ", 40), Task: &pb.Task{TaskNumber: int32(i + 1)}})

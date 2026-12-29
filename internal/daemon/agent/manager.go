@@ -1155,9 +1155,10 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 		if nextOpts != nil {
 			// Restart protection: if the same task is returned again, track consecutive restarts.
 			// After maxTaskRestarts, stop chaining and transition to chat mode.
-			if nextOpts.TaskNumber == prevTaskNumber && rateResume {
+			switch {
+			case nextOpts.TaskNumber == prevTaskNumber && rateResume:
 				config.ProjectLogf(projectID, "[chain] Task #%04d continues after a usage limit", prevTaskNumber)
-			} else if nextOpts.TaskNumber == prevTaskNumber && prevTaskNumber > 0 {
+			case nextOpts.TaskNumber == prevTaskNumber && prevTaskNumber > 0:
 				m.mu.Lock()
 				m.taskRestarts[key]++
 				count := m.taskRestarts[key]
@@ -1196,7 +1197,7 @@ func (m *Manager) monitorProcess(key string, proc *Process) {
 					return
 				}
 				config.ProjectLogf(projectID, "[chain] Task #%04d restart %d/%d", prevTaskNumber, count, maxTaskRestarts)
-			} else {
+			default:
 				// Different task — reset counter (successful progression)
 				m.mu.Lock()
 				m.taskRestarts[key] = 0

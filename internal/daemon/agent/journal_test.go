@@ -146,8 +146,8 @@ func TestStopAllWaitsForTheMergeAndJournalsIt(t *testing.T) {
 		_ = config.SaveTask(opts.ProjectPath, task)
 		return TaskDoneResult{Outcome: TaskDoneOK}
 	})
-	if _, err := m.StartAgent(opts); err != nil {
-		t.Fatal(err)
+	if _, stepErr := m.StartAgent(opts); stepErr != nil {
+		t.Fatal(stepErr)
 	}
 	go func() { _ = m.StopAgentForTask("p-1", 1) }()
 	<-merging

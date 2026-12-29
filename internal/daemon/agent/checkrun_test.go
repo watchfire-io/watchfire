@@ -14,7 +14,7 @@ import (
 	"github.com/watchfire-io/watchfire/internal/models"
 )
 
-func checkIn(t *testing.T, ctx context.Context, command string, timeout time.Duration) (models.CheckResult, string) {
+func checkIn(ctx context.Context, t *testing.T, command string, timeout time.Duration) (models.CheckResult, string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
@@ -32,7 +32,7 @@ func checkIn(t *testing.T, ctx context.Context, command string, timeout time.Dur
 
 func TestWorkspaceCommandTimeoutKillsChildren(t *testing.T) {
 	started := time.Now()
-	r, dir := checkIn(t, context.Background(), "echo before; (sleep 2; touch late) & sleep 30", 500*time.Millisecond)
+	r, dir := checkIn(context.Background(), t, "echo before; (sleep 2; touch late) & sleep 30", 500*time.Millisecond)
 	if r.Status != errCheckTimeout.Error() || r.Output != "before" {
 		t.Errorf("got %+v", r)
 	}
@@ -47,7 +47,7 @@ func TestWorkspaceCommandTimeoutKillsChildren(t *testing.T) {
 
 func TestWorkspaceCommandLeftoverServer(t *testing.T) {
 	started := time.Now()
-	r, _ := checkIn(t, context.Background(), "sleep 60 & echo ok", time.Minute)
+	r, _ := checkIn(context.Background(), t, "sleep 60 & echo ok", time.Minute)
 	if r.Status != models.CheckPassed || r.Output != "ok" {
 		t.Errorf("got %+v", r)
 	}
@@ -60,7 +60,7 @@ func TestWorkspaceCommandCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	r, _ := checkIn(t, ctx, "sleep 30", time.Minute)
+	r, _ := checkIn(ctx, t, "sleep 30", time.Minute)
 	if r.Status == models.CheckPassed || time.Since(started) > 5*time.Second {
 		t.Errorf("got %+v after %s", r, time.Since(started))
 	}

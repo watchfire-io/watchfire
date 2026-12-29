@@ -156,7 +156,7 @@ func (t *Task) Delete() {
 func (t *Task) Restore() {
 	t.DeletedAt = nil
 	t.RetrofitArchived = false
-	if t.VerifyState == VerifyChecking { // cancelled by the deletion
+	if t.VerifyState == VerifyChecking { // canceled by the deletion
 		t.VerifyState, t.FinishState = "", FinishStatePending
 	}
 	t.UpdatedAt = time.Now().UTC()

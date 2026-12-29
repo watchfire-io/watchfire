@@ -74,7 +74,7 @@ case "$name" in
     echo "start $n slot=$WATCHFIRE_SESSION_SLOT pwd=$PWD branch=$(git rev-parse --abbrev-ref HEAD)" >> "$log"
     sleep "${FAKE_AGENT_TASK_SECONDS:-2}"
     echo "task $n" >> "task-$n.txt"
-    # A test can add behaviour of its own; $n, $system and $prompt are set.
+    # A test can add behavior of its own; $n, $system and $prompt are set.
     [ -f "$log.hook" ] && . "$log.hook"
     git add -A && git commit -q -m "task $n"
     echo "end $n" >> "$log"

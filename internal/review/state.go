@@ -29,7 +29,7 @@ const (
 	Discard     Action = "discard"
 )
 
-// Tone is how a state is coloured.
+// Tone is how a state is colored.
 type Tone int
 
 // The tones.

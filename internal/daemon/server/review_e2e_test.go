@@ -68,8 +68,8 @@ func TestE2EReviewUndoAndRework(t *testing.T) {
 	}
 
 	for _, reviewed := range []bool{true, false} {
-		if _, err := e.review.SetReviewed(e.ctx(), &pb.SetReviewedRequest{ProjectId: id, TaskNumbers: []int32{n}, Reviewed: reviewed}); err != nil {
-			t.Fatal(err)
+		if _, stepErr := e.review.SetReviewed(e.ctx(), &pb.SetReviewedRequest{ProjectId: id, TaskNumbers: []int32{n}, Reviewed: reviewed}); stepErr != nil {
+			t.Fatal(stepErr)
 		}
 		if e.inboxHas(id, InboxReview, n) == reviewed {
 			t.Errorf("reviewed=%v did not show in the inbox", reviewed)
@@ -79,17 +79,17 @@ func TestE2EReviewUndoAndRework(t *testing.T) {
 	// Uncommitted work stops the undo, and survives it being tried.
 	readme := filepath.Join(dir, "README.md")
 	before, _ := os.ReadFile(readme)
-	if err := os.WriteFile(readme, []byte("mine\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if stepErr := os.WriteFile(readme, []byte("mine\n"), 0o644); stepErr != nil {
+		t.Fatal(stepErr)
 	}
-	if _, err := e.review.UndoMerge(e.ctx(), ref); err == nil || !strings.Contains(err.Error(), "uncommitted") {
-		t.Fatalf("undo with a dirty checkout: %v", err)
+	if _, stepErr := e.review.UndoMerge(e.ctx(), ref); stepErr == nil || !strings.Contains(stepErr.Error(), "uncommitted") {
+		t.Fatalf("undo with a dirty checkout: %v", stepErr)
 	}
 	if data, _ := os.ReadFile(readme); string(data) != "mine\n" {
 		t.Fatal("the user's edit was lost")
 	}
-	if err := os.WriteFile(readme, before, 0o644); err != nil {
-		t.Fatal(err)
+	if stepErr := os.WriteFile(readme, before, 0o644); stepErr != nil {
+		t.Fatal(stepErr)
 	}
 
 	undone, err := e.review.UndoMerge(e.ctx(), ref)
@@ -99,7 +99,7 @@ func TestE2EReviewUndoAndRework(t *testing.T) {
 	if undone.UndoneCommit != rv.MergeCommit || onMain(e, dir, "task-0001.txt") || e.inboxHas(id, InboxReview, n) {
 		t.Fatalf("not undone: %+v", undone)
 	}
-	if _, err := e.review.UndoMerge(e.ctx(), ref); err == nil {
+	if _, stepErr := e.review.UndoMerge(e.ctx(), ref); stepErr == nil {
 		t.Error("undone twice")
 	}
 

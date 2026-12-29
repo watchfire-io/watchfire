@@ -104,9 +104,9 @@ func makeTaskFlusher(deps taskFlusherDeps) echo.TaskFlusher {
 		// Since v11 a task records its branch, whose name is up to the project.
 		taskNumber, ok := echo.ParseTaskBranch(req.SourceBranch)
 		if !ok && deps.LoadTasks != nil {
-			tasks, err := deps.LoadTasks(matched.Path)
-			if err != nil {
-				return echo.TaskFlushResult{}, fmt.Errorf("load tasks of %s: %w", matched.Name, err)
+			tasks, stepErr := deps.LoadTasks(matched.Path)
+			if stepErr != nil {
+				return echo.TaskFlushResult{}, fmt.Errorf("load tasks of %s: %w", matched.Name, stepErr)
 			}
 			branch := strings.TrimPrefix(strings.TrimSpace(req.SourceBranch), "refs/heads/")
 			for _, t := range tasks {

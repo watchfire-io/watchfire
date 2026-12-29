@@ -74,7 +74,7 @@ func printChecks(p *models.Project) {
 
 func describeChecks(p *models.Project) []string {
 	c := p.ProjectChecks
-	var out []string
+	out := make([]string, 0, len(c.Checks)+5)
 	if len(c.Checks) == 0 {
 		out = append(out, "No checks: finished work is merged as it is. Try `watchfire checks suggest`.")
 	}

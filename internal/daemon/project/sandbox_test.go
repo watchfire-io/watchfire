@@ -20,11 +20,11 @@ func TestCreateProjectSandboxChoice(t *testing.T) {
 	t.Setenv("HOME", home)
 	create := func(dir, sandbox string) (*models.Project, error) {
 		path := filepath.Join(home, dir)
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			t.Fatal(err)
+		if stepErr := os.MkdirAll(path, 0o755); stepErr != nil {
+			t.Fatal(stepErr)
 		}
-		p, err := NewManager().CreateProject(CreateOptions{Path: path, Sandbox: sandbox})
-		return p.Project, err
+		p, stepErr := NewManager().CreateProject(CreateOptions{Path: path, Sandbox: sandbox})
+		return p.Project, stepErr
 	}
 
 	p, err := create("src/plain", "")

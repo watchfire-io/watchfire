@@ -100,16 +100,16 @@ var reviewDoneCmd = &cobra.Command{
 		client := pb.NewReviewServiceClient(env.conn)
 		var numbers []int32
 		for _, a := range args {
-			n, err := parseTaskNumber(a)
-			if err != nil {
-				return err
+			n, stepErr := parseTaskNumber(a)
+			if stepErr != nil {
+				return stepErr
 			}
 			numbers = append(numbers, n)
 		}
 		if reviewAll {
-			resp, err := client.ListInbox(ctx, &pb.ListInboxRequest{ProjectId: env.projectID})
-			if err != nil {
-				return rpcErr(err)
+			resp, stepErr := client.ListInbox(ctx, &pb.ListInboxRequest{ProjectId: env.projectID})
+			if stepErr != nil {
+				return rpcErr(stepErr)
 			}
 			for _, it := range resp.Items {
 				if it.Kind == "review" {
@@ -193,9 +193,9 @@ var reviewRunCmd = &cobra.Command{
 				case <-stop.Done():
 					end, cancelEnd := context.WithTimeout(context.Background(), 15*time.Second)
 					defer cancelEnd()
-					_, err := client.StopApp(end, id)
+					_, stepErr := client.StopApp(end, id)
 					fmt.Println("\nStopped.")
-					return rpcErr(err)
+					return rpcErr(stepErr)
 				case <-time.After(time.Second):
 				}
 				poll, cancelPoll := context.WithTimeout(context.Background(), 10*time.Second)

@@ -29,7 +29,7 @@ const (
 	maxBaseMoves = 5
 )
 
-// Reasons a verification is cancelled.
+// Reasons a verification is canceled.
 var (
 	errVerifyStopped  = errors.New("stopped by the user")
 	errVerifyShutdown = errors.New("the daemon is shutting down")
@@ -376,7 +376,7 @@ func verifyAndFinish(fns taskDoneFns, projectPath string, taskNumber int, bus *n
 	case queue <- struct{}{}:
 		defer func() { <-queue }()
 	case <-ctx.Done():
-		return f.cancelled(ctx)
+		return f.canceled(ctx)
 	}
 
 	if fns.ComputeCodeStats != nil {
@@ -398,7 +398,7 @@ func verifyAndFinish(fns taskDoneFns, projectPath string, taskNumber int, bus *n
 		}
 		switch {
 		case ctx.Err() != nil:
-			return f.cancelled(ctx)
+			return f.canceled(ctx)
 		case out.blocked != "":
 			f.pend(out.blocked, true)
 			return TaskDoneResult{Outcome: TaskDoneOK}
@@ -444,8 +444,8 @@ func (f *verifiedFinish) gate() string {
 	return kind
 }
 
-// cancelled ends a verification that was told to stop.
-func (f *verifiedFinish) cancelled(ctx context.Context) TaskDoneResult {
+// canceled ends a verification that was told to stop.
+func (f *verifiedFinish) canceled(ctx context.Context) TaskDoneResult {
 	if errors.Is(context.Cause(ctx), errVerifyShutdown) {
 		return TaskDoneResult{Outcome: TaskDoneInterrupted}
 	}

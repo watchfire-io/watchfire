@@ -205,12 +205,12 @@ func (s *reviewService) RequestChanges(ctx context.Context, req *pb.RequestChang
 		if startErr != nil {
 			return nil, startErr
 		}
-		if _, err := agent.MarkReviewed(projectPath, []int{t.TaskNumber}, true); err != nil {
-			return nil, err
+		if _, stepErr := agent.MarkReviewed(projectPath, []int{t.TaskNumber}, true); stepErr != nil {
+			return nil, stepErr
 		}
-		followUp, err := config.LoadTask(projectPath, int(sess.TaskNumber))
-		if err != nil || followUp == nil {
-			return nil, fmt.Errorf("the follow-up started, but its task could not be read: %v", err)
+		followUp, stepErr := config.LoadTask(projectPath, int(sess.TaskNumber))
+		if stepErr != nil || followUp == nil {
+			return nil, fmt.Errorf("the follow-up started, but its task could not be read: %v", stepErr)
 		}
 		return &pb.RequestChangesResponse{Task: s.proto(req.ProjectId, projectPath, followUp), How: "follow_up", SessionId: sess.SessionId}, nil
 	}
@@ -220,14 +220,14 @@ func (s *reviewService) RequestChanges(ctx context.Context, req *pb.RequestChang
 		prompt := fmt.Sprintf("The user looked at the result of task #%04d (%s), which is already merged, and wants this changed:\n\n%s\n\n"+
 			"The merge commit is %s; `git show -m --first-parent` on it shows what was done.\n\nWhat that task asked for:\n\n%s",
 			t.TaskNumber, t.Title, text, agent.MergeCommit(projectPath, t), t.Prompt)
-		next, err := s.sessions.tasks.CreateTask(projectPath, task.CreateOptions{
+		next, stepErr := s.sessions.tasks.CreateTask(projectPath, task.CreateOptions{
 			Title: title, Prompt: prompt, Agent: t.Agent, Finish: t.Finish, Status: string(models.TaskStatusReady),
 		})
-		if err != nil {
-			return nil, err
+		if stepErr != nil {
+			return nil, stepErr
 		}
-		if _, err := agent.MarkReviewed(projectPath, []int{t.TaskNumber}, true); err != nil {
-			return nil, err
+		if _, reviewErr := agent.MarkReviewed(projectPath, []int{t.TaskNumber}, true); reviewErr != nil {
+			return nil, reviewErr
 		}
 		return &pb.RequestChangesResponse{Task: s.proto(req.ProjectId, projectPath, next), How: "new_task"}, nil
 	}

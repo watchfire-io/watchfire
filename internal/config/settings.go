@@ -50,8 +50,8 @@ func EnsureSandboxDefault() error {
 				Sandbox string `yaml:"default_sandbox"`
 			} `yaml:"defaults"`
 		}
-		if err := LoadYAML(path, &stored); err != nil {
-			return err
+		if stepErr := LoadYAML(path, &stored); stepErr != nil {
+			return stepErr
 		}
 		if strings.TrimSpace(stored.Defaults.Sandbox) != "" {
 			return nil

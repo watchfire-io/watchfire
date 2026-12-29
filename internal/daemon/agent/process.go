@@ -56,7 +56,7 @@ type Process struct {
 	cmd         *exec.Cmd
 	ptyFile     *os.File
 	vt          vt10x.Terminal
-	vtMu        sync.Mutex // serialises output, resize and snapshots of vt
+	vtMu        sync.Mutex // serializes output, resize and snapshots of vt
 	rows, cols  int
 	done        chan struct{}
 	exitErr     error

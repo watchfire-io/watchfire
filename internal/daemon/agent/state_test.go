@@ -65,7 +65,7 @@ func TestClaudeReportsDecideOverTheScreen(t *testing.T) {
 func TestReportedQuestion(t *testing.T) {
 	defer func(d time.Duration) { questionGrace = d }(questionGrace)
 	questionGrace = 5 * time.Millisecond
-	const ask = `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which colour?","options":[{"label":"Red","description":"warm"},{"label":"Blue"}]}]}}`
+	const ask = `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which color?","options":[{"label":"Red","description":"warm"},{"label":"Blue"}]}]}}`
 	p, report := reportingProcess("claude-code")
 	report(`{"hook_event_name":"UserPromptSubmit"}`)
 	report(ask)

@@ -206,17 +206,15 @@ func (m *Model) handleReviewMsg(msg tea.Msg) tea.Cmd {
 		s.busy, s.note, s.noteErr = "", msg.Text, false
 		if msg.Err != nil {
 			s.note, s.noteErr = review.Sentence(grpcErrText(msg.Err)), true
-		} else {
-			if msg.Close {
-				text := msg.Text
-				closed := m.closeReview()
-				if m.activeOverlay == overlayInbox {
-					m.inbox.Note = text
-				} else {
-					refresh = append(refresh, statusCmd(text))
-				}
-				return tea.Batch(append(refresh, closed)...)
+		} else if msg.Close {
+			text := msg.Text
+			closed := m.closeReview()
+			if m.activeOverlay == overlayInbox {
+				m.inbox.Note = text
+			} else {
+				refresh = append(refresh, statusCmd(text))
 			}
+			return tea.Batch(append(refresh, closed)...)
 		}
 		if m.conn != nil {
 			refresh = append(refresh, loadReviewCmd(m.conn, s.id(), s.Seq))
@@ -831,8 +829,8 @@ func (s *reviewState) hints() string {
 		review.Retry: "r try again", review.Changes: "s request changes", review.Undo: "u undo merge",
 		review.Merge: "m merge", review.MergeAnyway: "m merge anyway", review.Finish: "f more ways", review.Discard: "x discard",
 	}
-	var out []string
 	st := s.state()
+	out := make([]string, 0, len(st.Actions)+4)
 	for _, a := range st.Actions {
 		out = append(out, labels[a])
 		if a == review.Changes {

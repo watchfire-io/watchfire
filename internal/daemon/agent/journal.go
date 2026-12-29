@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -65,9 +66,9 @@ func (m *Manager) writeJournalLocked() {
 	for _, a := range m.agents {
 		state.Agents = append(state.Agents, journalEntryLocked(a))
 	}
-	for key, info := range m.inTransit {
+	for key := range m.inTransit {
 		if _, running := m.agents[key]; !running {
-			state.Agents = append(state.Agents, info)
+			state.Agents = append(state.Agents, m.inTransit[key])
 		}
 	}
 	if err := config.SaveAgentState(state); err != nil {
@@ -104,9 +105,7 @@ func (m *Manager) StopAll() {
 	m.shuttingDown = true
 	defer stopApps()
 	keep := make(map[string]models.RunningAgentInfo)
-	for key, info := range m.inTransit {
-		keep[key] = info
-	}
+	maps.Copy(keep, m.inTransit)
 	agents := make([]*RunningAgent, 0, len(m.agents))
 	for key, a := range m.agents {
 		keep[key] = journalEntryLocked(a)
@@ -151,7 +150,8 @@ func (m *Manager) StopAll() {
 	state := models.NewAgentState()
 	state.UpdatedAt = time.Now().UTC()
 	state.Quit = m.quitting
-	for key, info := range keep {
+	for key := range keep {
+		info := keep[key]
 		if m.haltedAtShutdown[key] {
 			continue // its merge failed: the run stops there, as it always does
 		}
@@ -172,7 +172,8 @@ func (m *Manager) StopAll() {
 func (m *Manager) BeginRecovery(entries []models.RunningAgentInfo) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, info := range entries {
+	for i := range entries {
+		info := entries[i]
 		key := slotKey(info.ProjectID, info.SessionID)
 		m.inTransit[key] = info
 		m.chaining[key] = true

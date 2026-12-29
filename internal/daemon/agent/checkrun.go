@@ -122,7 +122,7 @@ func (w workspaceCommand) command(out io.Writer) (cmd *exec.Cmd, cleanup func(),
 	return cmd, cleanup, nil
 }
 
-// run executes the command and returns the tail of its output. Cancelling ctx
+// run executes the command and returns the tail of its output. Canceling ctx
 // or running out of time ends the command and everything it started.
 func (w workspaceCommand) run(ctx context.Context) (string, error) {
 	out := &tailBuffer{max: maxCheckOutput}
@@ -131,11 +131,11 @@ func (w workspaceCommand) run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer cleanup()
-	if err := ctx.Err(); err != nil {
-		return "", err
+	if stepErr := ctx.Err(); stepErr != nil {
+		return "", stepErr
 	}
-	if err := cmd.Start(); err != nil {
-		return "", err
+	if stepErr := cmd.Start(); stepErr != nil {
+		return "", stepErr
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -255,8 +255,8 @@ func reviewerOutput(ctx context.Context, projectPath string, proj *models.Projec
 	}
 	session := fmt.Sprintf("%s:review:%04d-%s", slugify(proj.Name, 30), t.TaskNumber, uuid.NewString()[:8])
 	system := "You are a careful code reviewer."
-	if err := installSystemPrompt(be, ws.Path, session, system); err != nil {
-		return "", err
+	if stepErr := installSystemPrompt(be, ws.Path, session, system); stepErr != nil {
+		return "", stepErr
 	}
 	defer cleanupSessionHome(proj.ProjectID, be.Name(), session)
 	built, err := be.BuildCommand(backend.CommandOpts{

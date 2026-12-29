@@ -54,8 +54,10 @@ func (s *Server) recoverRuns(previous *models.AgentState, next nextTaskFunc) {
 		log.Printf("[recovery] could not load the project list: %v", err)
 		return
 	}
-	var runs, others []models.RunningAgentInfo
-	for _, info := range previous.Agents {
+	runs := make([]models.RunningAgentInfo, 0, len(previous.Agents))
+	others := make([]models.RunningAgentInfo, 0, len(previous.Agents))
+	for i := range previous.Agents {
+		info := previous.Agents[i]
 		switch agent.Mode(info.Mode) {
 		case agent.ModeTask, agent.ModeStartAll, agent.ModeWildfire:
 			if index.FindProject(info.ProjectID) != nil {
@@ -69,9 +71,9 @@ func (s *Server) recoverRuns(previous *models.AgentState, next nextTaskFunc) {
 	}
 	for _, p := range index.Projects {
 		known := map[int]bool{}
-		for _, r := range runs {
-			if r.ProjectID == p.ProjectID {
-				known[r.TaskNumber] = true
+		for i := range runs {
+			if runs[i].ProjectID == p.ProjectID {
+				known[runs[i].TaskNumber] = true
 			}
 		}
 		agent.SettleInterruptedChecks(p.Path, known)
@@ -83,18 +85,19 @@ func (s *Server) recoverRuns(previous *models.AgentState, next nextTaskFunc) {
 	s.agentManager.BeginRecovery(runs)
 
 	go func() {
-		for _, info := range others {
-			agent.StopOrphan(info)
+		for i := range others {
+			agent.StopOrphan(others[i])
 		}
 		// One project's checks must not hold up the others.
 		byProject := map[string][]models.RunningAgentInfo{}
-		for _, info := range runs {
-			byProject[info.ProjectID] = append(byProject[info.ProjectID], info)
+		for i := range runs {
+			id := runs[i].ProjectID
+			byProject[id] = append(byProject[id], runs[i])
 		}
 		for _, list := range byProject {
 			go func() {
-				for _, info := range list {
-					s.recoverRun(info, age, previous.Quit, next)
+				for i := range list {
+					s.recoverRun(list[i], age, previous.Quit, next)
 				}
 			}()
 		}

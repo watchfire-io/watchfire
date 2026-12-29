@@ -42,8 +42,8 @@ func doneButUnmerged(e *e2e, dir string, n int, journal models.RunningAgentInfo,
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(wt, "recovered.txt"), []byte("work\n"), 0o644); err != nil {
-		e.t.Fatal(err)
+	if stepErr := os.WriteFile(filepath.Join(wt, "recovered.txt"), []byte("work\n"), 0o644); stepErr != nil {
+		e.t.Fatal(stepErr)
 	}
 	e.git(wt, "add", "-A")
 	e.git(wt, "commit", "-q", "-m", "work")
@@ -246,7 +246,7 @@ func TestStopOrphan(t *testing.T) {
 	default:
 	}
 	if !agent.StopOrphan(models.RunningAgentInfo{PID: cmd.Process.Pid, ProcessStart: startedAt(cmd)}) {
-		t.Error("did not recognise the orphan")
+		t.Error("did not recognize the orphan")
 	}
 	select {
 	case <-done:

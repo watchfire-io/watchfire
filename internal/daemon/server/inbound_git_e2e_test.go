@@ -103,7 +103,7 @@ func TestE2EGitHostWebhooks(t *testing.T) {
 			}
 			body := fmt.Sprintf(h.body, name)
 			post := func(key, delivery string) int {
-				req, _ := http.NewRequest(http.MethodPost, base+h.route, strings.NewReader(body))
+				req, _ := http.NewRequestWithContext(e.ctx(), http.MethodPost, base+h.route, strings.NewReader(body))
 				for k, v := range h.headers(key, body) {
 					req.Header.Set(k, v)
 				}
@@ -150,11 +150,15 @@ func TestE2EOAuthWithTheDaemonsLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp, err := http.Get(begin.RedirectUri + "?code=C&state=" + begin.State); err != nil {
+	req, err := http.NewRequestWithContext(e.ctx(), http.MethodGet, begin.RedirectUri+"?code=C&state="+begin.State, http.NoBody)
+	if err != nil {
 		t.Fatal(err)
-	} else {
-		_ = resp.Body.Close()
 	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
 	e.waitFor("Slack to be connected", 10*time.Second, func() bool {
 		st, err := client.GetOAuthStatus(e.ctx(), &pb.GetOAuthStatusRequest{Provider: pb.OAuthProvider_OAUTH_PROVIDER_SLACK})
 		return err == nil && st.State == pb.OAuthState_OAUTH_STATE_CONNECTED

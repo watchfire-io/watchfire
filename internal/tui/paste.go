@@ -30,7 +30,7 @@ var (
 
 // pasteCmd hands a paste to the agent as a paste. Bubble Tea takes the marks
 // around it off; without them the agent sees fast typing, and does not
-// recognise an image dropped on the terminal, which arrives as its path.
+// recognize an image dropped on the terminal, which arrives as its path.
 func pasteCmd(conn *grpc.ClientConn, projectID, sessionID, projectDir, text string) tea.Cmd {
 	return func() tea.Msg {
 		dir := ""
