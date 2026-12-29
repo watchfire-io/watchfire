@@ -180,6 +180,10 @@ func verifyWork(ctx context.Context, projectPath string, proj *models.Project, t
 		if dirty := trackedChanges(ws.Path); dirty != "" {
 			return verifyOutcome{blocked: "the work could not be committed:\n" + dirty}
 		}
+		// The checks would not see these files, and cleaning up deletes them.
+		if left, _ := gitOutputErr(ws.Path, "ls-files", "--others", "--exclude-standard", "--directory"); left != "" {
+			return verifyOutcome{blocked: "some files could not be committed:\n" + left}
+		}
 	}
 	previous, _ := config.LoadVerifyResult(projectPath, t.TaskNumber)
 
@@ -222,7 +226,7 @@ func verifyWork(ctx context.Context, projectPath string, proj *models.Project, t
 			finish(models.CheckFailed)
 			return verifyOutcome{result: result, base: base}
 		}
-		if out, mergeErr := gitCombined(ws.Path, "merge", "--no-edit", "--no-verify",
+		if out, mergeErr := gitCombined(ws.Path, "merge", "--ff", "--no-edit", "--no-verify",
 			"-m", "Merge the latest target branch into "+ws.Branch, base); mergeErr != nil {
 			conflicts := unmergedFiles(ws.Path)
 			_ = gitRun(ws.Path, "merge", "--abort")
@@ -302,14 +306,14 @@ func verifyWork(ctx context.Context, projectPath string, proj *models.Project, t
 
 // unmergedFiles lists the files a merge in progress has left in conflict.
 func unmergedFiles(dir string) []string {
-	out, _ := gitOutputErr(dir, "diff", "--name-only", "--diff-filter=U")
+	out, _ := gitOutputErr(dir, "-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=U")
 	return nonEmptyLines(out)
 }
 
 // withConflictMarkers returns those of the files whose committed version
 // still has conflict markers in it.
 func withConflictMarkers(dir string, files []string) []string {
-	args := append([]string{"grep", "-l", "-E", "^(<<<<<<<|>>>>>>>) ", "HEAD", "--"}, files...)
+	args := append([]string{"-c", "core.quotepath=off", "grep", "-l", "-E", "^(<<<<<<<|>>>>>>>) ", "HEAD", "--"}, files...)
 	out, _ := gitOutputErr(dir, args...)
 	lines := nonEmptyLines(out)
 	for i := range lines {

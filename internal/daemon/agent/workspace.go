@@ -63,8 +63,10 @@ func PrepareWorkspace(projectPath string, proj *models.Project, t *models.Task) 
 	if info, statErr := os.Stat(ws.Path); statErr == nil && info.IsDir() {
 		return ws, false, nil
 	}
-	if !ws.Managed && (t.VerifyState == models.VerifyFixing || t.VerifyState == models.VerifyFailed) && branchExists(projectPath, ws.Branch) {
-		// v12: the branch holds work that is to be repaired, not a leftover.
+	repair := t.VerifyState == models.VerifyFixing || t.VerifyState == models.VerifyFailed || t.ChangeRequest != ""
+	if !ws.Managed && repair && branchExists(projectPath, ws.Branch) {
+		// v12: the branch holds work that is to be repaired or changed, not a
+		// leftover.
 		if stepErr := ensureCheckout(projectPath, ws); stepErr != nil {
 			return ws, false, stepErr
 		}

@@ -159,7 +159,8 @@ export function SettingsTab({ page, projectId, project }: Props) {
   // Apply one workflow change: update the form, then save the COMPLETE block
   // (current values + the change). Text fields debounce; selects/toggles save
   // at once. Either way the payload is the full block, never a fragment.
-  const changeWorkflow = (patch: Partial<WorkflowFields>, immediate = false) => {
+  // `extra` goes in the same request: two could overwrite each other.
+  const changeWorkflow = (patch: Partial<WorkflowFields>, immediate = false, extra: { autoMerge?: boolean } = {}) => {
     const next = { ...workflow, ...patch }
     setWorkflow(next)
     const send = async () => {
@@ -168,8 +169,8 @@ export function SettingsTab({ page, projectId, project }: Props) {
       const previouslySynced = workflowSyncedRef.current
       workflowSyncedRef.current = JSON.stringify(block)
       try {
-        await getProjectClient().updateProject({ projectId, workflow: block })
-        updateProjectLocal(projectId, { workflow: block } as unknown as Partial<Project>)
+        await getProjectClient().updateProject({ projectId, workflow: block, ...extra })
+        updateProjectLocal(projectId, { workflow: block, ...extra } as unknown as Partial<Project>)
         await fetchProjects()
       } catch (err) {
         // Not saved (e.g. the daemon rejected a value): say why, and keep
@@ -189,11 +190,13 @@ export function SettingsTab({ page, projectId, project }: Props) {
   const finish = projectFinishValue(sessionsSupported ? workflow.finishAction : '', autoMerge)
   const setFinish = (value: string): void => {
     const next = finishSettings(value)
-    if (next.autoMerge !== undefined) {
-      setAutoMerge(next.autoMerge)
-      void save({ autoMerge: next.autoMerge })
+    const extra = next.autoMerge !== undefined ? { autoMerge: next.autoMerge } : {}
+    if (next.autoMerge !== undefined) setAutoMerge(next.autoMerge)
+    if (sessionsSupported && next.finishAction !== workflow.finishAction) {
+      changeWorkflow({ finishAction: next.finishAction }, true, extra)
+    } else if (next.autoMerge !== undefined) {
+      void save(extra)
     }
-    if (sessionsSupported && next.finishAction !== workflow.finishAction) changeWorkflow({ finishAction: next.finishAction }, true)
   }
   // Before v11 a daemon only knows its merge switch.
   const finishOptions = projectFinishOptions().filter((o) => sessionsSupported || o.value === 'auto' || o.value === 'none')

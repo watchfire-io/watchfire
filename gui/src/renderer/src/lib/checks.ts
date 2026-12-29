@@ -55,6 +55,22 @@ export function sameChecks(a: ChecksFields, b: ChecksFields): boolean {
   return JSON.stringify(buildChecksUpdate(a)) === JSON.stringify(buildChecksUpdate(b))
 }
 
+/**
+ * The user's edits, made to `base`, applied to what is saved by now: checks
+ * may have been added on the command line or in another window meanwhile.
+ */
+export function mergeChecks(base: ChecksFields, form: ChecksFields, latest: ChecksFields): ChecksFields {
+  const [b, f, l] = [base, form, latest].map(buildChecksUpdate)
+  const known = new Set([...b.checks, ...f.checks].map((c) => c.command))
+  const listEdited = JSON.stringify(b.checks) !== JSON.stringify(f.checks)
+  return {
+    checks: listEdited ? [...f.checks, ...l.checks.filter((c) => !known.has(c.command))] : l.checks,
+    timeoutMinutes: f.timeoutMinutes !== b.timeoutMinutes ? f.timeoutMinutes : l.timeoutMinutes,
+    reviewer: f.reviewer !== b.reviewer ? f.reviewer : l.reviewer,
+    runCommand: f.runCommand !== b.runCommand ? f.runCommand : l.runCommand
+  }
+}
+
 export interface VerifyBadge {
   label: string
   title: string

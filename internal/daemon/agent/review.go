@@ -125,6 +125,22 @@ func projectIDOf(projectPath string) string {
 	return ""
 }
 
+// publishedUntracked reports whether the work was pushed and an agent sent
+// back to it would overwrite that or land it past its pull request: the local
+// branch is gone, or it belongs to an auto-PR, which the task does not record.
+func publishedUntracked(projectPath string, t *models.Task) bool {
+	branch := config.WorkspaceOf(projectPath, t).Branch
+	if gitRun(projectPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+branch) != nil {
+		return false
+	}
+	if !branchExists(projectPath, branch) {
+		return true
+	}
+	proj, _ := config.LoadProject(projectPath)
+	ic, _ := config.LoadIntegrations()
+	return proj != nil && ic != nil && t.PRURL == "" && models.ResolveFinishAction(proj, t) == "" && ic.GitHub.AutoPRApplies(proj.ProjectID)
+}
+
 // ReworkTask sends a finished task that has not landed (or was undone) back
 // to the queue, on its own branch, with what the user wants changed.
 func ReworkTask(projectPath string, taskNumber int, request string) (*models.Task, error) {
@@ -141,6 +157,9 @@ func ReworkTask(projectPath string, taskNumber int, request string) (*models.Tas
 		return nil, fmt.Errorf("task #%04d is not finished yet", taskNumber)
 	}
 	undone := t.UndoneCommit != ""
+	if !undone && publishedUntracked(projectPath, t) {
+		return nil, fmt.Errorf("the work of task #%04d is on GitHub as %s, in a pull request Watchfire does not follow, so an agent cannot continue it here. Create a new task for the changes, or make them in the pull request", taskNumber, config.TaskBranch(projectPath, taskNumber))
+	}
 	t.Reopen()
 	if undone {
 		request = t.ChangeRequest + "\n\n" + request

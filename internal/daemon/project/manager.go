@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,7 +20,11 @@ import (
 )
 
 // Manager handles project operations.
-type Manager struct{}
+type Manager struct {
+	// updateMu keeps two updates from each saving a file the other has
+	// changed since it was read.
+	updateMu sync.Mutex
+}
 
 // NewManager creates a new project manager.
 func NewManager() *Manager {
@@ -343,6 +348,9 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 
 // UpdateProject updates a project's settings.
 func (m *Manager) UpdateProject(opts UpdateOptions) (ProjectWithEntry, error) {
+	m.updateMu.Lock()
+	defer m.updateMu.Unlock()
+
 	index, err := config.LoadProjectsIndex()
 	if err != nil {
 		return ProjectWithEntry{}, err

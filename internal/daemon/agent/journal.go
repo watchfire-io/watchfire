@@ -19,6 +19,10 @@ import (
 // starts or ends and once a minute in between. See server/recovery.go for the
 // reading side.
 
+// ErrSlotTaken is returned for a run that is not resumed because the user has
+// started something else in its place.
+var ErrSlotTaken = errors.New("something else was started in its place")
+
 // ErrShuttingDown is returned for a start requested while the daemon stops.
 var ErrShuttingDown = errors.New("the Watchfire daemon is shutting down")
 
@@ -210,7 +214,8 @@ func (m *Manager) ResumeRun(info models.RunningAgentInfo, next func() (*StartOpt
 	_, taken := m.agents[key]
 	m.mu.RUnlock()
 	if taken {
-		return nil
+		m.EndRecovery(info)
+		return ErrSlotTaken
 	}
 
 	opts, err := next()

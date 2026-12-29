@@ -29,7 +29,7 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 
 ### Changed
 
-- **The sandbox is off by default.** You choose for each project when you add it, or for all of them in Settings. **If you already use Watchfire, nothing changes by itself**: your settings file says the sandbox is on, and it stays on until you turn it off in Settings → Agents or with `watchfire sandbox --global off`.
+- **The sandbox is off by default.** You choose for each project when you add it, or for all of them in Settings. **If you already use Watchfire, nothing changes by itself**: the sandbox stays on until you turn it off in Settings → Agents or with `watchfire sandbox --global off`.
 - **Adding a project takes two steps**: the project, and whether to use a sandbox. The description can be written later, by you or by an agent. `watchfire init` asks fewer questions too.
 - **Settings are regrouped.** Six pages instead of nine in the app's Settings, and a project's settings are split into General, Checks and Finished work.
 - **A project in the app has four tabs: Work, Review, Plan and Settings.** They replace eight. Definition is in Plan, Insights in Review, and Secrets, Worktrees and Trash in Settings. Insights over all projects have a page of their own.

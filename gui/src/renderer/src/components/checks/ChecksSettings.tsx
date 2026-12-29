@@ -8,6 +8,7 @@ import {
   DEFAULT_CHECK_TIMEOUT,
   buildChecksUpdate,
   checksFields,
+  mergeChecks,
   sameChecks,
   type ChecksFields
 } from '../../lib/checks'
@@ -37,15 +38,18 @@ export function ChecksSettings({ projectId, project, agentOptions }: Props) {
   const [setup, setSetup] = useState('') // suggested, saved along with the form
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const syncedKey = useRef(savedKey)
+  const base = useRef(saved) // what the edits in the form were made to
 
   // Follow the daemon's version unless the user has edits of their own.
   useEffect(() => {
-    if (savedKey === syncedKey.current) return
-    const previous = JSON.parse(syncedKey.current) as ChecksFields
-    syncedKey.current = savedKey
-    setForm((f) => (sameChecks(f, previous) ? (JSON.parse(savedKey) as ChecksFields) : f))
+    if (!sameChecks(form, base.current)) return
+    base.current = JSON.parse(savedKey) as ChecksFields
+    setForm(base.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the saved checks change
   }, [savedKey])
+
+  // They may have changed on the command line since the projects were read.
+  useEffect(() => void fetchProjects(), [projectId, fetchProjects])
 
   const dirty = !sameChecks(form, saved) || setup !== ''
   const patch = (p: Partial<ChecksFields>): void => setForm((f) => ({ ...f, ...p }))
@@ -77,13 +81,17 @@ export function ChecksSettings({ projectId, project, agentOptions }: Props) {
   const save = async (): Promise<void> => {
     setBusy(true)
     setError('')
-    const checks = buildChecksUpdate(form)
     try {
+      const now = await getProjectClient().getProject({ projectId })
+      const checks = mergeChecks(base.current, form, checksFields(now.checks))
       await getProjectClient().updateProject({
         projectId,
         checks,
-        ...(setup !== '' ? { workflow: buildWorkflowUpdate(project.workflow, { setupCommand: setup }) } : {})
+        ...(setup !== '' && !now.workflow?.setupCommand
+          ? { workflow: buildWorkflowUpdate(now.workflow, { setupCommand: setup }) }
+          : {})
       })
+      base.current = checks
       setForm(checks)
       setSetup('')
       await fetchProjects()
@@ -213,6 +221,7 @@ export function ChecksSettings({ projectId, project, agentOptions }: Props) {
             size="sm"
             disabled={busy}
             onClick={() => {
+              base.current = saved
               setForm(saved)
               setSetup('')
               setError('')

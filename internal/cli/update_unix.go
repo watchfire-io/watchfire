@@ -11,7 +11,8 @@ import (
 	"github.com/watchfire-io/watchfire/internal/config"
 )
 
-// stopDaemonForUpdate stops the daemon via SIGTERM, waiting up to 5 seconds.
+// stopDaemonForUpdate stops the daemon via SIGTERM, waiting as long as
+// it may take to finish a merge and stop its agents.
 func stopDaemonForUpdate(pid int) error {
 	process, err := os.FindProcess(pid)
 	if err != nil {
@@ -23,7 +24,7 @@ func stopDaemonForUpdate(pid int) error {
 	}
 
 	// Wait for daemon to stop
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 350; i++ {
 		time.Sleep(100 * time.Millisecond)
 		running, _, _ := config.IsDaemonRunning()
 		if !running {

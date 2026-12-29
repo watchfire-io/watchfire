@@ -5,6 +5,7 @@ import {
   checkDuration,
   checksFields,
   sameChecks,
+  mergeChecks,
   supportsChecks,
   verifyBadge
 } from './checks.ts'
@@ -27,6 +28,17 @@ describe('checks', () => {
   test('a half-filled row is sent, so the daemon can say what is missing', () => {
     const form = { checks: [{ name: 'test', command: '' }], timeoutMinutes: 0, reviewer: '', runCommand: '' }
     assert.equal(buildChecksUpdate(form).checks.length, 1)
+  })
+
+  test('saving keeps checks that were added elsewhere since the form was read', () => {
+    const none = checksFields(undefined)
+    const test1 = { name: 'test', command: 'npm test' }
+    const lint = { name: 'lint', command: 'npm run lint' }
+    const latest = { ...none, checks: [test1], runCommand: 'npm start' }
+    assert.deepEqual(mergeChecks(none, { ...none, reviewer: 'codex' }, latest), { ...latest, reviewer: 'codex' })
+    assert.deepEqual(mergeChecks(none, { ...none, checks: [lint] }, latest).checks, [lint, test1])
+    // A check the user removed stays removed.
+    assert.deepEqual(mergeChecks(latest, { ...latest, checks: [] }, latest).checks, [])
   })
 
   test('task row chip', () => {

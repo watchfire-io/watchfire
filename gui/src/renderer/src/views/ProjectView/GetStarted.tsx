@@ -3,6 +3,7 @@ import { Check, Circle, X } from 'lucide-react'
 import type { Project, Task } from '../../generated/watchfire_pb'
 import { getProjectClient } from '../../lib/grpc-client'
 import { daemonErrorText } from '../../lib/finish-actions'
+import { checksFields, mergeChecks } from '../../lib/checks'
 import { buildWorkflowUpdate } from '../../lib/workflow'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useAgentStore } from '../../stores/agent-store'
@@ -48,13 +49,17 @@ export function GetStarted({ project, tasks, loaded, onGo }: Props) {
   const use = (): Promise<void> =>
     guard(async () => {
       if (!found?.checks) return
-      await getProjectClient().updateProject({
-        projectId: project.projectId,
-        checks: found.checks,
-        ...(found.setupCommand !== '' && !project.workflow?.setupCommand
-          ? { workflow: buildWorkflowUpdate(project.workflow, { setupCommand: found.setupCommand }) }
-          : {})
-      })
+      // Set meanwhile, on the command line or in another window: keep those.
+      const now = await getProjectClient().getProject({ projectId: project.projectId })
+      if ((now.checks?.checks.length ?? 0) === 0) {
+        await getProjectClient().updateProject({
+          projectId: project.projectId,
+          checks: mergeChecks(checksFields(null), checksFields(found.checks), checksFields(now.checks)),
+          ...(found.setupCommand !== '' && !now.workflow?.setupCommand
+            ? { workflow: buildWorkflowUpdate(now.workflow, { setupCommand: found.setupCommand }) }
+            : {})
+        })
+      }
       await fetchProjects()
     })
 

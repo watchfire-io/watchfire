@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -161,6 +162,11 @@ func (s *Server) recoverRun(info models.RunningAgentInfo, age time.Duration, qui
 		// is nothing left to do.
 		return next(info.ProjectID, info.ProjectPath, mode, agent.WildfirePhaseNone, 0, 0)
 	})
+	if errors.Is(err, agent.ErrSlotTaken) || errors.Is(err, agent.ErrShuttingDown) {
+		// The user's choice, or the next daemon resumes it.
+		logf("%s not resumed: %v", mode, err)
+		return
+	}
 	if err != nil {
 		logf("Could not resume %s: %v", mode, err)
 		s.agentManager.ReportNotResumed(info, fmt.Sprintf("Could not resume %s: %v", runName(info), err))

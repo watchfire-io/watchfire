@@ -71,7 +71,7 @@ func TestReviewCommentsGoOnTheRightLine(t *testing.T) {
 	if len(m.review.Comments) != 2 {
 		t.Fatal("comments were lost")
 	}
-	m.handleReviewMsg(ReviewActionMsg{Seq: m.review.Seq, Sent: true, Close: true})
+	m.handleReviewMsg(ReviewActionMsg{Seq: m.review.Seq, Sent: true, Of: m.review.id(), Close: true})
 	if len(m.review.Comments) != 0 || m.activeOverlay != overlayNone {
 		t.Fatal("sending should clear the comments and close the review")
 	}

@@ -96,6 +96,10 @@ func New(port int) (*Server, error) {
 	changes := newChangeHub()
 	grpcServer := grpc.NewServer(authServerOptions(token, changes)...)
 
+	if sandboxErr := config.EnsureSandboxDefault(); sandboxErr != nil {
+		log.Printf("[settings] could not store the sandbox setting: %v", sandboxErr)
+	}
+
 	// Initialize analytics
 	if installID, loadErr := config.LoadInstallationID(); loadErr == nil {
 		analytics.Init(buildinfo.PostHogKey, installID, buildinfo.Version)

@@ -114,6 +114,9 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err = config.EnsureSandboxDefault(); err != nil {
+		return err
+	}
 	settings, err := config.LoadSettings()
 	if err != nil {
 		return err

@@ -138,7 +138,7 @@ The `Backend` interface methods:
 | Aspect | Behavior |
 |--------|----------|
 | **Sandbox** | Cross-platform: macOS Seatbelt, Linux Landlock/bubblewrap |
-| **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on |
+| **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on. An install from before v12 that has projects and never stored a value gets `auto` (`config.EnsureSandboxDefault`, at daemon start and in `init`) |
 | **Backend selection** | `auto`: platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
 | **macOS backend** | `sandbox-exec -f <profile>` (Seatbelt) |
 | **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed. If Landlock is there but its rules cannot be set, the agent is not started (v12). Landlock can only allow, so the folders that lead to a denied path are allowed entry by entry: something created directly in the home folder after the agent started is not readable to it |
@@ -471,7 +471,7 @@ The answer also has `recent` (dealt with in the last 7 days, at most 20) and `pr
 | Action | What the daemon does |
 |--------|----------------------|
 | Mark reviewed | `SetReviewed` stamps or clears `reviewed_at` |
-| Request changes | `RequestChanges` with a message and line comments. Work that has not landed: the same task is queued again on its own branch (`retry`). An open pull request: a follow-up session starts (`follow_up`). Merged work: a new task is queued (`new_task`) |
+| Request changes | `RequestChanges` with a message and line comments. Work that has not landed: the same task is queued again on its own branch (`retry`); refused when that branch is only on GitHub or belongs to an auto-PR, which the task does not record. An open pull request: a follow-up session starts (`follow_up`). Merged work: a new task is queued (`new_task`) |
 | Undo merge | `UndoMerge` reverts the task's merge commit with a new commit on the checked-out branch and records it as `undone_commit`. Refused while the task is worked on, when the checkout has edits in the way, or when the revert conflicts |
 | Run the app | `StartApp` runs the project's `run_command` in the task's worktree, or in the project folder when the work is merged there, with a free port in `PORT` (`agent/app.go`). The address is read from its output. Stopped by `StopApp`, by any action that changes the work, and with the daemon |
 | Merge, merge anyway, discard, other finish actions | `SessionService.FinishSession` |

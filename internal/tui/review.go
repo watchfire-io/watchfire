@@ -92,6 +92,7 @@ type ReviewActionMsg struct {
 	Err   error
 	Close bool // the work is dealt with
 	Sent  bool // the comments were handed over
+	Of    *pb.TaskId
 }
 
 type reviewPollMsg struct{ Seq int }
@@ -191,6 +192,10 @@ func (m *Model) handleReviewMsg(msg tea.Msg) tea.Cmd {
 		if m.conn != nil {
 			refresh = append(refresh, loadTasksCmd(m.conn, m.projectID), m.refreshSessionsCmd())
 		}
+		// Also when the review was closed or opened again meanwhile.
+		if msg.Sent && msg.Of.GetProjectId() == s.ProjectID && msg.Of.GetTaskNumber() == s.Task.GetTaskNumber() {
+			s.Comments, s.Message = map[lineRef]reviewComment{}, ""
+		}
 		if msg.Seq != s.Seq || m.activeOverlay != overlayReview {
 			// The user has moved on: say it on the status bar.
 			if msg.Err != nil {
@@ -202,9 +207,6 @@ func (m *Model) handleReviewMsg(msg tea.Msg) tea.Cmd {
 		if msg.Err != nil {
 			s.note, s.noteErr = review.Sentence(grpcErrText(msg.Err)), true
 		} else {
-			if msg.Sent {
-				s.Comments, s.Message = map[lineRef]reviewComment{}, ""
-			}
 			if msg.Close {
 				text := msg.Text
 				closed := m.closeReview()
@@ -510,6 +512,7 @@ func (m *Model) sendReviewChanges() tea.Cmd {
 	for _, c := range s.sortedComments() {
 		req.Comments = append(req.Comments, &pb.LineComment{Path: c.Path, Line: c.Line, OldSide: c.Old, Code: c.Code, Text: c.Text})
 	}
+	of := s.id()
 	run := m.reviewDo("Sending…", true, func(ctx context.Context, conn *grpc.ClientConn) (string, error) {
 		resp, err := pb.NewReviewServiceClient(conn).RequestChanges(ctx, req)
 		return review.SentText(resp), err
@@ -519,7 +522,7 @@ func (m *Model) sendReviewChanges() tea.Cmd {
 	}
 	return func() tea.Msg {
 		msg, _ := run().(ReviewActionMsg)
-		msg.Sent = msg.Err == nil
+		msg.Sent, msg.Of = msg.Err == nil, of
 		return msg
 	}
 }
