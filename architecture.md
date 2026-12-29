@@ -1272,11 +1272,14 @@ type WindowScope = { kind: 'home' } | { kind: 'project'; projectId: string } | {
 
 #### Home Window
 
-A sidebar (Go to…, Inbox, Projects, Insights, the project list, Settings) and one page:
+A sidebar (Go to…, Home, the project list, Settings) and one page about all projects, **Home** (`views/Home/`), where the app opens. From top to bottom:
 
-- **Inbox** (`views/Inbox/`) — where the app opens. *Needs you* and *To review* across projects on the left, *Earlier* below them, and the selected item on the right: a review, or the way to an agent's terminal. The first row, **Overview** (`InboxHome.tsx`), shows what is at work, the next useful step for each project (run its ready tasks, write one, set up checks) and where every project stands; it is what opens when nothing waits, and explains the Inbox until the first result arrives. The Review tab of a project uses the same page. `stores/inbox-store.ts` polls it every 5 s and feeds every needs-attention mark in the app (`useAttention`). `j`/`k` move, `e` marks reviewed. After an absence a line says what happened meanwhile. Without projects it is the first-run page.
-- **Projects** (`views/Dashboard/`) — cards or rows for all projects: status dot, task counts, current task, live PTY preview, timers, wildfire phase, sorted by activity. A plain or modifier-click opens the project's window.
-- **Insights** (`views/Insights/`) — numbers over all projects.
+- **Inbox** — *Needs you* first, then results to review, five at a time. An agent's question opens its session. A result opens beside the whole list (`views/Inbox/InboxView.tsx`): *Needs you*, *To review* and *Earlier* on the left, the review on the right. Escape, or Home in the sidebar, leads back. `j`/`k` move, `e` marks reviewed. After an absence a line says what happened meanwhile.
+- **At work now** and **Next** — running sessions with whose turn it is, and the next useful step for each project (run its ready tasks, write one, set up checks).
+- **Insights** (`Dashboard/InsightsRollupCard.tsx`) — sessions, lines, tokens and time over a chosen period; the chart, commits, top projects and agents open below. The period also applies to what each project row says it shipped.
+- **Projects** (`Dashboard/ProjectsSection.tsx`) — rows or cards for all projects: status dot, task counts, current task, live PTY preview, timers, wildfire phase, sorted by activity, with filters. A modifier-click opens the project's window.
+
+`stores/inbox-store.ts` feeds every needs-attention mark in the app (`useAttention`). The Review tab of a project uses the same list and result, with an overview of that project (`InboxHome.tsx`). Without projects Home is the first-run page.
 
 **Review** (`components/review/`): `ReviewScreen` is the same in the Inbox and in a project's Review tab. The diff is highlighted (`lib/highlight.ts`) and goes side by side when there is room; a line number opens a comment on that line. Unsent comments are kept per task (`stores/review-draft-store.ts`).
 
@@ -1367,7 +1370,7 @@ Files dropped on a terminal, and images pasted into it, are inserted as a paste 
 
 **Included:**
 - Multi-window model: home window (dashboard / mission control) + independent per-project windows + optional mini-monitor (window registry, per-window PTY routing, `window-state.json` + session restore, single-instance lock)
-- Home window with Inbox, Projects and Insights + tray click-through
+- Home window: Inbox, Insights and Projects on one page + tray click-through
 - Add Project wizard
 - Chat-primary Project View (Chat/Branches/Logs left; Tasks/Definition/Insights/Secrets/Trash/Settings right; integrated terminal footer)
 - Wildfire mode in the GUI (control + confirm modal + Execute/Refine/Generate phase indicator)
@@ -2634,7 +2637,7 @@ Each phase is a separate agent process. The daemon manages all transitions.
 
 #### G2: Add Project Wizard
 
-**Entry:** Dashboard "Add Project" button or sidebar
+**Entry:** Sidebar "Add Project", or the first-run page
 
 **Step 1 — Project:**
 ```

@@ -401,7 +401,7 @@ export function SettingsTab({ page, projectId, project }: Props) {
               onClick={async () => {
                 await removeProject(projectId)
                 setShowRemoveConfirm(false)
-                setView('dashboard')
+                setView('home')
               }}
             >
               Remove

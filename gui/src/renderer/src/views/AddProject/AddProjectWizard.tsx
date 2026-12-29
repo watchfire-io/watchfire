@@ -169,7 +169,7 @@ export function AddProjectWizard() {
           <button
             type="button"
             aria-label="Cancel"
-            onClick={() => setView('dashboard')}
+            onClick={() => setView('home')}
             className="text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)] transition-colors"
           >
             <ArrowLeft size={18} />
@@ -214,7 +214,7 @@ export function AddProjectWizard() {
       </div>
 
       <div className="flex items-center justify-between px-6 py-4 border-t border-[var(--wf-border)]">
-        <Button variant="ghost" onClick={() => step > 0 ? setStep(step - 1) : setView('dashboard')}>
+        <Button variant="ghost" onClick={() => step > 0 ? setStep(step - 1) : setView('home')}>
           <ArrowLeft size={14} />
           {step > 0 ? 'Back' : 'Cancel'}
         </Button>

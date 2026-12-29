@@ -47,7 +47,8 @@ exec sleep 600
 export async function start() {
   const cleanup = []
   const stop = async () => {
-    for (const f of cleanup.reverse()) await Promise.resolve().then(f).catch(() => {})
+    // A step that hangs must not keep the rest from being cleaned up.
+    for (const f of cleanup.reverse()) await Promise.race([Promise.resolve().then(f).catch(() => {}), sleep(10000)])
   }
   try {
     return await startAll(cleanup, stop)
@@ -218,8 +219,13 @@ async function connect(wsUrl) {
       errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '))
     }
   }
+  ws.onclose = () => {
+    for (const answer of waiting.values()) answer({ error: { message: 'Chrome closed the page' } })
+    waiting.clear()
+  }
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) return reject(new Error(`${method}: Chrome closed the page`))
       const id = ++next
       waiting.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)))
       ws.send(JSON.stringify({ id, method, params }))

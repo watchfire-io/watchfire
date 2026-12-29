@@ -16,6 +16,7 @@ import { useInboxStore } from '../../stores/inbox-store'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useTasksStore } from '../../stores/tasks-store'
 import { FirstRun } from './FirstRun'
+import { Home as HomePage } from '../Home/Home'
 import { InboxHome } from './InboxHome'
 
 const NO_TASKS: Task[] = []
@@ -60,7 +61,11 @@ const taskRow = (projectId: string, t: Task): Row => ({
   at: timestampToMs(t.completedAt)
 })
 
-/** v12 — what waits for the user on the left, the picked result on the right. */
+/**
+ * v12 — what waits for the user on the left, the picked result on the right.
+ * Without a project this is Home: until a result is picked, the whole page is
+ * about all projects.
+ */
 export function InboxView({ projectId }: Props) {
   const items = useInboxStore((s) => s.items)
   const recent = useInboxStore((s) => s.recent)
@@ -75,8 +80,10 @@ export function InboxView({ projectId }: Props) {
   const projectTasks = useTasksStore((s) => (projectId ? (s.tasks[projectId] ?? NO_TASKS) : NO_TASKS))
   const requestFocus = useAppStore((s) => s.requestFocus)
   const focusRequest = useAppStore((s) => s.focusRequest)
+  const homeRequest = useAppStore((s) => s.homeRequest)
   const { toast } = useToast()
-  const [selected, setSelected] = useState('')
+  // A project opens on what waits; Home opens on the overview.
+  const [selected, setSelected] = useState(projectId ? '' : HOME_ROW)
   const [reviewedLimit, setReviewedLimit] = useState(REVIEWED_PAGE)
   const { width, handleDragStart } = usePanelResize({
     storageKey: 'wf-inbox-list-width',
@@ -138,7 +145,19 @@ export function InboxView({ projectId }: Props) {
     setSelected(key)
   }, [])
 
+  // Home in the sidebar leads back from an open result.
+  useEffect(() => {
+    if (!projectId) pick(HOME_ROW)
+  }, [homeRequest, projectId, pick])
+
   const listRef = useRef<HTMLDivElement | null>(null)
+  /** From the page to a result: the list is new, so focus has to follow. */
+  const open = (key: string): void => {
+    pick(key)
+    requestAnimationFrame(() => {
+      listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"]`)?.focus()
+    })
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const el = e.target as HTMLElement | null
@@ -154,13 +173,18 @@ export function InboxView({ projectId }: Props) {
         const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(to)}"]`)
         row?.scrollIntoView({ block: 'nearest' })
         if (inList) row?.focus()
+      } else if (e.key === 'Escape' && !projectId && selected !== HOME_ROW) {
+        pick(HOME_ROW)
       } else if (e.key === 'e') {
         document.querySelector<HTMLElement>('[data-review-action="reviewed"], [data-review-action="dismiss"]')?.click()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [keys, selected, pick])
+  }, [keys, selected, pick, projectId])
+
+  const openSession = (r: Row): void =>
+    requestFocus({ projectId: r.projectId, target: 'main', sessionId: r.item?.sessionId || undefined })
 
   const reviewAll = async (): Promise<void> => {
     const byProject = new Map<string, number[]>()
@@ -174,38 +198,58 @@ export function InboxView({ projectId }: Props) {
   }
 
   if (!projectId && projects.length === 0 && !projectsLoading) return <FirstRun />
-  if (daemonKnown && !supported) {
+  if (projectId && daemonKnown && !supported) {
     return (
       <Centered title="Restart Watchfire to use the Inbox">
         The Watchfire daemon that is running is older than this app. Quit it from the menu bar and open the app again.
       </Centered>
     )
   }
-  if (!loaded) {
+  if (projectId && !loaded) {
     return <Centered title={inboxError ? 'The Inbox could not be read' : 'Loading'}>{inboxError}</Centered>
   }
 
   const current = rows.find((r) => r.key === selected) ?? (pinned?.key === selected ? pinned : undefined)
   const nameOf = (id: string): string => projects.find((p) => p.projectId === id)?.name ?? ''
 
-  const home = (
-    <InboxHome
-      projects={projectId ? standing.filter((p) => p.projectId === projectId) : standing}
-      needsYou={needsYou.length}
-      toReview={toReview.length}
-      busy={new Set(needsYou.filter((r) => r.item?.kind === 'agent').map((r) => r.projectId))}
-      isNew={rows.length === 0}
-      single={projectId !== undefined}
-    />
-  )
-  if (rows.length === 0 && !current) {
+  const busy = new Set(needsYou.filter((r) => r.item?.kind === 'agent').map((r) => r.projectId))
+
+  if (!projectId && !current) {
+    const rowOf = (r: Row) => <InboxRow key={r.key} row={r} showProject wide onPick={() => (r.item?.kind === 'agent' ? openSession(r) : open(r.key))} />
     return (
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {!projectId && <AwayNote items={items} />}
-        {home}
+      <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+        <AwayNote items={items} />
+        <HomePage
+          needsYou={needsYou.map(rowOf)}
+          toReview={toReview.map(rowOf)}
+          onEarlier={reviewed.length > 0 ? () => open(reviewed[0].key) : undefined}
+          onReviewAll={() => void reviewAll()}
+          standing={standing}
+          busy={busy}
+          inboxNote={
+            daemonKnown && !supported
+              ? 'What waits for you cannot be shown: the Watchfire daemon that is running is older than this app. Quit it from the menu bar and open the app again.'
+              : loaded
+                ? undefined
+                : inboxError
+                  ? `What waits for you could not be read: ${inboxError}`
+                  : 'Loading what waits for you…'
+          }
+        />
       </div>
     )
   }
+
+  const overview = (
+    <InboxHome
+      project={standing.find((p) => p.projectId === projectId)}
+      needsYou={needsYou.length}
+      toReview={toReview.length}
+      busy={busy}
+      isNew={rows.length === 0}
+    />
+  )
+  if (rows.length === 0 && !current) return overview
 
   const renderRow = (r: Row) => (
     <InboxRow key={r.key} row={r} selected={r.key === selected} showProject={!projectId} onPick={() => pick(r.key)} />
@@ -227,7 +271,7 @@ export function InboxView({ projectId }: Props) {
             )}
           >
             <Home size={14} aria-hidden="true" className="shrink-0 text-[var(--wf-text-muted)]" />
-            Overview
+            {projectId ? 'Overview' : 'Home'}
           </button>
           {needsYou.length > 0 && (
             <ListGroup title="Needs you" count={needsYou.length}>
@@ -272,9 +316,7 @@ export function InboxView({ projectId }: Props) {
         {current?.item?.kind === 'agent' ? (
           <AgentPane
             item={current.item}
-            onOpen={() =>
-              requestFocus({ projectId: current.projectId, target: 'main', sessionId: current.item?.sessionId || undefined })
-            }
+            onOpen={() => openSession(current)}
           />
         ) : current ? (
           <ReviewScreen
@@ -286,7 +328,7 @@ export function InboxView({ projectId }: Props) {
             onEditTask={() => requestFocus({ projectId: current.projectId, target: 'tasks', taskNumber: current.taskNumber })}
           />
         ) : (
-          home
+          overview
         )}
       </div>
     </div>
@@ -307,7 +349,16 @@ function ListGroup({ title, count, action, children }: { title: string; count: n
   )
 }
 
-function InboxRow({ row, selected, showProject, onPick }: { row: Row; selected: boolean; showProject: boolean; onPick: () => void }) {
+interface InboxRowProps {
+  row: Row
+  selected?: boolean
+  showProject: boolean
+  /** On Home, inside a box of its own. */
+  wide?: boolean
+  onPick: () => void
+}
+
+function InboxRow({ row, selected, showProject, wide, onPick }: InboxRowProps) {
   const it = row.item
   const Icon = !it || it.kind === 'review' || it.kind === 'recent' ? Check : it.kind === 'agent' ? MessageCircleQuestion : it.kind === 'finish' || it.kind === 'pull_request' ? GitPullRequest : AlertTriangle
   const bad = it && ['checks_failed', 'merge_failed', 'task_failed'].includes(it.kind)
@@ -318,7 +369,8 @@ function InboxRow({ row, selected, showProject, onPick }: { row: Row; selected: 
       aria-current={selected ? 'true' : undefined}
       onClick={onPick}
       className={cn(
-        'w-full text-left px-3 py-2 rounded-[var(--wf-radius-md)] border border-transparent transition-colors',
+        'w-full text-left transition-colors',
+        wide ? 'block px-4 py-2.5' : 'px-3 py-2 rounded-[var(--wf-radius-md)] border border-transparent',
         selected ? 'bg-fire-500/10 border-fire-500/30' : 'hover:bg-[var(--wf-bg-elevated)]'
       )}
     >

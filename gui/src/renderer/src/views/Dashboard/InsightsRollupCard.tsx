@@ -1,13 +1,9 @@
-// v6.0 Ember dashboard rollup card.
-//
-// Renders the cross-project insights summary directly under the v4 Beacon
-// status bar — KPI strip, mini stacked-bar of tasks-per-day, top-projects
-// pill list, and an agent stacked bar. Designed to be glanceable: every
-// element has a fixed footprint so nothing reflows when the window
-// selector flips between 7d / 30d / 90d / All.
+// The numbers across all projects, on Home: sessions, lines, tokens and time
+// at a glance, with a chart and the breakdowns behind a button.
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, Sparkles } from 'lucide-react'
+import { AlertTriangle, ChevronDown } from 'lucide-react'
+import { ExportPill } from '../../components/ExportPill'
 import { useAppStore } from '../../stores/app-store'
 import {
   agentSegmentWidths,
@@ -86,9 +82,7 @@ interface InsightsRollupCardProps {
   onWindowChange: (next: InsightsWindow) => void
 }
 
-// The fleet-insights fetch + window state is lifted to Dashboard so the
-// rollup card and the per-card "shipped" lines share one query (v8 Inferno —
-// mission control). This component is now purely presentational.
+// Home owns the query, which the project rows share.
 export function InsightsRollupCard({
   insights,
   loading,
@@ -97,6 +91,7 @@ export function InsightsRollupCard({
   onWindowChange
 }: InsightsRollupCardProps) {
   const state = classifyRollup(insights, loading)
+  const [more, setMore] = useState(readMore)
 
   // Chart controls (v10 Torch): bucket granularity + tasks-vs-lines compare.
   // Persisted like the window preset so the dashboard reopens as configured.
@@ -112,39 +107,43 @@ export function InsightsRollupCard({
   }
 
   return (
-    <section
-      aria-label="All projects"
-      className="rounded-[var(--wf-radius-md)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-4"
-    >
-      <header className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <Sparkles size={14} className="text-[var(--wf-fire)] shrink-0" />
-          <h3 className="text-sm font-semibold text-[var(--wf-text-primary)] truncate">
-            All projects
-          </h3>
-        </div>
+    <section aria-label="Insights">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-2">
+        <h3 className="text-sm font-semibold">Insights</h3>
+        <div className="flex-1" />
         <div className="flex items-center gap-1.5 shrink-0">
-          <CompareToggle on={compareLines} onChange={updateCompare} />
-          <GranularitySelector value={granularity} onChange={updateGranularity} />
+          {more && (
+            <>
+              <CompareToggle on={compareLines} onChange={updateCompare} />
+              <GranularitySelector value={granularity} onChange={updateGranularity} />
+            </>
+          )}
           <WindowSelector value={window} onChange={onWindowChange} />
+          <ExportPill scope={{ kind: 'global' }} label="Export" />
         </div>
       </header>
-
-      {error ? (
-        <p className="text-xs text-[var(--wf-warning)]">
-          Couldn&apos;t load insights: {error.message}
-        </p>
-      ) : state === 'loading' ? (
-        <RollupSkeleton />
-      ) : state === 'empty' ? (
-        <EmptyState />
-      ) : (
-        <RollupBody
-          insights={insights as GlobalInsights}
-          granularity={granularity}
-          compareLines={compareLines}
-        />
-      )}
+      <div className="rounded-[var(--wf-radius-lg)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-4">
+        {error ? (
+          <p className="text-xs text-[var(--wf-warning)]">
+            Couldn&apos;t load insights: {error.message}
+          </p>
+        ) : state === 'loading' ? (
+          <RollupSkeleton />
+        ) : state === 'empty' ? (
+          <EmptyState />
+        ) : (
+          <RollupBody
+            insights={insights as GlobalInsights}
+            granularity={granularity}
+            compareLines={compareLines}
+            more={more}
+            onMore={(on) => {
+              setMore(on)
+              saveMore(on)
+            }}
+          />
+        )}
+      </div>
     </section>
   )
 }
@@ -274,13 +273,34 @@ function RollupSkeleton() {
   )
 }
 
+const MORE_KEY = 'wf-home-insights-more'
+
+function readMore(): boolean {
+  try {
+    return localStorage.getItem(MORE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function saveMore(on: boolean): void {
+  try {
+    localStorage.setItem(MORE_KEY, String(on))
+  } catch {
+    /* storage unavailable — ignore */
+  }
+}
+
 interface RollupBodyProps {
   insights: GlobalInsights
   granularity: InsightsGranularity
   compareLines: boolean
+  /** The chart and the breakdowns are open. */
+  more: boolean
+  onMore: (on: boolean) => void
 }
 
-function RollupBody({ insights, granularity, compareLines }: RollupBodyProps) {
+function RollupBody({ insights, granularity, compareLines, more, onMore }: RollupBodyProps) {
   const selectProject = useAppStore((s) => s.selectProject)
 
   const durationLabel = useMemo(() => formatDuration(insights.sessionsDurationMs), [insights])
@@ -318,36 +338,49 @@ function RollupBody({ insights, granularity, compareLines }: RollupBodyProps) {
         <KpiCell label="Agent time" value={durationLabel} />
       </div>
 
-      <ShippedKpis insights={insights} />
+      {more && (
+        <>
+          {/* Per-day view is a calendar grid. Weeks, months and the "vs lines"
+              compare keep the bars: those need a shared axis, not a calendar. */}
+          {granularity === 'day' && !compareLines ? (
+            <div className="rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] p-2">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)] mb-1.5">
+                Sessions per day
+              </div>
+              <SessionsHeatmap buckets={insights.tasksByDay} windowStart={insights.windowStart} />
+            </div>
+          ) : (
+            <DayStackedBar
+              buckets={insights.tasksByDay}
+              granularity={granularity}
+              compareLines={compareLines}
+            />
+          )}
 
-      {/* Per-day view is a calendar grid. Weeks, months and the "vs lines"
-          compare keep the bars: those need a shared axis, not a calendar. */}
-      {granularity === 'day' && !compareLines ? (
-        <div className="rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] p-2">
-          <div className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)] mb-1.5">
-            Sessions per day
-          </div>
-          <SessionsHeatmap buckets={insights.tasksByDay} windowStart={insights.windowStart} />
-        </div>
-      ) : (
-        <DayStackedBar
-          buckets={insights.tasksByDay}
-          granularity={granularity}
-          compareLines={compareLines}
-        />
+          <ShippedKpis insights={insights} />
+
+          <TopProjectsPills
+            projects={insights.topProjects}
+            onPick={(projectId) => selectProject(projectId)}
+          />
+
+          <TopProjectsByChurn
+            projects={insights.topProjects}
+            onPick={(projectId) => selectProject(projectId)}
+          />
+
+          <AgentStackedBar agents={insights.agentBreakdown} />
+        </>
       )}
-
-      <TopProjectsPills
-        projects={insights.topProjects}
-        onPick={(projectId) => selectProject(projectId)}
-      />
-
-      <TopProjectsByChurn
-        projects={insights.topProjects}
-        onPick={(projectId) => selectProject(projectId)}
-      />
-
-      <AgentStackedBar agents={insights.agentBreakdown} />
+      <button
+        type="button"
+        aria-expanded={more}
+        onClick={() => onMore(!more)}
+        className="inline-flex items-center gap-1 text-xs text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)]"
+      >
+        <ChevronDown size={12} aria-hidden="true" className={cn('transition-transform', more && 'rotate-180')} />
+        {more ? 'Show less' : 'Chart, commits, top projects and agents'}
+      </button>
     </div>
   )
 }

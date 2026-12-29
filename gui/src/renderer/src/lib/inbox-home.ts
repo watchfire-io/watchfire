@@ -1,6 +1,5 @@
 // What the Inbox says when it is not showing a result: how things stand, and
-// what could be done next. projectLine mirrors ProjectLine in
-// internal/review/state.go (terminal and command line); change both.
+// what could be done next.
 
 export interface HomeRun {
   sessionId: string
@@ -24,21 +23,6 @@ export interface HomeProject {
 
 function count(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`
-}
-
-export function projectLine(p: HomeProject): string {
-  const checking = p.running.filter((r) => r.checking).length
-  const parts: string[] = []
-  const add = (n: number, text: string): void => {
-    if (n > 0) parts.push(`${n} ${text}`)
-  }
-  add(p.running.length - checking, 'at work')
-  add(checking, 'being checked')
-  add(p.ready - p.blocked, 'ready to run')
-  add(p.blocked, 'waiting for another task')
-  if (p.drafts > 0) parts.push(count(p.drafts, 'draft'))
-  if (parts.length > 0) return parts.join(', ')
-  return p.tasks === 0 ? 'no tasks yet' : 'all tasks done'
 }
 
 export function headline(needsYou: number, toReview: number): string {
@@ -79,7 +63,7 @@ export function nextSteps(projects: HomeProject[], busy: ReadonlySet<string>, ma
     } else if (p.tasks === 0) {
       step('write', 'No tasks yet', 'Write one')
     } else if (!working && p.ready === 0 && p.drafts > 0) {
-      step('drafts', `${count(p.drafts, 'draft')}, nothing ready to run`, 'Open them')
+      step('drafts', `${count(p.drafts, 'draft')}, nothing ready to run`, p.drafts === 1 ? 'Open it' : 'Open them')
     }
     if (!p.hasChecks && p.tasks > 0) step('checks', 'Finished work is merged without any checks', 'Set up checks')
   }

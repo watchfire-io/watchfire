@@ -70,13 +70,11 @@ function Palette({ onClose }: { onClose: () => void }) {
     }
     if (home) {
       out.push(
-        { id: 'inbox', group: 'Go to', label: 'Inbox', run: () => setView('inbox') },
-        { id: 'projects', group: 'Go to', label: 'Projects', keywords: 'dashboard', run: () => setView('dashboard') },
-        { id: 'insights', group: 'Go to', label: 'Insights', keywords: 'numbers tokens', run: () => setView('insights') },
+        { id: 'home', group: 'Go to', label: 'Home', keywords: 'inbox projects insights dashboard numbers tokens', run: () => setView('home') },
         { id: 'add', group: 'Go to', label: 'Add a project', keywords: 'new folder', run: () => setView('add-project') }
       )
     } else {
-      out.push({ id: 'home', group: 'Go to', label: 'Inbox and all projects', keywords: 'home dashboard', run: () => void window.watchfire.openHomeWindow() })
+      out.push({ id: 'home', group: 'Go to', label: 'Home', keywords: 'inbox all projects insights dashboard', run: () => void window.watchfire.openHomeWindow() })
     }
     out.push({ id: 'settings', group: 'Go to', label: 'App settings', keywords: 'preferences notifications agents', run: () => setView('settings') })
     for (const p of projects) {

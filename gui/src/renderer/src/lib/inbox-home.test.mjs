@@ -1,20 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { headline, nextSteps, projectLine, runTitle } from './inbox-home.ts'
+import { headline, nextSteps, runTitle } from './inbox-home.ts'
 
 const project = (over = {}) => ({
   projectId: 'p', name: 'shop', running: [], ready: 0, blocked: 0, drafts: 0, tasks: 3, hasChecks: true, hasDefinition: true, ...over
 })
 const run = (over = {}) => ({ sessionId: '', mode: 'task', taskNumber: 1, title: 'A', checking: false, ...over })
 const none = new Set()
-
-test('projectLine says the same as the terminal and the command line', () => {
-  assert.equal(projectLine(project({ running: [run(), run({ checking: true })], ready: 3, blocked: 1, drafts: 2 })),
-    '1 at work, 1 being checked, 2 ready to run, 1 waiting for another task, 2 drafts')
-  assert.equal(projectLine(project({ drafts: 1 })), '1 draft')
-  assert.equal(projectLine(project({ tasks: 0 })), 'no tasks yet')
-  assert.equal(projectLine(project()), 'all tasks done')
-})
 
 test('headline', () => {
   assert.equal(headline(0, 0), 'Nothing waits for you')

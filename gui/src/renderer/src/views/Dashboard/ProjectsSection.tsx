@@ -20,19 +20,10 @@ import { useTasksStore } from '../../stores/tasks-store'
 import { ProjectCard } from './ProjectCard'
 import { ProjectRow } from './ProjectRow'
 import { FilterChips } from './FilterChips'
-import { StatusBar } from './StatusBar'
-import { SessionsPanel } from './SessionsPanel'
-import { FirstRun } from '../Inbox/FirstRun'
 import { useAppStore } from '../../stores/app-store'
 import { useAttention } from '../../stores/inbox-store'
-import { useFleetPoll } from '../../hooks/useFleetPoll'
 import { useOpenProjectWindows } from '../../hooks/useOpenProjectWindows'
-import { useGlobalInsights } from '../../hooks/useGlobalInsights'
-import {
-  churnByProjectId,
-  readSavedWindow,
-  type ProjectChurn
-} from '../../lib/insights-rollup'
+import type { ProjectChurn } from '../../lib/insights-rollup'
 import { cn } from '../../lib/utils'
 import {
   DASHBOARD_FILTERS,
@@ -88,7 +79,8 @@ function saveFilter(filter: DashboardFilter): void {
   }
 }
 
-export function Dashboard() {
+/** Every project on Home, by activity, as rows or cards. */
+export function ProjectsSection({ churnByProject }: { churnByProject: Map<string, ProjectChurn> }) {
   const projects = useProjectsStore((s) => s.projects)
   const agentStatuses = useProjectsStore((s) => s.agentStatuses)
   const loading = useProjectsStore((s) => s.loading)
@@ -100,16 +92,7 @@ export function Dashboard() {
   const [layout, setLayout] = useState<DashboardLayout>(readSavedLayout)
   const [filter, setFilter] = useState<DashboardFilter>(readSavedFilter)
 
-  // The "shipped" line of each project, over the period picked in Insights.
-  const [insightsWindow] = useState(readSavedWindow)
-  const { insights: globalInsights } = useGlobalInsights(insightsWindow)
-  useFleetPoll()
   const attention = useAttention()
-  const churnByProject = useMemo(
-    () => churnByProjectId(globalInsights),
-    [globalInsights]
-  )
-
   const counts = useMemo(
     () => dashboardCounts(projects, tasksByProjectId, agentStatuses, attention),
     [projects, tasksByProjectId, agentStatuses, attention]
@@ -163,86 +146,67 @@ export function Dashboard() {
     )
   }
 
-  if (projects.length === 0) {
-    return <FirstRun />
-  }
-
   return (
-    <div className="flex-1 overflow-y-auto p-6">
-      <div className="max-w-5xl mx-auto">
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <h2 className="font-heading text-xl font-semibold text-[var(--wf-text-primary)]">Projects</h2>
-          <LayoutToggle layout={layout} onChange={updateLayout} />
-        </div>
-        <div className="mb-3">
-          <StatusBar
-            projects={projects}
-            tasksByProjectId={tasksByProjectId}
-            agentStatuses={agentStatuses}
-          />
-        </div>
-        {/* v11 — cross-project sessions. Renders nothing (not even its
-            margin) when there are none or the daemon predates sessions. */}
-        <div className="empty:hidden mb-4">
-          <SessionsPanel />
-        </div>
-        <div className="mb-3">
-          <FilterChips active={filter} counts={counts} onChange={updateFilter} />
-        </div>
-        {orderChanged && (
-          <p
-            className="mb-2 text-[11px] text-[var(--wf-text-muted)] italic"
-            title="Needs attention → working → ready → idle"
-          >
-            Sorted by activity
-          </p>
-        )}
-        {sortedProjects.length === 0 ? (
-          <div className="mt-6 rounded-[var(--wf-radius-md)] border border-dashed border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] px-4 py-6 text-center">
-            <p className="text-sm text-[var(--wf-text-muted)]">
-              No projects match this filter.
-            </p>
-            <button
-              type="button"
-              onClick={() => updateFilter('all')}
-              className="mt-3 inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[var(--wf-bg-elevated)] text-[var(--wf-text-secondary)] hover:text-[var(--wf-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fire-500/50"
-            >
-              Show all
-            </button>
-          </div>
-        ) : (
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-            {layout === 'grid' ? (
-              <SortableContext items={sortedProjects.map((p) => p.projectId)} strategy={rectSortingStrategy}>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {sortedProjects.map((p) => (
-                    <SortableProjectCard
-                      key={p.projectId}
-                      project={p}
-                      hasWindow={openWindows.has(p.projectId)}
-                      churn={churnByProject.get(p.projectId)}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            ) : (
-              <SortableContext items={sortedProjects.map((p) => p.projectId)} strategy={verticalListSortingStrategy}>
-                <div className="flex flex-col gap-2">
-                  {sortedProjects.map((p) => (
-                    <SortableProjectRow
-                      key={p.projectId}
-                      project={p}
-                      hasWindow={openWindows.has(p.projectId)}
-                      churn={churnByProject.get(p.projectId)}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            )}
-          </DndContext>
-        )}
+    <section aria-label="Projects">
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h3 className="text-sm font-semibold">Projects</h3>
+        <FilterChips active={filter} counts={counts} onChange={updateFilter} />
+        <div className="flex-1" />
+        <LayoutToggle layout={layout} onChange={updateLayout} />
       </div>
-    </div>
+      {orderChanged && (
+        <p
+          className="mb-2 text-[11px] text-[var(--wf-text-muted)] italic"
+          title="Needs attention → working → ready → idle"
+        >
+          Sorted by activity
+        </p>
+      )}
+      {sortedProjects.length === 0 ? (
+        <div className="mt-6 rounded-[var(--wf-radius-md)] border border-dashed border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] px-4 py-6 text-center">
+          <p className="text-sm text-[var(--wf-text-muted)]">
+            No projects match this filter.
+          </p>
+          <button
+            type="button"
+            onClick={() => updateFilter('all')}
+            className="mt-3 inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[var(--wf-bg-elevated)] text-[var(--wf-text-secondary)] hover:text-[var(--wf-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fire-500/50"
+          >
+            Show all
+          </button>
+        </div>
+      ) : (
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+          {layout === 'grid' ? (
+            <SortableContext items={sortedProjects.map((p) => p.projectId)} strategy={rectSortingStrategy}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {sortedProjects.map((p) => (
+                  <SortableProjectCard
+                    key={p.projectId}
+                    project={p}
+                    hasWindow={openWindows.has(p.projectId)}
+                    churn={churnByProject.get(p.projectId)}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+          ) : (
+            <SortableContext items={sortedProjects.map((p) => p.projectId)} strategy={verticalListSortingStrategy}>
+              <div className="flex flex-col gap-2">
+                {sortedProjects.map((p) => (
+                  <SortableProjectRow
+                    key={p.projectId}
+                    project={p}
+                    hasWindow={openWindows.has(p.projectId)}
+                    churn={churnByProject.get(p.projectId)}
+                  />
+                ))}
+              </div>
+            </SortableContext>
+          )}
+        </DndContext>
+      )}
+    </section>
   )
 }
 
@@ -262,7 +226,7 @@ function LayoutToggle({ layout, onChange }: LayoutToggleProps) {
   return (
     <div
       role="group"
-      aria-label="Dashboard layout"
+      aria-label="Projects layout"
       className="inline-flex items-center gap-0.5 p-0.5 rounded-[var(--wf-radius-md)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] shrink-0"
     >
       <button

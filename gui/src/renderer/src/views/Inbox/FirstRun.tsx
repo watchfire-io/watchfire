@@ -23,7 +23,7 @@ export function FirstRun() {
           <li>Add a folder with a git repository.</li>
           <li>Say what work has to pass, such as your tests. Watchfire can find the commands.</li>
           <li>Write tasks. An agent does each one in its own copy, and it is merged once it passes.</li>
-          <li>Results and questions arrive here, in the Inbox.</li>
+          <li>Results and questions arrive here, on Home.</li>
         </ol>
         {loaded && (
           <p className="mt-5 text-sm">

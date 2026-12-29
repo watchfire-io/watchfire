@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Inbox, LayoutDashboard, ChartColumn, Search, Plus, Settings, PanelLeftClose, PanelLeft, Wifi, WifiOff, Trash2, Bell, ExternalLink, PictureInPicture2 } from 'lucide-react'
+import { Home, Search, Plus, Settings, PanelLeftClose, PanelLeft, Wifi, WifiOff, Trash2, Bell, ExternalLink, PictureInPicture2 } from 'lucide-react'
 import { useDigestStore } from '../stores/digest-store'
 import { useNotificationsStore, type NotificationRecord } from '../stores/notifications-store'
 import { DndContext, closestCenter, type DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -115,9 +115,9 @@ export function Sidebar() {
           onClick={() => window.dispatchEvent(new Event('wf-open-palette'))}
         />
         <SidebarItem
-          icon={<Inbox size={16} />}
-          label="Inbox"
-          active={view === 'inbox'}
+          icon={<Home size={16} />}
+          label="Home"
+          active={view === 'home'}
           collapsed={collapsed}
           badge={
             <CountBadge
@@ -126,21 +126,7 @@ export function Sidebar() {
               title={needsYou > 0 ? `${needsYou} need you` : `${inbox.length} to review`}
             />
           }
-          onClick={() => setView('inbox')}
-        />
-        <SidebarItem
-          icon={<LayoutDashboard size={16} />}
-          label="Projects"
-          active={view === 'dashboard'}
-          collapsed={collapsed}
-          onClick={() => setView('dashboard')}
-        />
-        <SidebarItem
-          icon={<ChartColumn size={16} />}
-          label="Insights"
-          active={view === 'insights'}
-          collapsed={collapsed}
-          onClick={() => setView('insights')}
+          onClick={() => setView('home')}
         />
 
         {/* Project list */}
@@ -282,7 +268,7 @@ export function Sidebar() {
                 if (confirmRemove) {
                   await removeProject(confirmRemove.projectId)
                   setConfirmRemove(null)
-                  setView('dashboard')
+                  setView('home')
                 }
               }}
             >

@@ -18,7 +18,7 @@ function safeSetItem(key: string, value: string): void {
   }
 }
 
-export type AppView = 'inbox' | 'dashboard' | 'insights' | 'project' | 'add-project' | 'settings'
+export type AppView = 'home' | 'project' | 'add-project' | 'settings'
 export type { FocusRequestTarget }
 
 export interface FocusRequest {
@@ -50,6 +50,8 @@ interface AppState {
   theme: 'system' | 'light' | 'dark'
   sidebarCollapsed: boolean
   focusRequest: FocusRequest | null
+  /** Counts the times Home was asked for: from an open result it leads back. */
+  homeRequest: number
 
   setView: (view: AppView) => void
   selectProject: (projectId: string) => void
@@ -68,15 +70,16 @@ const bootScope = getWindowScope()
 
 export const useAppStore = create<AppState>((set) => ({
   windowScope: bootScope,
-  view: bootScope.kind === 'project' ? 'project' : 'inbox',
+  view: bootScope.kind === 'project' ? 'project' : 'home',
   selectedProjectId: bootScope.kind === 'project' ? bootScope.projectId : null,
   connected: false,
   daemonPort: null,
   theme: 'system',
   sidebarCollapsed: safeGetItem('wf-sidebar-collapsed') === 'true',
   focusRequest: null,
+  homeRequest: 0,
 
-  setView: (view) => set({ view }),
+  setView: (view) => set((s) => ({ view, homeRequest: view === 'home' ? s.homeRequest + 1 : s.homeRequest })),
 
   selectProject: (projectId) =>
     set({ view: 'project', selectedProjectId: projectId }),
@@ -103,7 +106,7 @@ export const useAppStore = create<AppState>((set) => ({
 
   requestFocus: (req) =>
     set({
-      view: req.projectId ? 'project' : 'inbox',
+      view: req.projectId ? 'project' : 'home',
       selectedProjectId: req.projectId || null,
       focusRequest: { id: ++focusRequestSeq, ...req }
     })

@@ -49,10 +49,10 @@ async function consume(abort: AbortController): Promise<void> {
         continue
       }
       // No project ID means "open Watchfire / dashboard" — focus the home
-      // window and switch it to the Inbox.
+      // window and switch it to Home.
       if (!ev.projectId) {
         void window.watchfire.openHomeWindow()
-        useAppStore.getState().setView('inbox')
+        useAppStore.getState().setView('home')
         continue
       }
       // A project event opens (or focuses) that project's own window and routes

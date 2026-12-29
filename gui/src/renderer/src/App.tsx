@@ -14,7 +14,6 @@ import { isHomeWindow } from './lib/window-scope'
 import { MiniMonitor } from './views/MiniMonitor/MiniMonitor'
 import { Sidebar } from './components/Sidebar'
 import { ProjectWindowHeader } from './components/ProjectWindowHeader'
-import { Dashboard } from './views/Dashboard/Dashboard'
 import { AddProjectWizard } from './views/AddProject/AddProjectWizard'
 import { ProjectView } from './views/ProjectView/ProjectView'
 import { GlobalSettings } from './views/Settings/GlobalSettings'
@@ -23,7 +22,6 @@ import { DaemonOutdatedBanner } from './components/DaemonOutdatedBanner'
 import { DigestModal } from './components/digest/DigestModal'
 import { CommandPalette } from './components/CommandPalette'
 import { InboxView } from './views/Inbox/InboxView'
-import { InsightsPage } from './views/Insights/InsightsPage'
 import { useInboxStore } from './stores/inbox-store'
 import { asFocusTarget } from './lib/project-nav'
 
@@ -262,9 +260,7 @@ export default function App() {
               view === 'settings' ? <GlobalSettings /> : <ProjectView />
             ) : (
               <>
-                {view === 'inbox' && <InboxView />}
-                {view === 'dashboard' && <Dashboard />}
-                {view === 'insights' && <InsightsPage />}
+                {view === 'home' && <InboxView />}
                 {view === 'add-project' && <AddProjectWizard />}
                 {view === 'project' && <ProjectView />}
                 {view === 'settings' && <GlobalSettings />}
