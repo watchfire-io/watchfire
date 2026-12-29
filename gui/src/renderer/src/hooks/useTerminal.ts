@@ -82,7 +82,9 @@ export function useTerminal({ sessionId, containerRef, visible }: UseTerminalOpt
       const s = useTerminalStore.getState()
       s.unregisterOutputCallback(sessionId)
       s.unregisterExitCallback(sessionId)
-      term.dispose()
+      // Not at once: open() has set a timer that needs the renderer, and it
+      // may not have fired yet. This one fires after it.
+      setTimeout(() => term.dispose())
       termRef.current = null
       fitRef.current = null
     }

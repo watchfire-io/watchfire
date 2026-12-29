@@ -147,7 +147,9 @@ export function useAgentTerminal({ projectId, containerRef, active = false, sess
       observer.disconnect()
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current)
       lastResizeDimsRef.current = null
-      term.dispose()
+      // Not at once: open() has set a timer that needs the renderer, and it
+      // may not have fired yet. This one fires after it.
+      setTimeout(() => term.dispose())
       termRef.current = null
       fitRef.current = null
       bytesReceivedRef.current = 0
