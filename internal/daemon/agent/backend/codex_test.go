@@ -33,6 +33,7 @@ func TestCodexBuildCommandArgs(t *testing.T) {
 
 	want := []string{
 		"--dangerously-bypass-approvals-and-sandbox",
+		"-c", "features.daemon_auto_start=false",
 		"--flag",
 		"do the thing",
 	}
@@ -65,8 +66,8 @@ func TestCodexBuildCommandNoInitialPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildCommand error: %v", err)
 	}
-	if len(cmd.Args) != 1 || cmd.Args[0] != "--dangerously-bypass-approvals-and-sandbox" {
-		t.Errorf("Args = %v, want [--dangerously-bypass-approvals-and-sandbox]", cmd.Args)
+	if len(cmd.Args) != 3 || cmd.Args[0] != "--dangerously-bypass-approvals-and-sandbox" {
+		t.Errorf("Args = %v, want no prompt among them", cmd.Args)
 	}
 }
 

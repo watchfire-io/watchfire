@@ -14,6 +14,7 @@
 
 import { useMemo, useState } from 'react'
 import { AlertTriangle, GitCommitHorizontal, Sparkles } from 'lucide-react'
+import { ExportPill } from '../../components/ExportPill'
 import { useProjectInsights } from '../../hooks/useProjectInsights'
 import {
   agentsBySessions,
@@ -91,7 +92,10 @@ export function InsightsTab({ projectId }: Props) {
               Project insights
             </h3>
           </div>
-          <WindowSelector value={window} onChange={updateWindow} />
+          <div className="flex items-center gap-2">
+            <WindowSelector value={window} onChange={updateWindow} />
+            <ExportPill scope={{ kind: 'project', projectId }} />
+          </div>
         </header>
 
         {error ? (

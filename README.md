@@ -71,13 +71,25 @@ Define your project once. Watchfire feeds agents the right specs, constraints, a
 
 Break big projects into tasks with clear specs. Agents tackle them in order, each in an isolated git worktree branch. Quick-add turns a bullet list into a batch of tasks in one go — GUI modal, TUI overlay, or `watchfire task quick` in your `$EDITOR`.
 
+### ✅ Work That Lands Is Work That Passed
+
+Give a project checks, such as `npm test`, and Watchfire merges a finished task only once it passes them on top of the current branch. When a check fails, the agent gets the output and up to three attempts to fix it; then the task waits for you and the run goes on.
+
+```bash
+watchfire checks suggest --apply   # take the commands from your build files
+watchfire inbox                    # what waits for you, in every project
+watchfire review 12 --diff         # look at a task's work; undo it, or ask for changes
+```
+
+The **Inbox** lists all of it: a page in the app, `v` in the terminal interface. A review shows the checks and the diff; comment on lines and send the comments back to an agent.
+
 ### 🌳 Sessions in Parallel Worktrees
 
 Run several agents side by side in one project, each in its own git worktree: work through the task queue in parallel lanes, or start a session by hand with a prompt. Then choose how each one ends — open a pull request, push, merge locally, keep the branch, or discard. Import GitHub issues as tasks and let the agents work through them. See [Sessions, worktrees and finish actions](#sessions-worktrees-and-finish-actions).
 
 ### 🚀 Scale with Confidence
 
-Run agents across multiple projects in parallel. Monitor live terminal output, review results, and merge — from TUI or GUI. The GUI's integrated terminal spawns your login shell (configurable shell picker in Settings), so `PATH` matches your native terminal.
+Run agents across multiple projects in parallel. The app opens on **Home**, with your activity and every project, and **Sessions** shows each running agent with its live screen. Monitor live terminal output, review results, and merge — from TUI or GUI. The GUI's integrated terminal spawns your login shell (configurable shell picker in Settings), so `PATH` matches your native terminal.
 
 ### 📱 Supervise from Anywhere
 
@@ -121,15 +133,15 @@ watchfire run all --parallel 3                     # work through the task queue
 watchfire run 12 --alongside                       # run one queue task next to the running agent
 ```
 
-In the GUI every project opens on its **Sessions** tab: the agents at work, split into *Interactive* (sessions you chat with — the project chat and the ones you start with **New session**) and *Automated* (wildfire, Run All, task runs), with the selected session's terminal next to the list. **New session** asks where it works: a new worktree branched from any local or remote branch, the worktree of a stopped session, or the main checkout. The **Worktrees** tab lists the worktrees those sessions and tasks made. The TUI has the same shape: tabs across the top, opening on **Sessions**.
+In the GUI every project opens on its **Work** tab: the agents at work, split into *Interactive* (sessions you chat with — the project chat and the ones you start with **New session**) and *Automated* (wildfire, Run All, task runs), with the selected session's terminal next to the list. **New session** asks where it works: a new worktree branched from any local or remote branch, the worktree of a stopped session, or the main checkout. **Settings → Worktrees** lists the worktrees those sessions and tasks made. The TUI opens on **Sessions**, which shows the same.
 
 **Past sessions stay around**
 
-Sessions that have ended are listed under **History** in the Sessions tab, one row per conversation, and survive daemon and app restarts. Open one to read it as a conversation — your messages, the agent's replies, tool calls folded away — and press **Resume** to continue it in a live session, in the folder it ran in. A resumed session joins the conversation it continues, so it never shows up twice. Resume works for Claude Code sessions that left a transcript.
+Sessions that have ended are listed under **History** in the Work tab, one row per conversation, and survive daemon and app restarts. Open one to read it as a conversation — your messages, the agent's replies, tool calls folded away — and press **Resume** to continue it in a live session, in the folder it ran in. A resumed session joins the conversation it continues, so it never shows up twice. Resume works for Claude Code sessions that left a transcript.
 
 **See what the agents did**
 
-The dashboard and each project's **Insights** tab lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
+The **Insights** page and each project's **Review → Insights** lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. The page over all projects adds a table of every project and agent; Home shows the main numbers and the grid. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
 
 **Choose how work finishes**
 
@@ -184,17 +196,17 @@ Imported tasks are drafts by default, so you can read them before an agent acts 
 
 ## Sandbox
 
-Agents run inside the OS sandbox by default — Seatbelt on macOS, Landlock or bubblewrap on Linux — which keeps them out of your credentials (`~/.ssh`, `~/.aws`, …) and personal folders. You can turn it off for everything, or just for the projects that need it:
+Agents run with your permissions by default, as they do in your own terminal. You can put them in the OS sandbox instead — Seatbelt on macOS, Landlock or bubblewrap on Linux — which keeps them out of your credentials (`~/.ssh`, `~/.aws`, …) and personal folders and lets them write only to the project and to caches. You choose when you add a project, and can change it at any time:
 
 ```bash
 watchfire sandbox                 # this project's setting and what it resolves to
 watchfire sandbox off             # never sandbox this project
 watchfire sandbox on              # always sandbox it, whatever the global setting says
 watchfire sandbox global          # follow the global setting again (the default)
-watchfire sandbox --global off    # turn it off for every project that follows the global setting
+watchfire sandbox --global on     # turn it on for every project that follows the global setting
 ```
 
-The same switches are in the GUI (Settings → Defaults → *Sandbox agents*, and each project's Settings tab) and the TUI settings. `--sandbox` / `--no-sandbox` still override a single run. Changes apply the next time an agent starts.
+The same switches are in the GUI (Settings → Agents, and each project's Settings) and the TUI settings. `--sandbox` / `--no-sandbox` still override a single run. Changes apply the next time an agent starts.
 
 ---
 
@@ -249,7 +261,7 @@ difference.
 
 Watchfire is also an **MCP server**: any MCP-capable coding agent can use it
 as a *factory for other agents*. The outer agent plans and reviews;
-Watchfire manufactures the code in sandboxed, git-worktree-isolated runs
+Watchfire manufactures the code in git-worktree-isolated runs
 and merges the results.
 
 The server is **local-only by construction** — its only transport is stdio,
@@ -293,7 +305,7 @@ The server exposes Watchfire's project, task, run, and inspect surfaces as
 18 MCP tools. The canonical loop for an outer agent:
 
 1. `create_task` — file a task with a prompt + acceptance criteria
-2. `run_task` — launch a sandboxed agent on it in an isolated worktree
+2. `run_task` — launch an agent on it in an isolated worktree
 3. `wait_for_task` — block until the run completes (on `timed_out: true`, call it again)
 4. `get_task` — check `success` / `failure_reason` — `done` means the agent
    stopped, not that it succeeded

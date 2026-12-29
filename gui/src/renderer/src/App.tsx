@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useState } from 'react'
+import { useFresh } from './hooks/useFresh'
 import { useAutoReconnect } from './hooks/useAutoReconnect'
 import { useAppStore } from './stores/app-store'
 import { useFocusStore } from './stores/focus-store'
@@ -8,18 +9,25 @@ import { useFocusStore } from './stores/focus-store'
 // subscriber from task 0049 is the call site.
 import { useNotificationsStore } from './stores/notifications-store'
 import { useDigestStore } from './stores/digest-store'
-import { useDaemonStore } from './stores/daemon-store'
+import { useDaemonStore, useSessionsSupported } from './stores/daemon-store'
+import { useSessionsStore } from './stores/sessions-store'
 import { isHomeWindow } from './lib/window-scope'
 import { MiniMonitor } from './views/MiniMonitor/MiniMonitor'
 import { Sidebar } from './components/Sidebar'
 import { ProjectWindowHeader } from './components/ProjectWindowHeader'
-import { Dashboard } from './views/Dashboard/Dashboard'
 import { AddProjectWizard } from './views/AddProject/AddProjectWizard'
 import { ProjectView } from './views/ProjectView/ProjectView'
 import { GlobalSettings } from './views/Settings/GlobalSettings'
 import { UpdateBanner } from './components/UpdateBanner'
 import { DaemonOutdatedBanner } from './components/DaemonOutdatedBanner'
 import { DigestModal } from './components/digest/DigestModal'
+import { CommandPalette } from './components/CommandPalette'
+import { Home } from './views/Home/Home'
+import { InboxView } from './views/Inbox/InboxView'
+import { InsightsPage } from './views/Insights/InsightsPage'
+import { SessionsPage } from './views/Sessions/SessionsPage'
+import { useInboxStore } from './stores/inbox-store'
+import { asFocusTarget } from './lib/project-nav'
 
 // Eagerly read the store so its factory runs at app load — that's where the
 // two notification-sound Audio elements get preloaded so the first play()
@@ -57,7 +65,7 @@ export default function App() {
 
   // When the user clicks an OS notification, route by kind. v6.0 Ember
   // WEEKLY_DIGEST clicks open the DigestModal with today's digest;
-  // TASK_FAILED / RUN_COMPLETE route to the failing project's TasksTab.
+  // TASK_FAILED / RUN_COMPLETE route to the project's Review tab.
   useEffect(() => {
     window.watchfire.onNotificationClick(({ kind, projectId, taskNumber }) => {
       if (kind === 'WEEKLY_DIGEST') {
@@ -75,7 +83,7 @@ export default function App() {
       if (!projectId) return
       requestFocus({
         projectId,
-        target: 'tasks',
+        target: 'review',
         taskNumber: taskNumber || undefined
       })
     })
@@ -87,17 +95,15 @@ export default function App() {
   // so this (project) window surfaces the relevant tab/task. Reuses the same
   // requestFocus path as notification clicks.
   useEffect(() => {
-    window.watchfire.onProjectFocus(({ projectId, target, taskNumber, sessionId, finishTask, followUpTask }) => {
+    window.watchfire.onProjectFocus(({ projectId, target, taskNumber, sessionId, finishTask }) => {
       if (!projectId) return
-      const t = target === 'tasks' || target === 'task' ? target : 'main'
       requestFocus({
         projectId,
-        target: t,
+        target: asFocusTarget(target),
         taskNumber: taskNumber || undefined,
         // v11 — dashboard Sessions click-through.
         sessionId: sessionId || undefined,
-        finishTask: finishTask || undefined,
-        followUpTask: followUpTask || undefined
+        finishTask: finishTask || undefined
       })
     })
   }, [requestFocus])
@@ -126,6 +132,16 @@ export default function App() {
       if (timer) clearTimeout(timer)
     }
   }, [connected, daemonPort, refreshDaemon])
+
+  // v12 — the Inbox, read once here for every view and badge in this window.
+  const refreshInbox = useInboxStore((s) => s.refresh)
+  const apiLevel = useDaemonStore((s) => s.apiLevel)
+  useFresh(refreshInbox, { topics: ['tasks', 'sessions', 'project'], every: 5000 }, connected && apiLevel !== null)
+
+  // Every project's sessions, for the home window's pages and sidebar.
+  const fetchSessions = useSessionsStore((s) => s.fetchAll)
+  const sessionsSupported = useSessionsSupported()
+  useFresh(fetchSessions, { topics: ['sessions', 'tasks'], every: 5000 }, connected && sessionsSupported && isHomeWindow())
 
   // Open the tray-driven focus stream when the daemon connects so a click
   // in the menu bar can route the GUI to a specific project / tab. The
@@ -253,7 +269,10 @@ export default function App() {
               view === 'settings' ? <GlobalSettings /> : <ProjectView />
             ) : (
               <>
-                {view === 'dashboard' && <Dashboard />}
+                {view === 'home' && <Home />}
+                {view === 'inbox' && <InboxView />}
+                {view === 'sessions' && <SessionsPage />}
+                {view === 'insights' && <InsightsPage />}
                 {view === 'add-project' && <AddProjectWizard />}
                 {view === 'project' && <ProjectView />}
                 {view === 'settings' && <GlobalSettings />}
@@ -281,6 +300,7 @@ export default function App() {
           WEEKLY_DIGEST event lands or the user clicks the bell-icon
           notification center's Digests tab. */}
       <DigestModal />
+      <CommandPalette />
     </div>
   )
 }

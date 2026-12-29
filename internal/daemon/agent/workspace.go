@@ -63,6 +63,15 @@ func PrepareWorkspace(projectPath string, proj *models.Project, t *models.Task) 
 	if info, statErr := os.Stat(ws.Path); statErr == nil && info.IsDir() {
 		return ws, false, nil
 	}
+	repair := t.VerifyState == models.VerifyFixing || t.VerifyState == models.VerifyFailed || t.ChangeRequest != ""
+	if !ws.Managed && repair && branchExists(projectPath, ws.Branch) {
+		// v12: the branch holds work that is to be repaired or changed, not a
+		// leftover.
+		if stepErr := ensureCheckout(projectPath, ws); stepErr != nil {
+			return ws, false, stepErr
+		}
+		return ws, true, nil
+	}
 	if !ws.Managed {
 		// v10 path, untouched: stale watchfire/<n> branch is deleted and
 		// recreated from HEAD.
@@ -286,12 +295,21 @@ func PromptWorkspace(projectPath string, proj *models.Project, t *models.Task, w
 // to create the worktree.
 func ComposeTaskPrompts(projectPath string, proj *models.Project, t *models.Task) (userPrompt, systemPrompt string) {
 	userPrompt = prompts.ComposeTaskUserPrompt(t.TaskNumber, t.Title)
+	notes := checksNote(proj)
+	if t.ChangeRequest != "" {
+		notes += changeNote(t)
+		userPrompt = fmt.Sprintf("Rework Task #%04d: %s — the user looked at the result and asked for changes; your instructions list them", t.TaskNumber, t.Title)
+	}
+	if fix := fixNote(projectPath, t); fix != "" {
+		notes += fix
+		userPrompt = fmt.Sprintf("Repair Task #%04d: %s — it did not pass verification; your instructions say why", t.TaskNumber, t.Title)
+	}
 	ws, err := PlanWorkspace(projectPath, proj, t)
 	if err != nil {
-		return userPrompt, prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria)
+		return userPrompt, prompts.ComposeTaskSystemPrompt(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria) + notes
 	}
 	return userPrompt, prompts.ComposeTaskSystemPromptIn(proj, t.TaskNumber, t.Title, t.Prompt, t.AcceptanceCriteria,
-		PromptWorkspace(projectPath, proj, t, ws))
+		PromptWorkspace(projectPath, proj, t, ws)) + notes
 }
 
 // RestoreTaskBookkeeping puts back the daemon-owned fields of a task file
@@ -323,6 +341,21 @@ func RestoreTaskBookkeeping(projectPath string, guard *models.Task) bool {
 	restore(&t.Kind, guard.Kind)
 	restore(&t.Branch, guard.Branch)
 	restore(&t.WorktreePath, guard.WorktreePath)
+	restore(&t.VerifyState, guard.VerifyState)
+	restore(&t.UndoneCommit, guard.UndoneCommit)
+	restore(&t.ChangeRequest, guard.ChangeRequest)
+	if (t.ReviewedAt == nil) != (guard.ReviewedAt == nil) {
+		t.ReviewedAt = guard.ReviewedAt // only the user marks work reviewed
+		changed = true
+	}
+	if t.VerifyAttempts != guard.VerifyAttempts {
+		t.VerifyAttempts = guard.VerifyAttempts
+		changed = true
+	}
+	if len(t.DependsOn) == 0 && len(guard.DependsOn) > 0 {
+		t.DependsOn = guard.DependsOn
+		changed = true
+	}
 	if t.FollowUpOf != guard.FollowUpOf {
 		t.FollowUpOf = guard.FollowUpOf
 		changed = true

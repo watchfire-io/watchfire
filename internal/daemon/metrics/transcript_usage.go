@@ -18,7 +18,14 @@ import (
 type transcriptLine struct {
 	Type      string `json:"type"`
 	Timestamp string `json:"timestamp"`
-	Message   *struct {
+	// Codex reports running totals for the whole conversation instead.
+	Payload *struct {
+		Type string `json:"type"`
+		Info *struct {
+			Total *codexTotals `json:"total_token_usage"`
+		} `json:"info"`
+	} `json:"payload"`
+	Message *struct {
 		ID    string `json:"id"`
 		Usage *struct {
 			InputTokens              int64 `json:"input_tokens"`
@@ -27,6 +34,14 @@ type transcriptLine struct {
 			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 		} `json:"usage"`
 	} `json:"message"`
+}
+
+// codexTotals are Codex's running totals; Input includes the cached part.
+type codexTotals struct {
+	Input      int64 `json:"input_tokens"`
+	Cached     int64 `json:"cached_input_tokens"`
+	CacheWrite int64 `json:"cache_write_input_tokens"`
+	Output     int64 `json:"output_tokens"`
 }
 
 // TranscriptUsage sums the token usage recorded in a JSONL transcript.
@@ -61,6 +76,10 @@ func TranscriptUsageSince(path string, since time.Time) (models.LogUsage, error)
 	byMessage := map[string]usage{}
 	var order []string
 	anonymous := 0
+	// Codex: the totals before this run, the latest ones, and how often they
+	// went up (one model response each).
+	var before, latest codexTotals
+	responses := 0
 
 	// Transcript lines can be several megabytes (tool results are inlined),
 	// so read with a Reader instead of a fixed-buffer Scanner.
@@ -69,7 +88,18 @@ func TranscriptUsageSince(path string, since time.Time) (models.LogUsage, error)
 		line, readErr := r.ReadBytes('\n')
 		if len(line) > 0 {
 			var tl transcriptLine
-			if json.Unmarshal(line, &tl) == nil && tl.Message != nil && tl.Message.Usage != nil && !stampedBefore(tl.Timestamp, since) {
+			parsed := json.Unmarshal(line, &tl) == nil
+			if parsed && tl.Type == "event_msg" && tl.Payload != nil && tl.Payload.Type == "token_count" &&
+				tl.Payload.Info != nil && tl.Payload.Info.Total != nil {
+				total := *tl.Payload.Info.Total
+				if stampedBefore(tl.Timestamp, since) {
+					before = total
+				} else if total != latest && total != before {
+					responses++
+				}
+				latest = total
+			}
+			if parsed && tl.Message != nil && tl.Message.Usage != nil && !stampedBefore(tl.Timestamp, since) {
 				u := tl.Message.Usage
 				id := tl.Message.ID
 				if id == "" {
@@ -102,7 +132,13 @@ func TranscriptUsageSince(path string, since time.Time) (models.LogUsage, error)
 		out.CacheRead += u.cacheRead
 		out.CacheWrite += u.cacheWrite
 	}
-	out.Messages = len(order)
+	out.Messages = len(order) + responses
+	if responses > 0 {
+		out.Input += latest.Input - latest.Cached - (before.Input - before.Cached)
+		out.Output += latest.Output - before.Output
+		out.CacheRead += latest.Cached - before.Cached
+		out.CacheWrite += latest.CacheWrite - before.CacheWrite
+	}
 	return out, nil
 }
 

@@ -22,6 +22,15 @@ func (f *fakeProjectClient) ListProjects(context.Context, *emptypb.Empty, ...grp
 	return &pb.ProjectList{Projects: f.projects}, nil
 }
 
+func (f *fakeProjectClient) GetProject(_ context.Context, req *pb.ProjectId, _ ...grpc.CallOption) (*pb.Project, error) {
+	for _, p := range f.projects {
+		if p.ProjectId == req.ProjectId {
+			return p, nil
+		}
+	}
+	return &pb.Project{}, nil
+}
+
 type fakeSettingsClient struct {
 	pb.SettingsServiceClient
 	agents []*pb.AgentInfo

@@ -38,11 +38,10 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/watchfire-io/watchfire/internal/config"
+	"github.com/watchfire-io/watchfire/internal/daemonclient"
 	"github.com/watchfire-io/watchfire/internal/mcpserver/install"
 	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
@@ -345,8 +344,8 @@ func testFactoryLoop(t *testing.T, env *e2eEnv) {
 			t.Errorf("tool %q: inputSchema.type = %v, want object", name, schema["type"])
 		}
 	}
-	if len(listed.Tools) != 22 {
-		t.Errorf("tools/list returned %d tools, want 22", len(listed.Tools))
+	if len(listed.Tools) != 25 {
+		t.Errorf("tools/list returned %d tools, want 25", len(listed.Tools))
 	}
 
 	// list_projects — the fixture project, reachable and idle.
@@ -622,8 +621,11 @@ func testOnboardingConsistency(t *testing.T, env *e2eEnv) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 
-	conn, err := grpc.NewClient(fmt.Sprintf("localhost:%d", env.daemonPort),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	info, err := config.LoadDaemonInfo() // HOME is the test's own; carries the token
+	if err != nil || info == nil {
+		t.Fatalf("load daemon info: %v", err)
+	}
+	conn, err := daemonclient.Dial(info)
 	if err != nil {
 		t.Fatalf("dial daemon: %v", err)
 	}

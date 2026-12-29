@@ -24,12 +24,12 @@ type DetailTarget =
   | null
 
 function formatEvents(events?: IntegrationEvents): string {
-  if (!events) return '(none)'
+  if (!events) return ''
   const parts: string[] = []
-  if (events.taskFailed) parts.push('TASK_FAILED')
-  if (events.runComplete) parts.push('RUN_COMPLETE')
-  if (events.weeklyDigest) parts.push('WEEKLY_DIGEST')
-  return parts.length === 0 ? '(no events)' : parts.join(' · ')
+  if (events.taskFailed) parts.push('Failed tasks')
+  if (events.runComplete) parts.push('Finished runs')
+  if (events.weeklyDigest) parts.push('Weekly digest')
+  return parts.length === 0 ? 'Nothing selected' : parts.join(', ')
 }
 
 interface CardProps {
@@ -56,16 +56,18 @@ function IntegrationCard({ kind, label, urlLabel, events, muteCount, onEdit, fie
       }}
     >
       <div className="flex items-center gap-2">
-        <span className="text-xs uppercase tracking-wider text-[var(--wf-text-muted)] font-semibold">
+        <span className="text-sm font-medium text-[var(--wf-text-primary)]">
           {kind}
         </span>
-        <span className="text-sm font-medium text-[var(--wf-text-primary)]">{label || '(unnamed)'}</span>
+        <span className="text-sm text-[var(--wf-text-muted)]">{label || 'No name'}</span>
       </div>
-      <div className="text-xs text-[var(--wf-text-muted)] truncate font-mono">{urlLabel || '—'}</div>
-      <div className="flex items-center gap-2 mt-1">
-        <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--wf-bg-elevated)] text-[var(--wf-text-secondary)]">
-          {formatEvents(events)}
-        </span>
+      {urlLabel && <div className="text-xs text-[var(--wf-text-muted)] truncate font-mono">{urlLabel}</div>}
+      <div className="flex items-center gap-2">
+        {formatEvents(events) !== '' && (
+          <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--wf-bg-elevated)] text-[var(--wf-text-secondary)]">
+            {formatEvents(events)}
+          </span>
+        )}
         {muteCount > 0 && (
           <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--wf-bg-elevated)] text-[var(--wf-text-muted)]">
             {muteCount} muted
@@ -127,11 +129,9 @@ export function IntegrationsSection() {
 
   return (
     <section>
-      <h3 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider mb-1">
-        Integrations
-      </h3>
+      <h3 className="text-sm font-semibold mb-1">Send notifications elsewhere</h3>
       <p className="text-xs text-[var(--wf-text-muted)] mb-3">
-        Forward Watchfire's notifications to outside channels.
+        Failed tasks, finished runs and the weekly digest, where you already read things.
       </p>
 
       <div className="space-y-3 mb-3" data-setting-field-id="integrations-list">
@@ -185,10 +185,10 @@ export function IntegrationsSection() {
           <div className="flex flex-col gap-1 min-w-0">
             <div className="flex items-center gap-2">
               <Send size={13} className="text-[var(--wf-text-muted)] shrink-0" />
-              <span className="text-xs uppercase tracking-wider text-[var(--wf-text-muted)] font-semibold">
+              <span className="text-sm font-medium text-[var(--wf-text-primary)]">
                 Telegram
               </span>
-              <span className="text-sm font-medium text-[var(--wf-text-primary)]">
+              <span className="text-sm text-[var(--wf-text-muted)]">
                 {telegramConfigured
                   ? 'Bot bridge'
                   : config?.telegram
@@ -202,7 +202,7 @@ export function IntegrationsSection() {
                   {formatEvents(config?.telegram?.enabledEvents)}
                 </span>
                 <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--wf-bg-elevated)] text-[var(--wf-text-muted)]">
-                  {config?.telegram?.pairedChats?.length ?? 0} paired chat(s)
+                  {config?.telegram?.pairedChats?.length ?? 0} paired
                 </span>
                 {telegramMutedCount > 0 && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--wf-bg-elevated)] text-[var(--wf-text-muted)]">
@@ -218,7 +218,7 @@ export function IntegrationsSection() {
           </div>
           {telegramConfigured ? (
             <span className="shrink-0 text-xs px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-medium">
-              Configured ✓
+              Connected
             </span>
           ) : (
             <Button
@@ -236,11 +236,11 @@ export function IntegrationsSection() {
         </div>
         <IntegrationCard
           kind="GitHub"
-          label={config?.github?.enabled ? 'Auto-PR enabled' : 'Auto-PR (disabled)'}
+          label={config?.github?.enabled ? 'Opens a pull request for finished work' : 'Can open a pull request for finished work'}
           urlLabel={
             config?.github?.enabled
-              ? `${config.github.draftDefault ? 'draft · ' : ''}${(config.github.projectScopes?.length ?? 0) > 0 ? `${config.github.projectScopes.length} project(s)` : 'all projects'}`
-              : '—'
+              ? `${config.github.draftDefault ? 'as draft, ' : ''}${(config.github.projectScopes?.length ?? 0) > 0 ? `${config.github.projectScopes.length} projects` : 'all projects'}`
+              : ''
           }
           muteCount={0}
           onEdit={() => setTarget({ kind: IntegrationKind.GITHUB })}
@@ -250,7 +250,7 @@ export function IntegrationsSection() {
       {!target && (
         <div className="relative">
           <Button variant="secondary" size="sm" onClick={() => setPickerOpen((o) => !o)}>
-            Add integration ▾
+            Add Slack, Discord or a webhook
           </Button>
           {pickerOpen && (
             <div className="absolute z-10 mt-1 bg-[var(--wf-bg-elevated)] border border-[var(--wf-border)] rounded-[var(--wf-radius-md)] shadow-lg">
@@ -259,7 +259,7 @@ export function IntegrationsSection() {
                 { label: 'Slack', kind: IntegrationKind.SLACK },
                 { label: 'Discord', kind: IntegrationKind.DISCORD },
                 { label: 'Telegram', kind: IntegrationKind.TELEGRAM, icon: Send },
-                { label: 'GitHub Auto-PR', kind: IntegrationKind.GITHUB }
+                { label: 'GitHub pull requests', kind: IntegrationKind.GITHUB }
               ].map((p) => (
                 <button
                   key={p.label}

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { getWindowScope, type WindowScope } from '../lib/window-scope'
+import type { FocusRequestTarget } from '../lib/project-nav'
 
 function safeGetItem(key: string): string | null {
   try {
@@ -17,10 +18,8 @@ function safeSetItem(key: string, value: string): void {
   }
 }
 
-export type AppView = 'dashboard' | 'project' | 'add-project' | 'settings'
-// 'settings' (v10 Torch, task 0148) routes a project window to its project
-// Settings tab — used by Cmd+, and the app-menu Settings item.
-export type FocusRequestTarget = 'main' | 'tasks' | 'task' | 'settings'
+export type AppView = 'home' | 'inbox' | 'sessions' | 'insights' | 'project' | 'add-project' | 'settings'
+export type { FocusRequestTarget }
 
 export interface FocusRequest {
   // Monotonic id so consumers can detect a fresh request even when the
@@ -34,8 +33,6 @@ export interface FocusRequest {
   sessionId?: string
   // …or select this task's waiting work so its finish bar shows.
   finishTask?: number
-  // …or open the Follow up dialog for this task's pull request.
-  followUpTask?: number
 }
 
 interface AppState {
@@ -53,6 +50,8 @@ interface AppState {
   theme: 'system' | 'light' | 'dark'
   sidebarCollapsed: boolean
   focusRequest: FocusRequest | null
+  /** Counts the times the Inbox was asked for: from an open result it leads back. */
+  inboxRequest: number
 
   setView: (view: AppView) => void
   selectProject: (projectId: string) => void
@@ -71,15 +70,16 @@ const bootScope = getWindowScope()
 
 export const useAppStore = create<AppState>((set) => ({
   windowScope: bootScope,
-  view: bootScope.kind === 'project' ? 'project' : 'dashboard',
+  view: bootScope.kind === 'project' ? 'project' : 'home',
   selectedProjectId: bootScope.kind === 'project' ? bootScope.projectId : null,
   connected: false,
   daemonPort: null,
   theme: 'system',
   sidebarCollapsed: safeGetItem('wf-sidebar-collapsed') === 'true',
   focusRequest: null,
+  inboxRequest: 0,
 
-  setView: (view) => set({ view }),
+  setView: (view) => set((s) => ({ view, inboxRequest: view === 'inbox' ? s.inboxRequest + 1 : s.inboxRequest })),
 
   selectProject: (projectId) =>
     set({ view: 'project', selectedProjectId: projectId }),
@@ -106,7 +106,7 @@ export const useAppStore = create<AppState>((set) => ({
 
   requestFocus: (req) =>
     set({
-      view: req.projectId ? 'project' : 'dashboard',
+      view: req.projectId ? 'project' : 'home',
       selectedProjectId: req.projectId || null,
       focusRequest: { id: ++focusRequestSeq, ...req }
     })

@@ -166,5 +166,5 @@ test('SessionTerminal is mounted exactly once, behind the Sessions tab', async (
   const viewSrc = await readFile(resolve(here, '..', '..', 'ProjectView.tsx'), 'utf8')
   assert.equal((viewSrc.match(/<SessionsTab\s/g) || []).length, 1,
     'SessionsTab should be mounted exactly once in ProjectView.tsx')
-  assert.match(viewSrc, /tab\s*===\s*['"]sessions['"]\s*&&\s*<SessionsTab/)
+  assert.match(viewSrc, /page\s*===\s*['"]sessions['"]\s*&&\s*<SessionsTab/)
 })

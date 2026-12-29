@@ -28,22 +28,47 @@ export const FINISH_ACTIONS: FinishActionDef[] = [
 /** Values a project default or a per-task override may take (no `discard`). */
 export const CONFIGURABLE_FINISH_VALUES = ['ask', 'pr', 'push', 'merge', 'keep_branch', 'keep_worktree']
 
-export const LEGACY_FINISH_LABEL = 'Legacy (auto-merge settings)'
+// '' is the way from before finish actions: the project's own merge switch.
+export const AUTO_MERGE_LABEL = 'Merge it'
+export const NO_MERGE_LABEL = 'Leave its branch and worktree'
 
-/** Human label for any finish-action value; '' is the legacy v10 path. */
-export function finishActionLabel(action: string | undefined | null): string {
+/** Human label for any finish-action value. */
+export function finishActionLabel(action: string | undefined | null, autoMerge = true): string {
   const value = (action ?? '').trim()
-  if (value === '') return LEGACY_FINISH_LABEL
+  if (value === '') return autoMerge ? AUTO_MERGE_LABEL : NO_MERGE_LABEL
   if (value === 'ask') return 'Ask me'
   const def = FINISH_ACTIONS.find((a) => a.action === value)
   return def ? def.label : value
 }
 
-/** Options for the project Workflow "When done" select. */
-export function workflowFinishOptions(): FinishOption[] {
+// The two ways '' can go, as values of the project's select.
+export const FINISH_AUTO_MERGE = 'auto'
+export const FINISH_NO_MERGE = 'none'
+
+/** The project's choice as one value, though it is stored in two settings. */
+export function projectFinishValue(finishAction: string | undefined | null, autoMerge: boolean): string {
+  const value = (finishAction ?? '').trim()
+  return value !== '' ? value : autoMerge ? FINISH_AUTO_MERGE : FINISH_NO_MERGE
+}
+
+/** The two settings a choice stands for; autoMerge is left alone by the explicit actions. */
+export function finishSettings(value: string): { finishAction: string; autoMerge?: boolean } {
+  if (value === FINISH_AUTO_MERGE) return { finishAction: '', autoMerge: true }
+  if (value === FINISH_NO_MERGE) return { finishAction: '', autoMerge: false }
+  return { finishAction: value }
+}
+
+/** Options for what a project does with finished work. */
+export function projectFinishOptions(): FinishOption[] {
   return [
-    { value: '', label: LEGACY_FINISH_LABEL },
-    ...CONFIGURABLE_FINISH_VALUES.map((value) => ({ value, label: finishActionLabel(value) }))
+    { value: FINISH_AUTO_MERGE, label: AUTO_MERGE_LABEL },
+    { value: 'pr', label: 'Open a pull request' },
+    { value: 'push', label: 'Push its branch' },
+    { value: 'ask', label: 'Ask me' },
+    { value: 'keep_branch', label: 'Keep its branch, remove the worktree' },
+    { value: 'keep_worktree', label: 'Keep its branch and worktree' },
+    { value: 'merge', label: 'Merge it, even where pull requests are on for GitHub' },
+    { value: FINISH_NO_MERGE, label: NO_MERGE_LABEL }
   ]
 }
 
@@ -51,9 +76,9 @@ export function workflowFinishOptions(): FinishOption[] {
  * Options for the task modal's "When done" select. The empty value inherits
  * the project default and names what that currently resolves to.
  */
-export function taskFinishOptions(projectFinishAction: string | undefined | null): FinishOption[] {
+export function taskFinishOptions(projectFinishAction: string | undefined | null, autoMerge = true): FinishOption[] {
   return [
-    { value: '', label: `Project default (${finishActionLabel(projectFinishAction)})` },
+    { value: '', label: `Project default (${finishActionLabel(projectFinishAction, autoMerge)})` },
     ...CONFIGURABLE_FINISH_VALUES.map((value) => ({ value, label: finishActionLabel(value) }))
   ]
 }
@@ -76,7 +101,8 @@ export function waitingFinishText(finishAction: string | undefined | null): stri
 }
 
 /** Past-tense confirmation shown after FinishSession succeeds. */
-export function finishedText(action: string, hasPrUrl: boolean): string {
+export function finishedText(action: string, hasPrUrl: boolean, checking = false): string {
+  if (checking) return `Checking the work first — then: ${finishActionLabel(action)}`
   switch (action) {
     case 'pr':
       return hasPrUrl ? 'Pull request opened' : 'Branch pushed for a pull request'
@@ -96,9 +122,9 @@ export function finishedText(action: string, hasPrUrl: boolean): string {
 }
 
 /** Toast text after a successful finish; carries the PR link when there is one. */
-export function finishedToastText(taskLabel: string, action: string, prUrl: string | undefined | null): string {
+export function finishedToastText(taskLabel: string, action: string, prUrl: string | undefined | null, checking = false): string {
   const url = (prUrl ?? '').trim()
-  const base = `${taskLabel} · ${finishedText(action, url !== '')}`
+  const base = `${taskLabel} · ${finishedText(action, url !== '', checking)}`
   return url !== '' ? `${base}: ${url}` : base
 }
 

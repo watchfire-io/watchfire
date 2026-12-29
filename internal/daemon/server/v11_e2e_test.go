@@ -23,11 +23,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	gitpkg "github.com/watchfire-io/watchfire/internal/daemon/git"
+	"github.com/watchfire-io/watchfire/internal/daemonclient"
 	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
@@ -37,11 +37,13 @@ const fakeAgentScript = `#!/bin/bash
 name=""
 prompt=""
 resume=""
+system=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) name="$2"; shift 2 ;;
-    --append-system-prompt) shift 2 ;;
+    --append-system-prompt) system="$2"; shift 2 ;;
     --resume) resume="$2"; shift 2 ;;
+    --settings) shift 2 ;;
     --*) shift ;;
     *) prompt="$1"; shift ;;
   esac
@@ -55,8 +57,14 @@ case "$name" in
     echo "from session: $prompt" > "session-$n.txt"
     git add -A && git commit -q -m "session $n work"
     echo "SESSION-READY"
+    [ -f "$log.session-exits" ] && exit 0
     while IFS= read -r line; do echo "GOT:$line"; echo "input $n $line" >> "$log"; done
     exec sleep 600
+    ;;
+  *:review:*)
+    echo "review $n" >> "$log"
+    . "$log.review"
+    exit 0
     ;;
   *:chat*)
     echo "CHAT-READY"
@@ -65,7 +73,9 @@ case "$name" in
   *)
     echo "start $n slot=$WATCHFIRE_SESSION_SLOT pwd=$PWD branch=$(git rev-parse --abbrev-ref HEAD)" >> "$log"
     sleep "${FAKE_AGENT_TASK_SECONDS:-2}"
-    echo "task $n" > "task-$n.txt"
+    echo "task $n" >> "task-$n.txt"
+    # A test can add behavior of its own; $n, $system and $prompt are set.
+    [ -f "$log.hook" ] && . "$log.hook"
     git add -A && git commit -q -m "task $n"
     echo "end $n" >> "$log"
     f="$WATCHFIRE_PROJECT_ROOT/.watchfire/tasks/$n.yaml"
@@ -84,6 +94,7 @@ type e2e struct {
 	conn     *grpc.ClientConn
 	agents   pb.AgentServiceClient
 	sessions pb.SessionServiceClient
+	review   pb.ReviewServiceClient
 	tasks    pb.TaskServiceClient
 	projects pb.ProjectServiceClient
 	daemon   pb.DaemonServiceClient
@@ -136,28 +147,52 @@ func newE2E(t *testing.T) *e2e {
 		t.Fatal(err)
 	}
 
+	e := &e2e{t: t, home: home, agentLog: agentLog}
+	e.startDaemon()
+	t.Cleanup(func() {
+		e.stopDaemon()
+		// A task's metrics are written in the background and may still land;
+		// removing the folder at the same moment would fail the test.
+		for end := time.Now().Add(5 * time.Second); os.RemoveAll(home) != nil && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+	return e
+}
+
+// startDaemon brings up a daemon on the test's HOME and connects to it. With
+// stopDaemon it lets a test restart the daemon the way a user would.
+func (e *e2e) startDaemon() {
+	e.t.Helper()
 	srv, err := New(0)
 	if err != nil {
-		t.Fatalf("server.New: %v", err)
+		e.t.Fatalf("server.New: %v", err)
 	}
 	go func() { _ = srv.Serve() }()
-	t.Cleanup(srv.Stop)
 
-	conn, err := grpc.NewClient(fmt.Sprintf("localhost:%d", srv.Port()),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	info := models.NewDaemonInfo("127.0.0.1", srv.Port(), os.Getpid())
+	info.Token = srv.Token()
+	conn, err := daemonclient.Dial(info)
 	if err != nil {
-		t.Fatalf("dial: %v", err)
+		srv.Stop()
+		e.t.Fatalf("dial: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
+	e.srv, e.conn = srv, conn
+	e.agents = pb.NewAgentServiceClient(conn)
+	e.sessions = pb.NewSessionServiceClient(conn)
+	e.review = pb.NewReviewServiceClient(conn)
+	e.tasks = pb.NewTaskServiceClient(conn)
+	e.projects = pb.NewProjectServiceClient(conn)
+	e.daemon = pb.NewDaemonServiceClient(conn)
+}
 
-	return &e2e{
-		t: t, home: home, agentLog: agentLog, srv: srv, conn: conn,
-		agents:   pb.NewAgentServiceClient(conn),
-		sessions: pb.NewSessionServiceClient(conn),
-		tasks:    pb.NewTaskServiceClient(conn),
-		projects: pb.NewProjectServiceClient(conn),
-		daemon:   pb.NewDaemonServiceClient(conn),
+func (e *e2e) stopDaemon() {
+	if e.srv == nil {
+		return
 	}
+	_ = e.conn.Close()
+	e.srv.Stop()
+	e.srv = nil
 }
 
 func (e *e2e) ctx() context.Context {

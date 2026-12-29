@@ -14,6 +14,7 @@ import {
   type GlobalInsights
 } from '../generated/watchfire_pb'
 import { getInsightsClient } from '../lib/grpc-client'
+import { keepFresh } from '../lib/live'
 import { windowToRange, type InsightsWindow } from '../lib/insights-rollup'
 
 interface UseGlobalInsightsResult {
@@ -52,9 +53,8 @@ export function useGlobalInsights(window: InsightsWindow): UseGlobalInsightsResu
     }
   }, [window])
 
-  useEffect(() => {
-    void fetchInsights()
-  }, [fetchInsights])
+  // Home stays open all day, so the numbers have to follow what finishes.
+  useEffect(() => keepFresh(fetchInsights, { topics: ['tasks'], every: 60_000 }), [fetchInsights])
 
   return { insights, loading, error, refetch: fetchInsights }
 }

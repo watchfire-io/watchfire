@@ -15,6 +15,8 @@ interface Props {
   branch?: string
   finishError?: string
   running?: boolean
+  /** v12 — the work did not pass its checks. */
+  checksFailed?: boolean
 }
 
 /**
@@ -22,8 +24,8 @@ interface Props {
  * badge or a Sessions row's "Finish…" action. Same six actions as the bar
  * above the terminal; on success it shows the PR link when there is one.
  */
-export function FinishModal({ open, onClose, projectId, taskNumber, title, branch, finishError, running }: Props) {
-  const [done, setDone] = useState<{ action: string; prUrl: string } | null>(null)
+export function FinishModal({ open, onClose, projectId, taskNumber, title, branch, finishError, running, checksFailed }: Props) {
+  const [done, setDone] = useState<{ action: string; prUrl: string; checking: boolean } | null>(null)
 
   useEffect(() => {
     if (!open) setDone(null)
@@ -50,7 +52,7 @@ export function FinishModal({ open, onClose, projectId, taskNumber, title, branc
         )}
         {done ? (
           <div className="rounded-[var(--wf-radius-md)] border border-emerald-700/40 bg-emerald-900/20 px-3 py-2 text-sm text-emerald-300">
-            {finishedText(done.action, done.prUrl !== '')}
+            {finishedText(done.action, done.prUrl !== '', done.checking)}
             {done.prUrl !== '' && (
               <a
                 href={done.prUrl}
@@ -66,7 +68,9 @@ export function FinishModal({ open, onClose, projectId, taskNumber, title, branc
         ) : (
           <>
             <p className="text-xs text-[var(--wf-text-muted)]">
-              {running
+              {checksFailed
+                ? 'This work did not pass. Merging, pushing or opening a pull request now takes it as it is, without checking again.'
+                : running
                 ? 'The agent is still running on this work; it is stopped before the action runs.'
                 : 'The agent is done. Choose what happens to the branch and worktree.'}
             </p>
@@ -75,7 +79,7 @@ export function FinishModal({ open, onClose, projectId, taskNumber, title, branc
               taskNumber={taskNumber}
               finishError={finishError}
               running={running}
-              onFinished={(task, action) => setDone({ action, prUrl: task.prUrl ?? '' })}
+              onFinished={(task, action) => setDone({ action, prUrl: task.prUrl ?? '', checking: task.verifyState === 'checking' })}
             />
           </>
         )}

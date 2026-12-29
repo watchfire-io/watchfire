@@ -97,9 +97,9 @@ type Model struct {
 	projectInsights       ProjectInsights
 	projectInsightsWindow string
 
-	// v6.0 Ember inline diff viewer overlay state. Opened with `d` on a
-	// completed task; the gRPC fetch populates Data on completion.
-	taskDiff taskDiffState
+	// v12 — the Inbox, and the review that is open (or was last).
+	inbox  inboxState
+	review reviewState
 
 	// v6 Branches overlay state. Opened with `Ctrl+B` — fetches
 	// `BranchService.ListBranches` and renders a row per branch.
@@ -175,6 +175,9 @@ type Model struct {
 	// streamGen is bumped whenever the terminal switches target; output
 	// from streams of an older generation is dropped.
 	streamGen int
+	// streamRun is the run (see terminalRun) whose output was last opened,
+	// endedRun the one whose output has ended.
+	streamRun, endedRun string
 	// pollTickPending is true while a poll tick is scheduled, so a second
 	// poll loop is never started next to a live one.
 	pollTickPending bool
@@ -235,6 +238,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.updateDimensions()
+		m.layoutReview()
 		if m.connected && m.terminalTargetRunning() {
 			m.pendingResize = true
 			m.resizeDebounce = time.Now()
@@ -423,10 +427,10 @@ func (m Model) View() string {
 				projectName = m.project.Name
 			}
 			overlayContent = renderProjectInsightsOverlay(m.projectInsights, projectName, width)
-		case overlayTaskDiff:
-			width := m.width - 6
-			height := m.height - 4
-			overlayContent = renderTaskDiffOverlay(m.taskDiff, width, height)
+		case overlayReview:
+			overlayContent = renderReview(m.review)
+		case overlayInbox:
+			overlayContent = renderInbox(m.inbox, m.width-6, m.height, time.Now())
 		case overlayIntegrations:
 			if m.integrationsForm != nil {
 				width := m.width - 8

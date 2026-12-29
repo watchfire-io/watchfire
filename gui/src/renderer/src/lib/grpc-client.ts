@@ -1,10 +1,11 @@
 import { createGrpcWebTransport } from '@connectrpc/connect-web'
-import { createClient, type Client, type Transport } from '@connectrpc/connect'
+import { createClient, type Client, type Interceptor, type Transport } from '@connectrpc/connect'
 import {
   ProjectService,
   TaskService,
   DaemonService,
   AgentService,
+  ReviewService,
   SessionService,
   LogService,
   BranchService,
@@ -15,10 +16,28 @@ import {
 
 let transport: Transport | null = null
 
-export function initTransport(port: number, host = 'localhost'): void {
-  transport = createGrpcWebTransport({
-    baseUrl: `http://${host}:${port}`
-  })
+// The daemon refuses calls without the token it wrote to daemon.yaml. A
+// pre-v12 daemon has none and expects none.
+function withToken(token: string): Interceptor {
+  return (next) => (req) => {
+    req.header.set('Authorization', `Bearer ${token}`)
+    return next(req)
+  }
+}
+
+export function initTransport(port: number, host = 'localhost', token?: string): void {
+  const interceptors = token ? [withToken(token)] : []
+  const to = (name: string): Transport => createGrpcWebTransport({ baseUrl: `http://${name}:${port}`, interceptors })
+  const calls = to(host)
+  let streams = 0
+  transport = {
+    unary: (...args) => calls.unary(...args),
+    // The browser opens at most six connections to one host name, for all
+    // windows together, and a stream holds one for as long as it runs: a few
+    // terminals would block every other call. So each stream gets a name of
+    // its own; all names under localhost lead to this computer.
+    stream: (...args) => to(`s${Date.now().toString(36)}-${++streams}.localhost`).stream(...args)
+  }
 }
 
 export function getTransport(): Transport {
@@ -67,4 +86,9 @@ export function getInsightsClient(): Client<typeof InsightsService> {
 
 export function getIntegrationsClient(): Client<typeof IntegrationsService> {
   return createClient(IntegrationsService, getTransport())
+}
+
+// v12 — the Inbox and the Review screen. Only called against apiLevel >= 12.
+export function getReviewClient(): Client<typeof ReviewService> {
+  return createClient(ReviewService, getTransport())
 }

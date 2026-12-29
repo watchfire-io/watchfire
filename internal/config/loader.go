@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -28,6 +29,17 @@ func LoadYAML(path string, v interface{}) error {
 // struct and clobber project.yaml with `next_task_number: <N>` and zero
 // values for every other field.
 func SaveYAML(path string, v interface{}) error {
+	return saveYAMLMode(path, v, 0o644)
+}
+
+// SaveYAMLPrivate is SaveYAML for files that hold a secret: only the owner
+// can read the result. The mode is set before the rename, so the content is
+// never visible under a wider one.
+func SaveYAMLPrivate(path string, v interface{}) error {
+	return saveYAMLMode(path, v, 0o600)
+}
+
+func saveYAMLMode(path string, v interface{}, mode os.FileMode) error {
 	data, err := yaml.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("failed to marshal YAML: %w", err)
@@ -59,7 +71,7 @@ func SaveYAML(path string, v interface{}) error {
 		cleanup()
 		return fmt.Errorf("failed to close temp file %s: %w", tmpPath, err)
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	if err := os.Chmod(tmpPath, mode); err != nil {
 		cleanup()
 		return fmt.Errorf("failed to chmod temp file %s: %w", tmpPath, err)
 	}
@@ -87,4 +99,23 @@ func LoadYAMLOrDefault[T any](path string, defaultFn func() *T) (*T, error) {
 		return nil, err
 	}
 	return &v, nil
+}
+
+// staleTempAge is how old a leftover temp file must be to be removed. A save
+// takes milliseconds, so anything older belongs to a process that died.
+const staleTempAge = time.Hour
+
+// CleanStaleTemps removes temp files that interrupted SaveYAML calls left in
+// ~/.watchfire. Only names SaveYAML itself produces are considered.
+func CleanStaleTemps() {
+	dir, err := GlobalDir()
+	if err != nil {
+		return
+	}
+	names, _ := filepath.Glob(filepath.Join(dir, "*.yaml.*.tmp"))
+	for _, name := range names {
+		if fi, err := os.Lstat(name); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > staleTempAge {
+			_ = os.Remove(name)
+		}
+	}
 }

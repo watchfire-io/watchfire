@@ -116,6 +116,7 @@ func runWithTray(port int, lockFile *os.File) {
 
 	onStart := func() {
 		var err error
+		config.CleanStaleTemps()
 		srv, err = server.New(port)
 		if err != nil {
 			log.Fatalf("Failed to create server: %v", err)
@@ -143,7 +144,8 @@ func runWithTray(port int, lockFile *os.File) {
 		}
 
 		// NOW write daemon.yaml — clients can safely connect
-		daemonInfo := models.NewDaemonInfo("localhost", srv.Port(), os.Getpid())
+		daemonInfo := models.NewDaemonInfo("127.0.0.1", srv.Port(), os.Getpid())
+		daemonInfo.Token = srv.Token()
 		if err := config.SaveDaemonInfo(daemonInfo); err != nil {
 			log.Fatalf("Failed to write daemon info: %v", err)
 		}
@@ -165,9 +167,7 @@ func runWithTray(port int, lockFile *os.File) {
 			srv.Stop()
 		}
 
-		if err := config.RemoveAgentState(); err != nil {
-			log.Printf("Failed to remove agent state: %v", err)
-		}
+		// agents.yaml stays: it is the journal the next daemon recovers from.
 		if err := config.RemoveDaemonInfo(); err != nil {
 			log.Printf("Failed to remove daemon info: %v", err)
 		}
@@ -272,7 +272,7 @@ func (l *lazyDaemonState) DigestsDir() string {
 // waitForPort polls until a TCP connection to the given port succeeds or the timeout expires.
 func waitForPort(port int, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	addr := fmt.Sprintf("localhost:%d", port)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
 		if err == nil {

@@ -19,7 +19,7 @@ const (
 var runTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupRun, Name: "run_task", Title: "Run task",
-		Description: "Start a sandboxed coding agent on one task (status \"draft\" or \"ready\"; already-done tasks are rejected). The agent works in an isolated git worktree; when it marks the task done the daemon stops it and merges the branch into the project's default branch. Watchfire runs at most one agent per project: if one is already running this errors immediately, naming its mode and task — it never queues or replaces the run (use stop_agent or wait_for_task first). Returns immediately with the started agent status; the run itself takes minutes, so call wait_for_task next to block until it completes.",
+		Description: "Start a coding agent on one task (status \"draft\" or \"ready\"; already-done tasks are rejected). The agent works in an isolated git worktree; when it marks the task done the daemon stops it and merges the branch into the project's default branch. Watchfire runs at most one agent per project: if one is already running this errors immediately, naming its mode and task — it never queues or replaces the run (use stop_agent or wait_for_task first). Returns immediately with the started agent status; the run itself takes minutes, so call wait_for_task next to block until it completes.",
 	}, handleRunTask),
 	newTool(toolSpec{
 		Group: groupRun, Name: "run_all", Title: "Run all ready tasks",
@@ -33,7 +33,7 @@ var runTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupRun, Name: "stop_agent", Title: "Stop agent",
 		Destructive: true, Idempotent: true,
-		Description: "Stop the agent running in a project (SIGTERM to the sandboxed process; the daemon cleans up). Also breaks run_all / wildfire chaining — no next task is started. In-progress work stays in the task's worktree, uncommitted or unmerged rather than lost. Safe to call when nothing is running: returns stopped: false instead of an error.",
+		Description: "Stop the agent running in a project (SIGTERM to its process; the daemon cleans up). Also breaks run_all / wildfire chaining — no next task is started. In-progress work stays in the task's worktree, uncommitted or unmerged rather than lost. Safe to call when nothing is running: returns stopped: false instead of an error.",
 	}, handleStopAgent),
 	// Registry group "inspect", not "run": get_agent_status is pure
 	// observation, so --read-only serving must keep it. The group field
@@ -47,7 +47,7 @@ var runTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupRun, Name: "wait_for_task", Title: "Wait for task",
 		Idempotent:  true,
-		Description: "Block until a task reaches status \"done\" (polls the daemon every ~2s), then return its outcome: status, success, failure_reason, and seconds waited. This is the factory loop's synchronization point — call it right after run_task. On timeout (timeout_seconds, default 300, max 600) it returns the CURRENT state with timed_out: true plus live agent status; that is a normal result, not an error, and the run is still going — call wait_for_task again with the same arguments to keep waiting. Note \"done\" means the agent finished, not that it succeeded: always check the success flag.",
+		Description: "Block until a task reaches status \"done\" (polls the daemon every ~2s), then return its outcome: status, success, failure_reason, and seconds waited. This is the factory loop's synchronization point — call it right after run_task. On timeout (timeout_seconds, default 300, max 600) it returns the CURRENT state with timed_out: true plus live agent status; that is a normal result, not an error, and the run is still going — call wait_for_task again with the same arguments to keep waiting. Note \"done\" means the agent finished, not that it succeeded: always check the success flag. In a project with checks this also waits for them, including the agent's attempts to fix what fails.",
 	}, handleWaitForTask,
 		defaultProperty("timeout_seconds", "300"),
 		rangeProperty("timeout_seconds", 1, 600)),
@@ -99,6 +99,7 @@ type waitForTaskResult struct {
 	Success            *bool         `json:"success,omitempty"`
 	FailureReason      string        `json:"failure_reason,omitempty"`
 	MergeFailureReason string        `json:"merge_failure_reason,omitempty"`
+	VerifyState        string        `json:"verify_state,omitempty"`
 	TimedOut           bool          `json:"timed_out,omitempty"`
 	WaitedSeconds      int64         `json:"waited_seconds"`
 	Agent              *agentSummary `json:"agent,omitempty"`
@@ -238,6 +239,7 @@ func waitForTask(ctx context.Context, s *server, projectID string, taskNumber in
 	start := time.Now()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
+	settled := s.settledWhen(ctx, projectID)
 
 	for {
 		t, err := s.tasks.GetTask(ctx, &pb.TaskId{ProjectId: projectID, TaskNumber: taskNumber})
@@ -257,7 +259,8 @@ func waitForTask(ctx context.Context, s *server, projectID string, taskNumber in
 		if t.MergeFailureReason != nil {
 			res.MergeFailureReason = *t.MergeFailureReason
 		}
-		if t.Status == "done" {
+		res.VerifyState = t.VerifyState
+		if settled(t) {
 			return res, nil
 		}
 
@@ -274,6 +277,32 @@ func waitForTask(ctx context.Context, s *server, projectID string, taskNumber in
 			return res, nil
 		case <-poll.C:
 		}
+	}
+}
+
+// checksStartGrace is how long after "done" the daemon may take to stop the
+// agent and start the project's checks.
+const checksStartGrace = 15 * time.Second
+
+// settledWhen returns the test for "nothing more happens to this task by
+// itself". In a project with checks that is later than the agent's "done":
+// the checks follow, and may send the task back to be fixed.
+func (s *server) settledWhen(ctx context.Context, projectID string) func(*pb.Task) bool {
+	checked := false
+	if p, err := s.projects.GetProject(ctx, &pb.ProjectId{ProjectId: projectID}); err == nil {
+		checked = len(p.GetChecks().GetChecks()) > 0 || p.GetChecks().GetReviewer() != ""
+	}
+	return func(t *pb.Task) bool {
+		if t.Status != "done" || t.VerifyState == "checking" {
+			return false
+		}
+		if !checked || t.VerifyState == "passed" || t.VerifyState == "failed" || t.VerifyState == "overridden" || t.FinishState != "" {
+			return true
+		}
+		// Done, but the checks have not started. They may not apply to this
+		// task, so do not wait for them forever.
+		// The daemon stamps completed_at when it notices the agent's "done".
+		return t.CompletedAt != nil && t.UpdatedAt != nil && time.Since(t.UpdatedAt.AsTime()) > checksStartGrace
 	}
 }
 
@@ -300,14 +329,13 @@ func (s *server) requireNoRunningAgent(ctx context.Context, projectID string) er
 }
 
 // startAgentRequest builds the common StartAgent request: rows/cols 0 (daemon
-// default PTY size) and sandbox "auto" (project setting decides).
+// default PTY size) and no sandbox override (the project setting decides).
 func startAgentRequest(projectID, mode string, taskNumber int32) *pb.StartAgentRequest {
 	return &pb.StartAgentRequest{
 		Meta:       &pb.RequestMeta{Origin: "mcp"},
 		ProjectId:  projectID,
 		Mode:       mode,
 		TaskNumber: taskNumber,
-		Sandbox:    "auto",
 	}
 }
 

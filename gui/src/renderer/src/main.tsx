@@ -59,6 +59,10 @@ window.addEventListener('unhandledrejection', onRejection)
         import('./components/ui/Toast'),
         import('./components/ErrorBoundary')
       ])
+    const { ignoreStrayFiles } = await import('./lib/terminal-files')
+    ignoreStrayFiles()
+    const { connectLive } = await import('./lib/live')
+    connectLive()
     await import('./global.css')
     await import('@xterm/xterm/css/xterm.css')
 

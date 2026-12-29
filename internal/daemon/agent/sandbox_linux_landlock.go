@@ -5,9 +5,9 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
@@ -105,16 +105,26 @@ func RunLandlockHelper(args []string) {
 		os.Exit(1)
 	}
 
-	// Build Landlock rules
-	rules := make([]landlock.Rule, 0, len(cfg.WritablePaths)+1)
+	abi, _ := llsyscall.LandlockGetABIVersion()
+	rules := readableExcept(cfg.DeniedPaths)
 
-	// Read-only access to the entire filesystem
-	rules = append(rules, landlock.RODirs("/"))
-
-	// Read-write access to writable paths
+	// Read-write access to writable paths. Some are single files
+	// (~/.claude.json), and the kernel refuses directory rights on a file,
+	// which would lose the whole ruleset.
 	for _, p := range cfg.WritablePaths {
-		if _, err := os.Stat(p); err == nil {
-			rules = append(rules, landlock.RWDirs(p))
+		info, err := os.Stat(p)
+		switch {
+		case err != nil:
+		case info.IsDir():
+			rule := landlock.RWDirs(p)
+			if abi >= 2 {
+				// Allow moving files between directories. Asked of an older
+				// kernel, this would drop the whole ruleset.
+				rule = rule.WithRefer()
+			}
+			rules = append(rules, rule)
+		default:
+			rules = append(rules, landlock.RWFiles(p))
 		}
 	}
 
@@ -131,17 +141,19 @@ func RunLandlockHelper(args []string) {
 		}
 	}
 	if len(devFiles) > 0 {
-		rules = append(rules, landlock.RWFiles(devFiles...))
+		rules = append(rules, landlock.RWFiles(devFiles...).WithIoctlDev())
 	}
 	if _, err := os.Stat("/dev/pts"); err == nil {
-		rules = append(rules, landlock.RWDirs("/dev/pts"))
+		rules = append(rules, landlock.RWDirs("/dev/pts").WithIoctlDev())
 	}
 
 	// Apply Landlock restrictions
 	// Use BestEffort to degrade gracefully on older ABI versions
 	if err := landlock.V5.BestEffort().RestrictPaths(rules...); err != nil {
-		log.Printf("[sandbox] WARNING: Landlock restriction failed: %v — running unsandboxed", err)
-		// Fall through to exec anyway — better to run unsandboxed than fail
+		// The user turned the sandbox on. Starting the agent without it
+		// would look exactly like starting it inside.
+		fmt.Fprintf(os.Stderr, "Watchfire could not set up the sandbox, so the agent was not started: %v\nChoose another sandbox, or turn it off, in Settings → Agents.\n", err)
+		os.Exit(1)
 	}
 
 	// Resolve command path before exec
@@ -156,5 +168,51 @@ func RunLandlockHelper(args []string) {
 	if err := syscall.Exec(cmdPath, argv, os.Environ()); err != nil {
 		fmt.Fprintf(os.Stderr, "watchfired --sandbox-exec: exec failed: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+// readableExcept allows reading everything but the denied paths. Landlock can
+// only allow, and a rule covers all that is below it, so the directories that
+// lead to a denied path are allowed entry by entry instead. What is created
+// next to those entries later is not readable; listing names always is.
+func readableExcept(denied []string) []landlock.Rule {
+	leadsToDenied, isDenied := map[string]bool{}, map[string]bool{}
+	for _, d := range denied {
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			continue // not there, so there is nothing to protect
+		}
+		isDenied[real] = true
+		for dir := filepath.Dir(real); !leadsToDenied[dir]; dir = filepath.Dir(dir) {
+			leadsToDenied[dir] = true
+		}
+	}
+	if len(isDenied) == 0 {
+		return []landlock.Rule{landlock.RODirs("/")}
+	}
+	var dirs, files []string
+	for dir := range leadsToDenied {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			path := filepath.Join(dir, e.Name())
+			switch {
+			case isDenied[path], leadsToDenied[path]:
+			case e.Type()&os.ModeSymlink != 0:
+				// A link is allowed where it leads; a rule here would
+				// open a denied path that it points to.
+			case e.IsDir():
+				dirs = append(dirs, path)
+			default:
+				files = append(files, path)
+			}
+		}
+	}
+	return []landlock.Rule{
+		landlock.PathAccess(llsyscall.AccessFSReadDir, "/"),
+		landlock.RODirs(dirs...).IgnoreIfMissing(),
+		landlock.ROFiles(files...).IgnoreIfMissing(),
 	}
 }

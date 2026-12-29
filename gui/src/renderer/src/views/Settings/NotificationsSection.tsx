@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import type { Settings, NotificationsConfig } from '../../generated/watchfire_pb'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useToast } from '../../components/ui/Toast'
+import { Select } from '../../components/ui/Select'
+import { SettingsGroup, SettingsRow } from '../../components/ui/SettingsGroup'
 import { Toggle } from '../../components/ui/Toggle'
 import { Input } from '../../components/ui/Input'
 
@@ -162,152 +164,97 @@ export function NotificationsSection({ settings }: Props) {
 
   const volumePct = Math.round((prefs.sounds?.volume ?? 0) * 100)
 
+  const on = prefs.enabled
+  const soundsOn = on && (prefs.sounds?.enabled ?? true)
+  const digestOn = on && (prefs.events?.weeklyDigest ?? false)
+  const quietOn = on && (prefs.quietHours?.enabled ?? false)
+  const schedules = SCHEDULE_PRESETS.map((p) => ({ value: p.value, label: p.label }))
+  if (prefs.digestSchedule && !SCHEDULE_PRESETS.some((p) => p.value === prefs.digestSchedule)) {
+    schedules.push({ value: prefs.digestSchedule, label: prefs.digestSchedule })
+  }
+  const toggle = (
+    fieldId: string,
+    label: string,
+    checked: boolean,
+    onChange: (v: boolean) => void,
+    enabled: boolean,
+    description?: string
+  ) => (
+    <SettingsRow label={label} fieldId={fieldId} description={description}>
+      <Toggle ariaLabel={label} checked={checked} onChange={onChange} disabled={!enabled} />
+    </SettingsRow>
+  )
+
   return (
-    <section>
-      <h3 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider mb-3">
-        Notifications
-      </h3>
-      <div className="space-y-4">
-        <div data-setting-field-id="notifications-enabled">
-          <Toggle
-            checked={prefs.enabled}
-            onChange={setEnabled}
-            label="Enable notifications"
-            description="Master toggle for desktop notifications"
-          />
-        </div>
-        <div data-setting-field-id="notifications-task-failed">
-          <Toggle
-            checked={prefs.events?.taskFailed ?? true}
-            onChange={setEventTaskFailed}
-            label="Notify on task failure"
-            disabled={!prefs.enabled}
-          />
-        </div>
-        <div data-setting-field-id="notifications-run-complete">
-          <Toggle
-            checked={prefs.events?.runComplete ?? true}
-            onChange={setEventRunComplete}
-            label="Notify on run complete"
-            disabled={!prefs.enabled}
-          />
-        </div>
-      </div>
+    <>
+      <SettingsGroup>
+        {toggle('notifications-enabled', 'Notifications', on, setEnabled, true)}
+        {toggle('notifications-task-failed', 'When a task fails or waits for you', prefs.events?.taskFailed ?? true, setEventTaskFailed, on)}
+        {toggle('notifications-run-complete', 'When a run is over', prefs.events?.runComplete ?? true, setEventRunComplete, on)}
+      </SettingsGroup>
 
-      <h4 className="font-heading font-semibold text-xs text-[var(--wf-text-muted)] uppercase tracking-wider mt-6 mb-3">
-        Weekly Digest
-      </h4>
-      <div className="space-y-4">
-        <div data-setting-field-id="notifications-weekly-digest">
-          <Toggle
-            checked={prefs.events?.weeklyDigest ?? false}
-            onChange={setEventWeeklyDigest}
-            label="Send a weekly digest"
-            description="A Markdown summary of the past 7 days, delivered as a notification"
-            disabled={!prefs.enabled}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5" data-setting-field-id="notifications-digest-schedule">
-          <label className="text-sm font-medium text-[var(--wf-text-secondary)]">Schedule</label>
-          <select
-            value={prefs.digestSchedule || 'MON 09:00'}
-            onChange={(e) => setDigestSchedule(e.target.value)}
-            disabled={!prefs.enabled || !(prefs.events?.weeklyDigest ?? false)}
-            className="bg-[var(--wf-bg-elevated)] border border-[var(--wf-border)] rounded-[var(--wf-radius-md)] px-3 py-1.5 text-sm text-[var(--wf-text-primary)] focus:outline-none focus:ring-2 focus:ring-fire-500/50 disabled:opacity-50"
-          >
-            {SCHEDULE_PRESETS.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-            {!SCHEDULE_PRESETS.some((p) => p.value === prefs.digestSchedule) && prefs.digestSchedule && (
-              <option value={prefs.digestSchedule}>{prefs.digestSchedule} (custom)</option>
-            )}
-          </select>
-        </div>
-      </div>
+      <SettingsGroup title="Weekly digest">
+        {toggle('notifications-weekly-digest', 'Send a summary of the week', prefs.events?.weeklyDigest ?? false, setEventWeeklyDigest, on)}
+        <SettingsRow label="When" htmlFor="digest-schedule" fieldId="notifications-digest-schedule">
+          <Select id="digest-schedule" value={prefs.digestSchedule || 'MON 09:00'} options={schedules} disabled={!digestOn} onChange={setDigestSchedule} />
+        </SettingsRow>
+      </SettingsGroup>
 
-      <h4 className="font-heading font-semibold text-xs text-[var(--wf-text-muted)] uppercase tracking-wider mt-6 mb-3">
-        Sounds
-      </h4>
-      <div className="space-y-4">
-        <div data-setting-field-id="notifications-sounds">
-          <Toggle
-            checked={prefs.sounds?.enabled ?? true}
-            onChange={setSoundsEnabled}
-            label="Play sounds"
-            disabled={!prefs.enabled}
-          />
-        </div>
-        <div data-setting-field-id="notifications-sound-task-failed">
-          <Toggle
-            checked={prefs.sounds?.taskFailed ?? true}
-            onChange={setSoundTaskFailed}
-            label="Sound on task failure"
-            disabled={!prefs.enabled || !(prefs.sounds?.enabled ?? true)}
-          />
-        </div>
-        <div data-setting-field-id="notifications-sound-run-complete">
-          <Toggle
-            checked={prefs.sounds?.runComplete ?? true}
-            onChange={setSoundRunComplete}
-            label="Sound on run complete"
-            disabled={!prefs.enabled || !(prefs.sounds?.enabled ?? true)}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5" data-setting-field-id="notifications-volume">
-          <label className="text-sm font-medium text-[var(--wf-text-secondary)]">
-            Volume <span className="text-[var(--wf-text-muted)]">— {volumePct}%</span>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={volumePct}
-            disabled={!prefs.enabled || !(prefs.sounds?.enabled ?? true)}
-            onChange={(e) => setVolume(Number(e.target.value) / 100)}
-            className="w-full accent-fire-500"
-          />
-        </div>
-      </div>
+      <SettingsGroup title="Sounds">
+        {toggle('notifications-sounds', 'Play sounds', prefs.sounds?.enabled ?? true, setSoundsEnabled, on)}
+        {toggle('notifications-sound-task-failed', 'When a task fails', prefs.sounds?.taskFailed ?? true, setSoundTaskFailed, soundsOn)}
+        {toggle('notifications-sound-run-complete', 'When a run is over', prefs.sounds?.runComplete ?? true, setSoundRunComplete, soundsOn)}
+        <SettingsRow label="Volume" htmlFor="notifications-volume" fieldId="notifications-volume">
+          <div className="flex items-center gap-3">
+            <input
+              id="notifications-volume"
+              type="range"
+              min={0}
+              max={100}
+              value={volumePct}
+              disabled={!soundsOn}
+              onChange={(e) => setVolume(Number(e.target.value) / 100)}
+              className="w-40 accent-fire-500"
+            />
+            <span className="w-10 text-right text-xs tabular-nums text-[var(--wf-text-muted)]">{volumePct}%</span>
+          </div>
+        </SettingsRow>
+      </SettingsGroup>
 
-      <h4 className="font-heading font-semibold text-xs text-[var(--wf-text-muted)] uppercase tracking-wider mt-6 mb-3">
-        Quiet Hours
-      </h4>
-      <div className="space-y-4" data-setting-field-id="notifications-quiet-hours">
-        <Toggle
-          checked={prefs.quietHours?.enabled ?? false}
-          onChange={setQuietEnabled}
-          label="Mute during a daily window"
-          description="Notifications fired inside the window are silently dropped"
-        />
-        <div className="grid grid-cols-2 gap-3">
-          <Input
-            label="Start"
-            value={start}
-            onChange={(e) => setStart(e.target.value)}
-            onBlur={() => commitStart(start)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitStart(start)
-            }}
-            placeholder="22:00"
-            error={startErr}
-            disabled={!prefs.enabled || !(prefs.quietHours?.enabled ?? false)}
-          />
-          <Input
-            label="End"
-            value={end}
-            onChange={(e) => setEnd(e.target.value)}
-            onBlur={() => commitEnd(end)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitEnd(end)
-            }}
-            placeholder="08:00"
-            error={endErr}
-            disabled={!prefs.enabled || !(prefs.quietHours?.enabled ?? false)}
-          />
-        </div>
-      </div>
-    </section>
+      <SettingsGroup title="Quiet hours">
+        {toggle('notifications-quiet-hours', 'No notifications during these hours', prefs.quietHours?.enabled ?? false, setQuietEnabled, on)}
+        <SettingsRow label="Every day" error={startErr ?? endErr}>
+          <div className="flex items-center gap-2 text-sm text-[var(--wf-text-muted)]">
+            <Input
+              id="quiet-start"
+              aria-label="Quiet hours start"
+              className="w-20 tabular-nums"
+              value={start}
+              onChange={(e) => setStart(e.target.value)}
+              onBlur={() => commitStart(start)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitStart(start)
+              }}
+              placeholder="22:00"
+              disabled={!quietOn}
+            />
+            to
+            <Input
+              id="quiet-end"
+              aria-label="Quiet hours end"
+              className="w-20 tabular-nums"
+              value={end}
+              onChange={(e) => setEnd(e.target.value)}
+              onBlur={() => commitEnd(end)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitEnd(end)
+              }}
+              placeholder="08:00"
+              disabled={!quietOn}
+            />
+          </div>
+        </SettingsRow>
+      </SettingsGroup>
+    </>
   )
 }

@@ -258,7 +258,12 @@ func (s *integrationsService) GetOAuthStatus(_ context.Context, req *pb.GetOAuth
 	}
 
 	s.oauth.mu.Lock()
-	flow, hasFlow := s.oauth.flows[provider]
+	// A copy: the callback goroutine writes to the flow under the lock.
+	var flow oauthFlow
+	current, hasFlow := s.oauth.flows[provider]
+	if hasFlow {
+		flow = *current
+	}
 	s.oauth.mu.Unlock()
 
 	cfg, err := config.LoadIntegrations()

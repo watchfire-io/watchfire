@@ -4,6 +4,7 @@ package task
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +45,7 @@ type CreateOptions struct {
 	Branch             string             // v11 — existing branch to work on (PR follow-up)
 	BaseRef            string             // v11 — ref the task's new branch starts from
 	FollowUpOf         int                // v11 — task whose PR this session follows up on
+	DependsOn          []int              // v12 — tasks whose work must land first
 }
 
 // UpdateOptions contains options for updating a task.
@@ -58,6 +60,7 @@ type UpdateOptions struct {
 	FailureReason      *string
 	Position           *int
 	Finish             *string // v11 — per-task finish action override ("" clears it)
+	DependsOn          *[]int  // v12 — replaces the list
 }
 
 // ListTasks returns tasks for a project.
@@ -169,6 +172,10 @@ func (m *Manager) CreateTask(projectPath string, opts CreateOptions) (*models.Ta
 	task.Branch = opts.Branch
 	task.BaseRef = strings.TrimSpace(opts.BaseRef)
 	task.FollowUpOf = opts.FollowUpOf
+	if err := validateDependsOn(projectPath, taskNumber, opts.DependsOn); err != nil {
+		return nil, err
+	}
+	task.DependsOn = opts.DependsOn
 
 	// Set position. Default: append to the bottom of the work queue
 	// (max(active.position)+1, or 1 if there are no active tasks). Using
@@ -299,8 +306,18 @@ func (m *Manager) UpdateTask(projectPath string, opts UpdateOptions) (*models.Ta
 		}
 		task.Finish = *opts.Finish
 	}
+	if opts.DependsOn != nil {
+		if err := validateDependsOn(projectPath, task.TaskNumber, *opts.DependsOn); err != nil {
+			return nil, err
+		}
+		task.DependsOn = *opts.DependsOn
+	}
 	if opts.Status != nil {
-		task.Status = models.TaskStatus(*opts.Status)
+		status := models.TaskStatus(*opts.Status)
+		if task.Status == models.TaskStatusDone && status != models.TaskStatusDone {
+			task.Reopen()
+		}
+		task.Status = status
 	}
 	if opts.Success != nil {
 		task.Success = opts.Success
@@ -320,6 +337,64 @@ func (m *Manager) UpdateTask(projectPath string, opts UpdateOptions) (*models.Ta
 	}
 
 	return task, nil
+}
+
+// validateDependsOn rejects dependencies that could never be met: unknown
+// tasks, the task itself, and circles.
+func validateDependsOn(projectPath string, taskNumber int, deps []int) error {
+	if len(deps) == 0 {
+		return nil
+	}
+	tasks, err := config.LoadActiveTasks(projectPath)
+	if err != nil {
+		return err
+	}
+	byNumber := make(map[int]*models.Task, len(tasks))
+	for _, t := range tasks {
+		byNumber[t.TaskNumber] = t
+	}
+	seen := map[int]bool{}
+	var reaches func(n int) bool
+	reaches = func(n int) bool {
+		if n == taskNumber {
+			return true
+		}
+		t := byNumber[n]
+		if t == nil || seen[n] {
+			return false
+		}
+		seen[n] = true
+		for _, d := range t.DependsOn {
+			if reaches(d) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, d := range deps {
+		if d != taskNumber && byNumber[d] == nil {
+			return fmt.Errorf("task #%04d depends on task #%04d, which does not exist", taskNumber, d)
+		}
+		if reaches(d) {
+			return fmt.Errorf("task #%04d cannot depend on #%04d: that would be a circle", taskNumber, d)
+		}
+	}
+	return nil
+}
+
+// Blockers returns the tasks t still waits for: those it depends on whose
+// work has not landed. A dependency that was deleted no longer counts.
+func Blockers(projectPath string, t *models.Task) []int {
+	var out []int
+	for _, n := range t.DependsOn {
+		if n == t.TaskNumber {
+			continue
+		}
+		if d, err := config.LoadTask(projectPath, n); err == nil && d != nil && !d.IsDeleted() && !d.Landed() {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // DeleteTask soft-deletes a task.
@@ -391,9 +466,7 @@ func (m *Manager) BulkUpdateStatus(projectPath string, taskNumbers []int, newSta
 		} else {
 			// Moving back out of done: clear terminal-only fields so future
 			// rereads don't see a stale success/failure trace.
-			t.Success = nil
-			t.FailureReason = ""
-			t.CompletedAt = nil
+			t.Reopen()
 		}
 		if err := config.SaveTask(projectPath, t); err != nil {
 			return nil, err
@@ -498,11 +571,10 @@ func (m *Manager) PermanentDelete(projectPath string, taskNumber int, branchMerg
 	if err := config.DeleteTaskFile(projectPath, taskNumber); err != nil {
 		return err
 	}
-	// Best-effort sibling cleanup — a missing metrics file is fine.
-	metricsPath := config.MetricsFile(projectPath, taskNumber)
-	if config.FileExists(metricsPath) {
-		if err := os.Remove(metricsPath); err != nil {
-			return fmt.Errorf("remove metrics: %w", err)
+	// Best-effort sibling cleanup — a missing file is fine.
+	for _, sibling := range []string{config.MetricsFile(projectPath, taskNumber), config.ChecksFile(projectPath, taskNumber)} {
+		if err := os.Remove(sibling); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", filepath.Base(sibling), err)
 		}
 	}
 	return nil

@@ -17,16 +17,18 @@ var sandboxCmd = &cobra.Command{
 	Short: "Show or change whether agents run sandboxed",
 	Long: `Show or change whether this project's agents run inside the sandbox.
 
-The global setting applies to every project that follows it; a project can
-override it either way:
+The sandbox is off until you turn it on. It keeps agents out of your
+credentials and personal folders and lets them write only to the project and
+to caches. The global setting applies to every project that follows it; a
+project can override it either way:
 
   watchfire sandbox            show the project's setting and what it resolves to
   watchfire sandbox off        never sandbox this project's agents
   watchfire sandbox on         always sandbox them, whatever the global says
   watchfire sandbox global     follow the global setting again (the default)
 
-  watchfire sandbox --global off   turn the sandbox off for every project that follows the global
-  watchfire sandbox --global on    turn it back on
+  watchfire sandbox --global on    turn it on for every project that follows the global
+  watchfire sandbox --global off   turn it off again (the default)
 
 A single run can still be overridden with --sandbox / --no-sandbox. Changes
 apply to the next agent that starts; running agents keep their sandbox.`,

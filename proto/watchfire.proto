@@ -44,6 +44,59 @@ message Project {
   ProjectIntegrations integrations = 19;        // v6 (#0091) per-project integration bindings
   int32 last_retrofit_task_number = 20;         // v10 Torch — definition-retrofit watermark (0 = never retrofitted)
   ProjectWorkflow workflow = 21;                // v11 — finish action, branch/worktree naming, PR target. All-empty = v10 behaviour
+  ProjectChecks checks = 22;                    // v12 — what finished work must pass before it lands
+}
+
+// ProjectChecks (v12) is what a project requires of finished work. All-empty
+// = nothing is checked, as in v11.
+message ProjectChecks {
+  repeated Check checks = 1;                    // Commands that must succeed, run in the task's worktree
+  int32 timeout_minutes = 2;                    // Per check; 0 = 15
+  string reviewer = 3;                          // Agent that reviews the diff; "" = no review
+  string run_command = 4;                       // Starts the app, for trying work out
+}
+
+message Check {
+  string name = 1;
+  string command = 2;
+}
+
+// CheckSuggestion is read from the repository's build files, for the user to
+// confirm. Nothing is applied by itself.
+message CheckSuggestion {
+  ProjectChecks checks = 1;
+  string setup_command = 2;                     // Installs dependencies in a new worktree
+}
+
+// VerifyResult is a task's latest verification.
+message VerifyResult {
+  string status = 1;                            // "" (never verified) | "running" | "passed" | "failed"
+  int32 attempt = 2;                            // 1 = first verification; +1 per fix
+  string base_commit = 3;
+  string commit = 4;
+  google.protobuf.Timestamp started_at = 5;
+  optional google.protobuf.Timestamp finished_at = 6;
+  repeated string conflicts = 7;                // Files conflicting with the target branch
+  repeated CheckResult checks = 8;
+  ReviewResult review = 9;
+  string summary = 10;                          // Why it failed, in one line
+}
+
+message CheckResult {
+  string name = 1;
+  string command = 2;
+  string status = 3;                            // "running" | "passed" | "failed" | "timed_out"
+  int32 exit_code = 4;
+  int64 duration_ms = 5;
+  string output = 6;                            // End of the combined output
+}
+
+message ReviewResult {
+  string agent = 1;
+  string status = 2;                            // "running" | "passed" | "failed"; "" when error is set
+  string text = 3;
+  string error = 4;                             // Why there was no verdict; the work was not held back for it
+  int64 duration_ms = 5;
 }
 
 // ProjectWorkflow (v11) groups the optional settings that control where a
@@ -112,6 +165,8 @@ message CreateProjectRequest {
   // user does not own.
   bool git_exclude = 9;
   ProjectWorkflow workflow = 10;                // v11 — optional workflow settings
+  string sandbox = 11;                          // v12 — "" / "auto" = follow the global setting, "on", "none"
+  string default_agent = 12;                    // v12 — "" = the daemon's choice
 }
 
 message UpdateProjectRequest {
@@ -136,6 +191,8 @@ message UpdateProjectRequest {
   ProjectNotifications notifications = 15;
   // v11 — when non-nil, replaces the project's whole workflow block.
   ProjectWorkflow workflow = 16;
+  // v12 — when non-nil, replaces the project's whole checks block.
+  ProjectChecks checks = 17;
 }
 
 message ReorderProjectsRequest {
@@ -196,6 +253,14 @@ message Task {
   int32 follow_up_of = 33;                      // Task whose PR this session follows up on (0 = none)
   int32 pr_number = 34;                         // Parsed from pr_url (0 = none)
   bool pr_needs_attention = 35;                 // Open PR with failing checks or changes requested
+  // v12 — dependencies and verification.
+  repeated int32 depends_on = 36;               // Tasks whose work must land before this one starts
+  string verify_state = 37;                     // "" | "checking" | "fixing" | "passed" | "failed" | "overridden"
+  int32 verify_attempts = 38;                   // Fix attempts used
+  // v12 — review.
+  optional google.protobuf.Timestamp reviewed_at = 39;  // When the user marked the result reviewed
+  string undone_commit = 40;                    // Merge commit the user undid; the work is no longer on the target branch
+  string change_request = 41;                   // What the user asked to be changed; given to the next agent
 }
 
 // TaskSource records where an imported task came from.
@@ -252,6 +317,7 @@ message CreateTaskRequest {
   optional int32 position = 7;                  // Position in list
   optional string agent = 8;                    // Backend name override; empty = use project default
   optional string finish = 9;                   // v11 — finish action override
+  repeated int32 depends_on = 10;               // v12 — tasks whose work must land first
 }
 
 message UpdateTaskRequest {
@@ -267,6 +333,11 @@ message UpdateTaskRequest {
   optional int32 position = 10;
   optional string agent = 11;                   // Backend name override; empty = use project default
   optional string finish = 12;                  // v11 — finish action override ("" clears it)
+  TaskNumbers depends_on = 13;                  // v12 — replaces the list; empty clears it
+}
+
+message TaskNumbers {
+  repeated int32 numbers = 1;
 }
 
 message BulkUpdateStatusRequest {
@@ -353,6 +424,7 @@ message AgentStatus {
   string session_id = 10;                       // v11 — "" for the project's primary agent
   int32 slot = 11;                              // v11 — per-project session slot (1..N)
   string agent = 12;                            // v11 — backend running in this session
+  string activity = 13;                         // v12 — "working" | "waiting" (its turn is over) | "" (the agent does not say)
 }
 
 message StartAgentRequest {
@@ -476,6 +548,7 @@ message Session {
   string workspace = 20;                        // "main" (the project's own checkout) | "worktree" (its own branch + worktree)
   bool interactive = 21;                        // true = a person chats with it (chat, hand-started); false = automated (task run, run-all, wildfire, generate)
   string conversation_id = 22;                  // conversation a running session belongs to (matches LogEntry.conversation_id of the sessions it resumed)
+  string activity = 23;                         // v12 — "working" | "waiting" (its turn is over) | "" (the agent does not say)
 }
 
 message ListSessionsRequest {
@@ -729,6 +802,7 @@ service ProjectService {
   rpc DeleteProject(ProjectId) returns (google.protobuf.Empty);
   rpc GetGitInfo(ProjectId) returns (GitInfo);
   rpc ReorderProjects(ReorderProjectsRequest) returns (ProjectList);
+  rpc SuggestChecks(ProjectId) returns (CheckSuggestion);  // v12
 
   // v6 (#0091) — Danger-zone actions
   // RegenerateProjectId mints a new UUID for the project, rewrites
@@ -792,6 +866,10 @@ service TaskService {
   // v11 — GitHub issue import. Both shell out to the `gh` CLI.
   rpc ListGitHubIssues(ListGitHubIssuesRequest) returns (GitHubIssueList);
   rpc ImportGitHubIssues(ImportGitHubIssuesRequest) returns (ImportGitHubIssuesResponse);
+  // v12 — the task's latest verification; empty status when there is none.
+  rpc GetVerifyResult(TaskId) returns (VerifyResult);
+  // StopVerification ends running checks; the work waits for the user.
+  rpc StopVerification(TaskId) returns (Task);
 }
 
 // DaemonService handles daemon status and lifecycle
@@ -800,6 +878,11 @@ service DaemonService {
   rpc Shutdown(google.protobuf.Empty) returns (google.protobuf.Empty);
   rpc Ping(google.protobuf.Empty) returns (google.protobuf.Empty);
   rpc SubscribeFocusEvents(SubscribeFocusEventsRequest) returns (stream FocusEvent);
+
+  // v12 — says that something changed, so that clients can read it again
+  // instead of asking every few seconds. Changes that come close together
+  // arrive as one.
+  rpc SubscribeChanges(SubscribeChangesRequest) returns (stream Change);
 }
 
 // FocusTarget identifies which view in the GUI a focus event is targeting.
@@ -812,6 +895,15 @@ enum FocusTarget {
 
 message SubscribeFocusEventsRequest {
   RequestMeta meta = 1;
+}
+
+message SubscribeChangesRequest {
+  RequestMeta meta = 1;
+}
+
+message Change {
+  string project_id = 1;                        // "" = any project
+  repeated string topics = 2;                   // "tasks" | "sessions" | "project"; empty in the first message, which says the stream is up
 }
 
 message FocusEvent {
@@ -909,6 +1001,121 @@ service SessionService {
   rpc RefreshPullRequests(ProjectId) returns (TaskList);
   rpc StartFollowUp(StartFollowUpRequest) returns (Session);
 }
+
+// v12 — what waits for the user, and what they can do about it.
+service ReviewService {
+  rpc ListInbox(ListInboxRequest) returns (Inbox);
+  rpc GetReview(TaskId) returns (Review);
+  rpc SetReviewed(SetReviewedRequest) returns (TaskList);
+  // Work that has not landed goes back to an agent on its own branch; for an
+  // open pull request a follow-up session starts; merged work gets a new task.
+  rpc RequestChanges(RequestChangesRequest) returns (RequestChangesResponse);
+  // Reverts the task's merge commit on the checked-out branch.
+  rpc UndoMerge(TaskId) returns (Task);
+  // Runs the project's run_command on the task's work.
+  rpc StartApp(TaskId) returns (AppRun);
+  rpc StopApp(TaskId) returns (AppRun);
+  rpc GetApp(TaskId) returns (AppRun);
+}
+
+message ListInboxRequest {
+  string project_id = 1;                        // "" = every project
+}
+
+message Inbox {
+  repeated InboxItem items = 1;                 // What needs the user first, then results to review; newest first within each
+  repeated InboxItem recent = 2;                // Results of the last seven days that are dealt with, newest first, kind "recent"
+  repeated InboxProject projects = 3;           // Where each project stands, so that an empty Inbox can say what comes next
+}
+
+message InboxProject {
+  string project_id = 1;
+  string name = 2;
+  string color = 3;
+  repeated InboxRun running = 4;                // Agents at work, and work being checked
+  int32 ready = 5;                              // Tasks ready to run that nobody works on
+  int32 blocked = 6;                            // Of those, waiting for another task
+  int32 drafts = 7;
+  int32 tasks = 8;                              // Tasks not in the trash
+  bool has_checks = 9;                          // Checks or a reviewer: something looks at work before it lands
+  bool has_definition = 10;
+}
+
+message InboxRun {
+  string session_id = 1;                        // "" = the project's primary agent, or work being checked
+  string mode = 2;
+  int32 task_number = 3;
+  string title = 4;
+  google.protobuf.Timestamp started_at = 5;     // Unset for work being checked
+  bool checking = 6;                            // The agent is done; the checks run
+}
+
+message InboxItem {
+  string kind = 1;                              // "agent" | "checks_failed" | "merge_failed" | "task_failed" | "finish" | "pull_request" | "review" | "recent"
+  bool needs_you = 2;                           // false for a result that only waits to be reviewed
+  string project_id = 3;
+  string project_name = 4;
+  string project_color = 5;
+  Task task = 6;                                // Unset for an agent without a task
+  string session_id = 7;                        // kind "agent": the session; "" = the project's primary agent
+  string title = 8;
+  string detail = 9;                            // Why it is here, in one line
+  google.protobuf.Timestamp at = 10;
+  int32 additions = 11;
+  int32 deletions = 12;
+  int32 files = 13;
+}
+
+message Review {
+  Task task = 1;
+  VerifyResult verify = 2;                      // Unset when the work was never checked
+  string merge_commit = 3;                      // "" when the work is not on the checked-out branch
+  string undo_blocked = 4;                      // Why Undo merge is not possible; "" = it is
+  string run_command = 5;
+  string run_blocked = 6;                       // Why the app cannot run; "" = it can
+  AppRun app = 7;
+  bool active = 8;                              // An agent or the checks are at work on it
+  string target_branch = 9;                     // The branch checked out in the project
+}
+
+message SetReviewedRequest {
+  string project_id = 1;
+  repeated int32 task_numbers = 2;
+  bool reviewed = 3;
+}
+
+message LineComment {
+  string path = 1;
+  int32 line = 2;
+  bool old_side = 3;                            // The line is one the work removed
+  string code = 4;                              // The line's text
+  string text = 5;
+}
+
+message RequestChangesRequest {
+  RequestMeta meta = 1;
+  string project_id = 2;
+  int32 task_number = 3;
+  string message = 4;
+  repeated LineComment comments = 5;
+}
+
+message RequestChangesResponse {
+  Task task = 1;                                // The task that will do the work
+  string how = 2;                               // "retry" (same task, queued) | "new_task" (queued) | "follow_up" (session started)
+  string session_id = 3;                        // how = "follow_up"
+}
+
+message AppRun {
+  string state = 1;                             // "" (never started) | "running" | "stopped" | "failed"
+  string command = 2;
+  string dir = 3;
+  string url = 4;                               // Where it answers, once known
+  string output = 5;                            // End of its output
+  int32 exit_code = 6;
+  optional google.protobuf.Timestamp started_at = 7;
+}
+
 
 // BranchService handles git worktree branch operations
 service BranchService {

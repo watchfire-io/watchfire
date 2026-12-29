@@ -113,9 +113,15 @@ sync-version:
 	@echo "Syncing version to gui/package.json..."
 	jq --arg v "$(VERSION)" '.version = $$v' gui/package.json > gui/package.json.tmp && mv gui/package.json.tmp gui/package.json
 
-# Run tests
+# Run tests. HOME is a private directory under build/: the code under test
+# writes to ~/.watchfire, and a developer's real daemon may be using theirs.
+TEST_HOME=$(abspath $(BUILD_DIR))/test-home
+TEST_ENV=GOCACHE="$$($(GOCMD) env GOCACHE)" GOMODCACHE="$$($(GOCMD) env GOMODCACHE)" HOME="$(TEST_HOME)" \
+	GIT_AUTHOR_NAME=wf GIT_AUTHOR_EMAIL=wf@example.com GIT_COMMITTER_NAME=wf GIT_COMMITTER_EMAIL=wf@example.com
+
 test:
-	$(GOTEST) -v -race ./...
+	@mkdir -p "$(TEST_HOME)"
+	$(TEST_ENV) $(GOTEST) -v -race ./...
 
 # End-to-end MCP test: drives the real `watchfire mcp serve` binary over stdio
 # as an MCP client, against a real watchfired started with an isolated HOME.

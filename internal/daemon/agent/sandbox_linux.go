@@ -53,18 +53,18 @@ func spawnSandboxedPlatform(policy SandboxPolicy, command string, args ...string
 
 // spawnWithBwrap creates a sandboxed exec.Cmd using bubblewrap.
 func spawnWithBwrap(bwrapPath string, policy SandboxPolicy, command string, args ...string) (*exec.Cmd, string, error) {
-	// Pre-create all directories that bwrap will mount.
-	// bwrap cannot mkdir mount points after --ro-bind / / has made the fs read-only.
-	dirsToCreate := make([]string, 0, len(policy.WritablePaths)+len(policy.DeniedPaths))
-	for _, p := range policy.WritablePaths {
-		dirsToCreate = append(dirsToCreate, p)
+	// Create the directories that will be mounted: bwrap cannot, once
+	// --ro-bind / / has made the filesystem read-only. Only directories that
+	// the agent writes to: a missing ~/.npmrc or ~/.claude.json is a file, and
+	// a directory in its place would break the program that it belongs to.
+	files := map[string]bool{}
+	for _, p := range policy.Extras.WritableLiterals {
+		files[p] = true
 	}
-	for _, p := range policy.DeniedPaths {
-		dirsToCreate = append(dirsToCreate, p)
-	}
-	dirsToCreate = append(dirsToCreate, policy.ProjectDir)
-	for _, d := range dirsToCreate {
-		_ = os.MkdirAll(d, 0o755)
+	for _, d := range append([]string{policy.ProjectDir}, policy.WritablePaths...) {
+		if !files[d] {
+			_ = os.MkdirAll(d, 0o755)
+		}
 	}
 
 	bwrapArgs := []string{

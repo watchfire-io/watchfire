@@ -1,8 +1,9 @@
 import type { Timestamp } from '@bufbuild/protobuf/wkt'
 
-/** Convert a protobuf Timestamp to milliseconds since epoch, or null if undefined. */
+/** Convert a protobuf Timestamp to milliseconds since epoch, or null if undefined.
+ *  A date that was never set arrives from Go as the year 1. */
 export function timestampToMs(ts: Timestamp | undefined): number | null {
-  if (!ts) return null
+  if (!ts || Number(ts.seconds) <= 0) return null
   return Number(ts.seconds) * 1000 + Math.floor(ts.nanos / 1e6)
 }
 

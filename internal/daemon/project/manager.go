@@ -8,17 +8,23 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/watchfire-io/watchfire/internal/config"
 	"github.com/watchfire-io/watchfire/internal/daemon/agent"
+	"github.com/watchfire-io/watchfire/internal/daemon/agent/backend"
 	"github.com/watchfire-io/watchfire/internal/models"
 )
 
 // Manager handles project operations.
-type Manager struct{}
+type Manager struct {
+	// updateMu keeps two updates from each saving a file the other has
+	// changed since it was read.
+	updateMu sync.Mutex
+}
 
 // NewManager creates a new project manager.
 func NewManager() *Manager {
@@ -38,6 +44,8 @@ type CreateOptions struct {
 	// of appending to and committing .gitignore, so init leaves no trace in
 	// a repository the user does not own.
 	GitExclude bool
+	// v12 — Sandbox is the project's own setting; "" follows the global one.
+	Sandbox string
 	// v11 — optional workflow settings applied at creation.
 	Workflow *Workflow
 }
@@ -90,6 +98,25 @@ func applyWorkflow(p *models.Project, w *Workflow) error {
 	return nil
 }
 
+// applyChecks validates c, copies it onto p and records it as the user's
+// choice, which an agent editing project.yaml cannot do (see RestoreChecks).
+func applyChecks(p *models.Project, c *models.ProjectChecks) error {
+	if c == nil {
+		return nil
+	}
+	checks, err := c.Normalize()
+	if err != nil {
+		return err
+	}
+	if checks.Reviewer != "" {
+		if _, ok := backend.Get(checks.Reviewer); !ok {
+			return fmt.Errorf("unknown reviewer %q: %w", checks.Reviewer, backend.ErrUnknownBackend)
+		}
+	}
+	p.ProjectChecks = checks
+	return config.ApproveChecks(p.ProjectID, checks)
+}
+
 // ProjectWithEntry pairs a loaded project with its index entry data (path, position).
 type ProjectWithEntry struct {
 	Project  *models.Project
@@ -116,6 +143,9 @@ type UpdateOptions struct {
 
 	// v11 — when non-nil, replaces the project's whole workflow block.
 	Workflow *Workflow
+
+	// v12 — when non-nil, replaces the project's whole checks block.
+	Checks *models.ProjectChecks
 
 	// v6 (#0091) — full per-project notifications block override. When
 	// non-nil, replaces the entire on-disk notifications struct (including
@@ -183,6 +213,25 @@ func (m *Manager) GetProject(projectID string) (ProjectWithEntry, error) {
 	}, nil
 }
 
+// createsSandboxed reports whether the project's agents will be sandboxed. An
+// imported project keeps the setting it has.
+func createsSandboxed(opts CreateOptions) (bool, error) {
+	value := opts.Sandbox
+	if err := models.ValidateProjectSandbox(value); err != nil {
+		return false, err
+	}
+	if config.ProjectExists(opts.Path) {
+		if p, err := config.LoadProject(opts.Path); err == nil && p != nil {
+			value = p.Sandbox
+		}
+	}
+	global := ""
+	if settings, err := config.LoadSettings(); err == nil && settings != nil {
+		global = settings.Defaults.DefaultSandbox
+	}
+	return models.SandboxEnabled(models.ResolveSandbox("", value, global)), nil
+}
+
 // CreateProject initializes a new project, or imports an existing one if
 // the folder already contains a .watchfire/ directory.
 func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
@@ -190,7 +239,12 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 	// (e.g. ~/Desktop) with the actionable message — agents could never run
 	// there. Covers both the gRPC CreateProject path (GUI wizard) and the
 	// in-process `watchfire init` path, for new projects and imports alike.
-	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+	// Only a sandboxed project is affected.
+	sandboxed, err := createsSandboxed(opts)
+	if err != nil {
+		return ProjectWithEntry{}, err
+	}
+	if home, homeErr := os.UserHomeDir(); homeErr == nil && sandboxed {
 		if denial := agent.CheckProjectPath(home, opts.Path); denial != nil {
 			return ProjectWithEntry{}, denial
 		}
@@ -229,6 +283,7 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 	if opts.DefaultAgent != "" {
 		p.DefaultAgent = opts.DefaultAgent
 	}
+	p.Sandbox = models.CanonicalProjectSandbox(opts.Sandbox)
 	p.AutoMerge = opts.AutoMerge
 	p.AutoDeleteBranch = opts.AutoDeleteBranch
 	p.AutoStartTasks = opts.AutoStartTasks
@@ -293,6 +348,9 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 
 // UpdateProject updates a project's settings.
 func (m *Manager) UpdateProject(opts UpdateOptions) (ProjectWithEntry, error) {
+	m.updateMu.Lock()
+	defer m.updateMu.Unlock()
+
 	index, err := config.LoadProjectsIndex()
 	if err != nil {
 		return ProjectWithEntry{}, err
@@ -355,6 +413,9 @@ func (m *Manager) UpdateProject(opts UpdateOptions) (ProjectWithEntry, error) {
 		p.Status = *opts.Status
 	}
 	if err := applyWorkflow(p, opts.Workflow); err != nil {
+		return ProjectWithEntry{}, err
+	}
+	if err := applyChecks(p, opts.Checks); err != nil {
 		return ProjectWithEntry{}, err
 	}
 	if opts.SlackChannel != nil {

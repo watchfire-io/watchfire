@@ -64,6 +64,45 @@ Actions (v11)". Invariants for anyone touching this code:
 - New task and project YAML fields must be `omitempty` so v10 files
   round-trip byte-for-byte.
 
+## Verified merge (v12)
+
+See `architecture.md` → "Verified Merge (v12)".
+
+- **No checks and no reviewer means v11 behaviour, exactly.** Everything new
+  sits behind `gateFor` in `internal/daemon/agent/verify.go`.
+- **Only the tested commit lands.** If the target moved, verify again. Never
+  `reset --hard` the user's checkout in new code.
+- **Checks run for minutes: never hold `lockProject` or `m.mu` around them**,
+  and reload the task afterwards — the user may have changed it.
+- A failed check never halts a run: fix, then park, then go on.
+
+- **What a task's state is called and offers has two copies**: `internal/review`
+  (TUI, CLI) and `gui/src/renderer/src/lib/review.ts`. Change both, with tests.
+- **Everything that marks "needs you" comes from the Inbox**
+  (`internal/daemon/server/inbox.go`), not from rules in a client.
+
+## Daemon access and recovery (v12)
+
+- **Dial the daemon through `internal/daemonclient`.** It listens on
+  loopback only and refuses calls without the token in `daemon.yaml`.
+- **`agents.yaml` is the run journal.** A new daemon finishes and resumes
+  runs from it, and only from it — never infer interrupted work from
+  leftover branches. See `architecture.md` → "Crash Recovery".
+- **Tests must not use the real HOME**: a developer's daemon may be running.
+  Use `make test`, or set `HOME` to a temp dir.
+
+## Agent state and live changes (v12)
+
+See `architecture.md` → "Agent State (v12)" and "Live Changes (v12)".
+
+- **The task file is the agent's from its launch on.** Write what the daemon
+  records about a start before launching, never after.
+- **Streams in the app go through `getTransport()`**, which gives each its own
+  host name. A stream on the shared one can freeze every window.
+- **Views read with `useFresh`**, not with a timer of their own.
+- **A sandbox that was asked for and cannot be set up stops the launch.**
+- Rendered GUI tests: `npm run test:render` in `gui/`.
+
 ## Telegram Bridge (v10.0 Torch)
 
 The daemon can be supervised from Telegram: a long-polling bridge

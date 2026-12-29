@@ -63,6 +63,39 @@ func countTasksInWindow(tasks []*models.Task, runStartedAt time.Time) (done, fai
 	return done, failed
 }
 
+// emitRunInterrupted tells the user an autonomous run ended with the daemon
+// and was not resumed. It uses the run-complete kind and preferences: it is
+// the end of a run, just not a good one.
+func emitRunInterrupted(bus *notify.Bus, info models.RunningAgentInfo, reason string) {
+	settings, _ := config.LoadSettings()
+	cfg := models.DefaultNotifications()
+	if settings != nil {
+		cfg = settings.Defaults.Notifications
+	}
+	var projectNotif models.ProjectNotifications
+	if project, _ := config.LoadProject(info.ProjectPath); project != nil {
+		projectNotif = project.Notifications
+	}
+	if !models.ShouldNotify(models.NotificationRunComplete, cfg, projectNotif, time.Now().Local()) {
+		return
+	}
+	emittedAt := time.Now().UTC()
+	n := notify.Notification{
+		ID:        notify.MakeID(notify.KindRunComplete, info.ProjectID, 0, emittedAt),
+		Kind:      notify.KindRunComplete,
+		ProjectID: info.ProjectID,
+		Title:     fmt.Sprintf("%s — run interrupted", info.ProjectName),
+		Body:      reason,
+		EmittedAt: emittedAt,
+	}
+	if bus != nil {
+		bus.Emit(n)
+	}
+	if err := notify.AppendLogLine(n); err != nil {
+		log.Printf("[run-interrupted] failed to append notifications.log for %s: %v", info.ProjectName, err)
+	}
+}
+
 // emitRunComplete fires a RUN_COMPLETE notification for an autonomous run
 // that just ended. It self-gates on:
 //  1. mode (chat / generate modes never emit),

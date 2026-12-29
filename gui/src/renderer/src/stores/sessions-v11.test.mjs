@@ -50,7 +50,7 @@ describe('old-daemon gate', () => {
       ['views', 'ProjectView', 'SessionsTab', 'SessionTerminal.tsx'],
       ['views', 'ProjectView', 'SessionsTab', 'SessionsList.tsx'],
       ['views', 'ProjectView', 'SessionsTab', 'SessionsTab.tsx'],
-      ['views', 'Dashboard', 'SessionsPanel.tsx'],
+      ['views', 'Sessions', 'SessionsPage.tsx'],
       ['views', 'MiniMonitor', 'MiniMonitor.tsx']
     ]) {
       assert.ok(!read(...file).includes('getSessionClient'), `${file.join('/')} must go through the store`)
@@ -87,8 +87,8 @@ describe('old-daemon gate', () => {
     assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /showLanesControl\(lanesWorkflow, sessionsSupported\)/)
     assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /mode !== 'start-all' \|\| !lanesShown/)
     assert.match(read('views', 'ProjectView', 'TasksTab', 'TaskModal.tsx'), /showTaskFinishSelect\(/)
-    assert.match(read('views', 'AddProject', 'StepGitConfig.tsx'), /\{sessionsSupported && \(/)
-    assert.match(read('views', 'Dashboard', 'SessionsPanel.tsx'), /supported \? runningVisibleSessions\(all\) : \[\]/)
+    assert.match(read('views', 'AddProject', 'StepProjectInfo.tsx'), /\{sessionsSupported && \(/)
+    assert.match(read('views', 'Sessions', 'SessionsPage.tsx'), /supported \? runningByAttention\(all\) : \[\]/)
   })
 })
 

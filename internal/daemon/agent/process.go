@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,7 @@ type Process struct {
 	cmd         *exec.Cmd
 	ptyFile     *os.File
 	vt          vt10x.Terminal
+	vtMu        sync.Mutex // serializes output, resize and snapshots of vt
 	rows, cols  int
 	done        chan struct{}
 	exitErr     error
@@ -94,6 +96,9 @@ type Process struct {
 	// Claude Code approval/question dialog detection (guarded by issueMu;
 	// see inputdialog.go). Fed from the screen snapshot, not the line stream.
 	inputDialog inputDialogState
+
+	// What the agent reports about itself (guarded by issueMu; see state.go).
+	state processState
 }
 
 // NewProcess creates and starts a new agent process with PTY and vt10x terminal emulation.
@@ -150,26 +155,7 @@ func (p *Process) readLoop() {
 		if n > 0 {
 			data := make([]byte, n)
 			copy(data, buf[:n])
-
-			// Detect issues in output (auth errors, rate limits)
-			p.detectIssues(data)
-
-			// Broadcast raw data to CLI subscribers
-			p.broadcastRaw(data)
-
-			// Feed data to vt10x terminal emulator
-			_, _ = p.vt.Write(data)
-
-			// Snapshot screen state and broadcast to GUI subscribers
-			screen := p.snapshotScreen()
-			p.broadcastScreen(screen)
-
-			// Approval/question dialogs are recognized on the rendered
-			// screen, where quoted scrollback can't masquerade as a frame.
-			p.scanInputDialog(screen.Lines)
-
-			// Append to scrollback buffer
-			p.appendScrollback(data)
+			p.handleOutput(data)
 		}
 		if err != nil {
 			break
@@ -185,8 +171,48 @@ func (p *Process) readLoop() {
 	close(p.done)
 }
 
+// handleOutput processes one chunk of terminal output. A panic in here (a
+// terminal sequence the emulator mishandles) costs that chunk, not the
+// daemon and every other agent it runs.
+func (p *Process) handleOutput(data []byte) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.logf("Recovered from a panic while handling terminal output: %v\n%s", r, debug.Stack())
+		}
+	}()
+
+	// Detect issues in output (auth errors, rate limits)
+	p.detectIssues(data)
+
+	// Broadcast raw data to CLI subscribers
+	p.broadcastRaw(data)
+
+	// Append to scrollback buffer
+	p.appendScrollback(data)
+
+	// Feed data to vt10x terminal emulator
+	p.writeVT(data)
+
+	// Snapshot screen state and broadcast to GUI subscribers
+	screen := p.snapshotScreen()
+	p.broadcastScreen(screen)
+
+	// Approval/question dialogs are recognized on the rendered
+	// screen, where quoted scrollback can't masquerade as a frame.
+	p.scanInputDialog(screen.Lines)
+}
+
+func (p *Process) writeVT(data []byte) {
+	p.vtMu.Lock()
+	defer p.vtMu.Unlock()
+	_, _ = p.vt.Write(data)
+}
+
 // snapshotScreen reads the current vt10x state into a ScreenUpdate.
 func (p *Process) snapshotScreen() *ScreenUpdate {
+	p.vtMu.Lock()
+	defer p.vtMu.Unlock()
+
 	p.mu.RLock()
 	rows := p.rows
 	cols := p.cols
@@ -233,17 +259,23 @@ func (p *Process) renderScreenANSI(rows, cols int) string {
 
 // SendInput writes data to the PTY (user input).
 func (p *Process) SendInput(data []byte) error {
+	p.issueMu.Lock()
+	p.noteInputLocked(data)
+	p.issueMu.Unlock()
+	return p.write(data)
+}
+
+// write sends data that no user typed.
+func (p *Process) write(data []byte) error {
 	_, err := p.ptyFile.Write(data)
 	return err
 }
 
 // Resize changes the PTY and vt10x terminal size.
 func (p *Process) Resize(rows, cols int) error {
-	p.mu.Lock()
-	p.rows = rows
-	p.cols = cols
-	p.mu.Unlock()
-
+	if rows <= 0 || cols <= 0 {
+		return fmt.Errorf("invalid terminal size %dx%d", cols, rows)
+	}
 	if err := pty.Setsize(p.ptyFile, &pty.Winsize{
 		Rows: uint16(rows),
 		Cols: uint16(cols),
@@ -251,7 +283,15 @@ func (p *Process) Resize(rows, cols int) error {
 		return fmt.Errorf("failed to resize PTY: %w", err)
 	}
 
+	// The grid and the size snapshots read it with must change together: a
+	// snapshot using the new size on the old grid reads past its end.
+	p.vtMu.Lock()
+	defer p.vtMu.Unlock()
 	p.vt.Resize(cols, rows)
+	p.mu.Lock()
+	p.rows = rows
+	p.cols = cols
+	p.mu.Unlock()
 	return nil
 }
 
@@ -603,6 +643,12 @@ func (p *Process) detectIssues(data []byte) {
 
 		p.scanTrustDialogLocked(cleanLine)
 
+		// An agent that reports being at work is not stopped by a limit or a
+		// login: the line is something it reads or writes. A turn that ends
+		// that way is reported too.
+		if p.state.activity == ActivityWorking || p.state.reported {
+			continue
+		}
 		if issue := DetectIssue(cleanLine); issue != nil {
 			p.cleanLineCount = 0
 			p.setIssueLocked(issue)
@@ -614,7 +660,7 @@ func (p *Process) detectIssues(data []byte) {
 	// the agent has resumed working — clear the issue banner. input_required
 	// is owned by the screen scanner (inputdialog.go): a parked dialog keeps
 	// redrawing, which would otherwise count as "clean" output.
-	if hasNonEmpty && p.issue != nil && p.issue.Type != AgentIssueInputRequired {
+	if hasNonEmpty && p.issue != nil && !p.state.reported && p.issue.Type != AgentIssueInputRequired {
 		p.cleanLineCount++
 		if p.cleanLineCount >= issueAutoClearThreshold {
 			p.logf("Issue auto-cleared after %d clean line batches", p.cleanLineCount)
@@ -628,6 +674,8 @@ func (p *Process) detectIssues(data []byte) {
 func (p *Process) clearIssueLocked() {
 	p.cleanLineCount = 0
 	p.issue = nil
+	p.state.reported = false
+	p.stateChangedLocked()
 	for _, ch := range p.issueSubs {
 		select {
 		case ch <- nil:
@@ -647,6 +695,8 @@ func stripANSI(s string) string {
 // Must be called while holding issueMu.
 func (p *Process) setIssueLocked(issue *AgentIssue) {
 	p.issue = issue
+	p.state.reported = false
+	p.stateChangedLocked()
 	p.logf("Issue detected: type=%s message=%q", issue.Type, issue.Message)
 
 	// Broadcast to subscribers (non-blocking)

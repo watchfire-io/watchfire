@@ -147,15 +147,16 @@ func anyOpenPR(tasks []*pb.Task) bool {
 // followUpOf returns the task number the given task's session follows up
 // on (0 when it is not a follow-up, or the task is not loaded).
 func followUpOf(tasks []*pb.Task, taskNumber int32) int32 {
-	if taskNumber <= 0 {
-		return 0
-	}
+	return taskByNumber(tasks, taskNumber).GetFollowUpOf()
+}
+
+func taskByNumber(tasks []*pb.Task, taskNumber int32) *pb.Task {
 	for _, t := range tasks {
-		if t != nil && t.TaskNumber == taskNumber {
-			return t.FollowUpOf
+		if t != nil && t.TaskNumber == taskNumber && taskNumber > 0 {
+			return t
 		}
 	}
-	return 0
+	return nil
 }
 
 // followUpLabel is the Sessions-group note of a follow-up session's row:

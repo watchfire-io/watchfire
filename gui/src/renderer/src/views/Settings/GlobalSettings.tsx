@@ -3,38 +3,21 @@ import type { AgentInfo } from '../../generated/watchfire_pb'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useAppStore } from '../../stores/app-store'
 import { getSettingsClient } from '../../lib/grpc-client'
-import { DefaultsSection } from './DefaultsSection'
-import { AppearanceSection } from './AppearanceSection'
-import { AgentPathsSection } from './AgentPathsSection'
+import { AgentsSection } from './AgentsSection'
+import { GeneralSection } from './GeneralSection'
+import { NewProjectsSection } from './NewProjectsSection'
 import { NotificationsSection } from './NotificationsSection'
 import { IntegrationsSection } from './IntegrationsSection'
 import { InboundSection } from './InboundSection'
 import { McpSection } from './McpSection'
-import { UpdatesSection } from './UpdatesSection'
-import { AboutSection } from './AboutSection'
 import { SettingsSidebar } from './SettingsSidebar'
 import {
   CATEGORY_LABELS,
-  SETTINGS_CATEGORIES,
+  categoryForHash,
   matchSearchEntries,
   type SettingsCategoryId,
   type SettingsSearchEntry
 } from './searchIndex'
-
-const VALID_CATEGORY_IDS = new Set(SETTINGS_CATEGORIES.map((c) => c.id))
-
-function isCategoryId(value: string): value is SettingsCategoryId {
-  return VALID_CATEGORY_IDS.has(value as SettingsCategoryId)
-}
-
-// Read window.location.hash and return the matching category id or null. The
-// hash is a short slug (e.g. `#integrations`) that any view router can deep-
-// link to, matching macOS System Settings' behaviour.
-function readHashCategory(): SettingsCategoryId | null {
-  const raw = (window.location.hash || '').replace(/^#/, '').trim().toLowerCase()
-  if (!raw) return null
-  return isCategoryId(raw) ? raw : null
-}
 
 // Briefly highlight the element matching the given fieldId. Idempotent — if
 // an existing animation is mid-flight on the same node, we restart it by
@@ -62,7 +45,7 @@ export function GlobalSettings() {
   const [agentsLoaded, setAgentsLoaded] = useState(false)
 
   const [selected, setSelected] = useState<SettingsCategoryId>(
-    () => readHashCategory() ?? 'appearance'
+    () => categoryForHash(window.location.hash) ?? 'general'
   )
   const [query, setQuery] = useState('')
   const [resultCursor, setResultCursor] = useState(0)
@@ -102,7 +85,7 @@ export function GlobalSettings() {
   // route here with a fresh `#category`).
   useEffect(() => {
     const handler = () => {
-      const cat = readHashCategory()
+      const cat = categoryForHash(window.location.hash)
       if (cat) setSelected(cat)
     }
     window.addEventListener('hashchange', handler)
@@ -191,35 +174,26 @@ export function GlobalSettings() {
   }
 
   const renderSection = () => {
-    // About and MCP read nothing out of the Settings message — About takes the
-    // app version, MCP talks straight to SettingsService.GetMcpClientStatus —
-    // so they render even while (or if) the settings fetch hasn't landed.
-    if (!settings && selected !== 'about' && selected !== 'mcp') {
-      return null
+    // These two read nothing from the settings.
+    if (selected === 'mcp') return <McpSection />
+    if (selected === 'integrations') {
+      return (
+        <>
+          <IntegrationsSection />
+          <InboundSection />
+        </>
+      )
     }
+    if (!settings) return null
     switch (selected) {
-      case 'appearance':
-        return settings ? <AppearanceSection settings={settings} /> : null
-      case 'defaults':
-        return settings ? (
-          <DefaultsSection settings={settings} agents={agents} agentsLoaded={agentsLoaded} />
-        ) : null
-      case 'agent-paths':
-        return settings ? (
-          <AgentPathsSection settings={settings} agents={agents} agentsLoaded={agentsLoaded} />
-        ) : null
+      case 'general':
+        return <GeneralSection settings={settings} version={version} />
+      case 'agents':
+        return <AgentsSection settings={settings} agents={agents} agentsLoaded={agentsLoaded} />
+      case 'new-projects':
+        return <NewProjectsSection settings={settings} />
       case 'notifications':
-        return settings ? <NotificationsSection settings={settings} /> : null
-      case 'integrations':
-        return <IntegrationsSection />
-      case 'inbound':
-        return <InboundSection />
-      case 'mcp':
-        return <McpSection />
-      case 'updates':
-        return settings ? <UpdatesSection settings={settings} /> : null
-      case 'about':
-        return <AboutSection version={version} />
+        return <NotificationsSection settings={settings} />
     }
   }
 
@@ -240,11 +214,8 @@ export function GlobalSettings() {
         resultsRef={resultsRef}
       />
       <div className="flex-1 overflow-y-auto p-6">
-        <div className="flex items-baseline gap-3 mb-6 titlebar-drag">
-          <h2 className="font-heading text-xl font-semibold">{CATEGORY_LABELS[selected]}</h2>
-          <span className="text-xs text-[var(--wf-text-muted)]">Settings</span>
-        </div>
-        <div className="max-w-lg">{renderSection()}</div>
+        <h2 className="font-heading text-xl font-semibold mb-6 titlebar-drag">{CATEGORY_LABELS[selected]}</h2>
+        <div className="max-w-2xl space-y-8">{renderSection()}</div>
       </div>
     </div>
   )

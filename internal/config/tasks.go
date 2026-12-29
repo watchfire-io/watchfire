@@ -145,7 +145,7 @@ func LoadAllTasksWithErrors(projectPath string) ([]*models.Task, []MalformedTask
 
 		// Skip sibling metrics files (`<n>.metrics.yaml`) — they are not
 		// task files and parse into a different struct.
-		if strings.HasSuffix(name, ".metrics.yaml") {
+		if strings.HasSuffix(name, MetricsFileSuffix) || strings.HasSuffix(name, ChecksFileSuffix) {
 			continue
 		}
 

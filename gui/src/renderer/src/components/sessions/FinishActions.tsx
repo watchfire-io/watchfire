@@ -51,7 +51,7 @@ export function FinishActions({ projectId, taskNumber, finishError, running, onF
     setError(null)
     try {
       const task = await finishSession(projectId, taskNumber, action)
-      toast(finishedToastText(formatTaskNumber(taskNumber), action, task.prUrl), 'success')
+      toast(finishedToastText(formatTaskNumber(taskNumber), action, task.prUrl, task.verifyState === 'checking'), 'success')
       onFinished?.(task, action)
     } catch (err) {
       setError(daemonErrorText(err))

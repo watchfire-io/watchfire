@@ -162,6 +162,9 @@ type WatchedSession struct {
 	// ("auth_required", "rate_limited", …) or "" — read-only, like
 	// Snapshot; drives the auto-relayed /login hint.
 	IssueType func() string
+	// Transcript returns the transcript file the agent itself named, or ""
+	// when it named none; the tailer then looks one up. May be nil.
+	Transcript func() string
 	// Prompt returns the approval / question dialog the session is
 	// parked on (the daemon's input_required issue), or nil when it is
 	// not waiting on one — read-only, like Snapshot and IssueType. It
@@ -947,7 +950,20 @@ func sessionKey(s *WatchedSession) string {
 
 // defaultTailerFor is the production tailer factory.
 func defaultTailerFor(sess *WatchedSession) (TailableTranscript, bool) {
-	return TailerFor(sess.BackendName, sess.WorkDir, sess.StartedAt, sess.SessionName)
+	t, ok := TailerFor(sess.BackendName, sess.WorkDir, sess.StartedAt, sess.SessionName)
+	if c, isClaude := t.(*claudeTranscript); isClaude && sess.Transcript != nil {
+		c.locateFn = func() (string, error) {
+			if path := sess.Transcript(); path != "" {
+				return path, nil
+			}
+			be, found := backend.Get(backend.ClaudeBackendName)
+			if !found {
+				return "", fmt.Errorf("claude-code backend not registered")
+			}
+			return be.LocateTranscript(c.workDir, c.started, c.session)
+		}
+	}
+	return t, ok
 }
 
 // watchLoop reconciles watching chats against live sessions until ctx

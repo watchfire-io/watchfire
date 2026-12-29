@@ -32,6 +32,9 @@ You are running at the project root. Do NOT make any code changes.
          title: Write a blog post — "Headline: Subhead"
    - For multi-line scalars in `prompt:` and `acceptance_criteria:`, use a
      block scalar (`|` then indented body) — that form is colon-safe.
+   - Optional: `depends_on: [<task numbers>]` when a task needs the work of
+     another task to be there first. It then waits until that work has landed.
+     Use it only for real dependencies, never in a circle.
 5. **After creating tasks, update `next_task_number` in `.watchfire/project.yaml`** to be one more than the highest task number you created. Do NOT modify any other field in `project.yaml`.
 6. If no meaningful work remains, create no tasks.
 7. **IMPORTANT**: If you modify `.gitignore`, only ADD entries — never remove `.watchfire/` or any existing lines.

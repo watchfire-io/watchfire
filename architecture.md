@@ -41,7 +41,7 @@ The daemon is the backend brain of Watchfire. It manages multiple projects simul
 | **Development** | Run `watchfired --foreground` for hot reload (tray still active) |
 | **Production** | Runs in background, started automatically by CLI/TUI/GUI if not running |
 | **Persistence** | Stays running when thin clients close |
-| **Shutdown** | Ctrl+C (foreground), CLI command, or system tray quit. All thin clients close when daemon quits |
+| **Shutdown** | Ctrl+C (foreground), CLI command, or system tray quit. All thin clients close when daemon quits. Agents are stopped in parallel and a merge or pull request in progress gets up to 20 s to finish; clients wait up to 35 s for the process to exit |
 
 ### Network
 
@@ -50,6 +50,10 @@ The daemon is the backend brain of Watchfire. It manages multiple projects simul
 | **Protocol** | gRPC + gRPC-Web (multiplexed on same port) |
 | **Port** | Dynamic allocation (start with port 0, OS assigns free port) |
 | **Discovery** | Connection info written to `~/.watchfire/daemon.yaml` for client discovery (only after port is confirmed ready) |
+| **Bind address** | `127.0.0.1` only — never reachable from another machine (v12) |
+| **Authentication** | A random token per daemon start, written to `daemon.yaml` (mode 0600). Every RPC must carry `authorization: Bearer <token>`; others get `Unauthenticated`. Go clients dial through `internal/daemonclient`, the GUI adds it in its transport (v12) |
+| **Browser access** | Only the origins `app://renderer` and loopback `http(s)` (the dev server) are accepted, and the `Host` header must be a loopback name, which stops web pages and DNS rebinding (v12) |
+| **What the token does not do** | It does not restrain agents: they run as the user and may read `daemon.yaml`, because they use the `watchfire` CLI |
 | **Clients** | CLI/TUI use native gRPC, Electron GUI uses gRPC-Web |
 
 ### Multi-Project Management
@@ -134,13 +138,14 @@ The `Backend` interface methods:
 | Aspect | Behavior |
 |--------|----------|
 | **Sandbox** | Cross-platform: macOS Seatbelt, Linux Landlock/bubblewrap |
-| **Backend selection** | `auto` (default): platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
+| **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on. An install from before v12 that has projects and never stored a value gets `auto` (`config.EnsureSandboxDefault`, at daemon start and in `init`) |
+| **Backend selection** | `auto`: platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
 | **macOS backend** | `sandbox-exec -f <profile>` (Seatbelt) |
-| **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed |
+| **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed. If Landlock is there but its rules cannot be set, the agent is not started (v12). Landlock can only allow, so the folders that lead to a denied path are allowed entry by entry: something created directly in the home folder after the agent started is not readable to it |
 | **Profile storage** | Generated at runtime from `SandboxPolicy` struct |
 | **Agent permissions** | Agent runs in "yolo mode" — full permissions within sandbox |
 | **Claude Code flag** | `--dangerously-skip-permissions` |
-| **Security model** | Agent has free reign inside sandbox; sandbox limits blast radius |
+| **Security model** | With the sandbox, the agent has free rein inside it and the sandbox limits the blast radius. Without it, the agent runs with the user's permissions; its prompt then says so (`prompts.Unsandboxed`) and asks it to stay in its worktree |
 | **Write-allowed paths** | Base policy: project dir, temp dirs, package manager caches (`~/.npm`, `~/.yarn`, `~/.pnpm-store`, `~/.cache`), dev tool caches (`~/.cargo`, `~/go`, `~/.rustup`). macOS also: `~/Library/Caches/*`, `~/Library/Application Support`. Backend-contributed extras (e.g. `~/.claude` for Claude Code, per-session `CODEX_HOME` for Codex) are merged in via `Backend.SandboxExtras()` — they are **not** hardcoded in the sandbox layer |
 | **Denied paths (read+write)** | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.npmrc`. macOS also: `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Music`, `~/Movies`, `~/Pictures`. `.env` files, `.git/hooks` (Seatbelt only — regex patterns) |
 | **Settings** | Global: `settings.yaml` → `defaults.default_sandbox`. Per-project: `project.yaml` → `sandbox`. CLI: `--sandbox <backend>` / `--no-sandbox` per run, `watchfire sandbox` for the stored settings. See "Sandbox on/off: global default + project override (v11.1)" |
@@ -157,15 +162,16 @@ The sandbox can be turned off — globally, or for one project — without passi
 | | | `on` | Always sandboxed (platform backend), whatever the global says |
 | | | `none` | Never sandboxed |
 | | | `seatbelt` / `landlock` / `bwrap` | Always sandboxed with that backend |
-| Global | `settings.yaml` → `defaults.default_sandbox` | `auto` (default) | Sandboxed, platform picks the backend |
-| | | `none` | Not sandboxed |
+| Global | `settings.yaml` → `defaults.default_sandbox` | `none` (default, v12) / empty | Not sandboxed |
+| | | `auto` | Sandboxed, platform picks the backend. The default before v12, so installs from then have it stored and stay sandboxed |
 | | | backend name | Sandboxed with that backend |
 
 - **Every existing project follows the global.** Projects created before v11.1 store `sandbox: auto`, which before v11.1 meant "platform backend" and always shadowed the global default; it now means "follow the global setting". With the global left at `auto` the result is identical.
 - **Legacy spellings are normalised.** `off` (written by the TUI before v11.1, and silently treated as "sandboxed" by the daemon) means `none`; `sandbox-exec` follows the global, as it did before. `project.Manager.UpdateProject` validates the value (`models.ValidateProjectSandbox`) and stores the canonical form (`auto` / `on` / `none` / backend); `SettingsService.UpdateSettings` validates and normalises `default_sandbox` (`auto` / `none` / backend).
 - **Changes apply to the next agent start.** A running agent keeps its sandbox.
-- **Unsandboxed runs skip the path preflight** (an explicit `none` has nothing denied to it).
-- **Surfaces.** GUI: Settings → Defaults → "Sandbox agents" toggle (global); project Settings tab → "Sandbox" select (Global setting (on|off) / On / Off). TUI: global settings → Defaults → Sandbox (space/enter toggles); project settings → Sandbox cycles Global default → On → Off. CLI: `watchfire sandbox [global|on|off]` for the project, `watchfire sandbox --global [on|off]` for the default; with no argument it prints the setting and what it resolves to.
+- **Unsandboxed runs and projects skip the path preflight**: nothing is denied to them. `CreateProject` checks the folder only if the new project will be sandboxed.
+- **Every way to start an agent follows the setting.** Before v12, runs started over MCP and Telegram forced `auto`.
+- **Surfaces.** GUI: Settings → Agents → "Sandbox" (global); project Settings → General → "Sandbox" (Like the global setting / On / Off); the second step of Add a project. A choice equal to the global setting is stored as `auto`, so that it follows later changes. CLI: `watchfire init` asks too. TUI: global settings → Defaults → Sandbox (space/enter toggles); project settings → Sandbox cycles Global default → On → Off. CLI: `watchfire sandbox [global|on|off]` for the project, `watchfire sandbox --global [on|off]` for the default; with no argument it prints the setting and what it resolves to.
 - **Older daemons.** `on` is not a backend name before v11.1; an older daemon falls through to the platform sandbox for it, so writing `on` can never disable the sandbox by accident.
 
 ### PTY & Terminal Emulation
@@ -373,7 +379,7 @@ Every session capability is available from all three clients; the logic lives in
 | Capability | CLI | TUI | GUI |
 |------------|-----|-----|-----|
 | Start a session by hand | `session new` (`--main` for the project checkout) | `n` (prompt overlay; worktree only) | "New session" in the Sessions tab: new worktree (with a "Start from" branch), existing worktree (resume a stopped session) or main checkout |
-| List sessions | `session list` | "Sessions (N)" group above the task groups | The project's Sessions tab (Interactive / Automated groups); cross-project panel on the dashboard |
+| List sessions | `session list` | "Sessions (N)" group above the task groups | The project's Sessions tab (Interactive / Automated groups); the Sessions page for all projects |
 | From MCP / Telegram | — | — | MCP: `list_sessions`, `start_session`, `stop_session`. Telegram: `/sessions`, `/session [main\|worktree] <prompt>`, `/session stop <slot>` (finishing stays on the three clients) |
 | Follow a session's terminal | `session attach` (Ctrl+] detaches) | `Enter` on a session row; `Esc` back to the primary agent; `[` `]` / `Ctrl+p` `Ctrl+n` switch | Click a row in the Sessions tab (the project's chat is the first row) |
 | Stop / resume | `session stop` / `session resume` | `S` / `s` on a session row | Row actions |
@@ -420,12 +426,112 @@ The daemon sends desktop notifications on agent completion/error via the `intern
 
 The `tray` package calls `notify.Send(title, message)` — the icon is embedded in the `notify` package.
 
+### Verified Merge (v12)
+
+A project may say what finished work must pass: `checks` (commands) and `reviewer` (an agent), stored in `project.yaml`. **With neither set, nothing in this section applies** and tasks finish as in v11.
+
+When a task with something to pass is done and its finish action is merge, pr or push, the daemon verifies the work before the finish step (`internal/daemon/agent/verify.go`):
+
+1. Commit what the agent left uncommitted.
+2. **Merge:** merge the target branch's current commit into the task's branch, in the task's own worktree (its dependencies are installed there). **PR / push:** the branch is checked as it is.
+3. Run the checks one after the other in the worktree, under the project's sandbox, with `CI=1`, a time limit (`check_timeout`, 15 minutes by default) and their own process group. All checks run even if one fails, so the agent sees every failure at once.
+4. If they pass and a reviewer is set, that agent reads the diff against the acceptance criteria and answers `VERDICT: PASS` or `FAIL`. A reviewer that cannot answer (not installed, out of quota) is recorded as an error and does not hold work back.
+5. **Merge:** land exactly the tested commit. If the target branch moved meanwhile, go back to 2. The merge never resets the user's checkout; git refuses it when it would touch a file with uncommitted edits, and the work then waits as `finish_state: pending`.
+
+Verifications of one project run one at a time (`verifyQueues`). The project lock (`lockProject`) is only held while state is saved or the merge lands, never while checks run.
+
+| Outcome | What happens |
+|---------|--------------|
+| Passed | Finish step runs; `verify_state: passed` |
+| Failed, attempts left | `ready` + `verify_state: fixing`; the same slot starts the agent on the same branch with the failing output, the conflicting files or the review in its prompt |
+| Failed after 3 fixes | **Parked:** `verify_state: failed`, `finish_state: pending`, `success: false`. The user is notified and the run goes on. Retrying starts from the failure; choosing merge, PR or push takes the work as it is (`overridden`) |
+| Merge conflict | Counts as a failure; the agent repairs it |
+| Agent reported `success: false` | Not checked; parked with its reason |
+| Checks stopped by the user | Kept, `finish_state: pending`, no verdict |
+| Daemon stops during checks | Not waited for. The next daemon verifies again (run journal); a verification a person started is handed back as pending |
+
+**Sessions.** A hand-started session whose agent ends by itself is verified and merged like a task, unless it is a follow-up on a pull request or started from another branch. Stopping a session still means "wait for me". Choosing merge, PR or push for unchecked work verifies it first (`Manager.VerifyThenFinish`): `FinishSession` returns with `verify_state: checking`, and a repair runs in a session of its own.
+
+**Agents cannot change what they must pass.** An automated run snapshots the checks when it starts and restores them afterwards, unless they were changed through Watchfire, which records a digest under `~/.watchfire/approved-checks/`, outside the agent's sandbox. In a project without a sandbox this guards against accidents, not against an agent that sets out to change the digest.
+
+**Dependencies.** `depends_on` on a task keeps Run All and wildfire from starting it until those tasks have landed (`Task.Landed`). A parked task blocks only what depends on it. Starting one task by hand ignores it.
+
+Results are stored as `<n>.checks.yaml` next to the task. `config.SuggestChecks` proposes checks from build files (Makefile, package.json, Go, Cargo, Python, Gradle, Maven); the user confirms them.
+
+### Inbox and Review (v12)
+
+`ReviewService` answers two questions for every client: what waits for the user, and what became of one task's work.
+
+**Inbox** (`internal/daemon/server/inbox.go`). `ListInbox` returns, for one or all projects, first what needs the user — agents with an open question, work that failed its checks or could not be merged, failed tasks, work waiting for a finish choice, pull requests that need attention — then results nobody has reviewed. It is computed from the tasks and running agents; only two things are stored: `reviewed_at` on a task, and `~/.watchfire/inbox.yaml` with the time the Inbox was first asked for, so that work from before v12 does not flood it.
+
+The answer also has `recent` (dealt with in the last 7 days, at most 20) and `projects`: for each one the runs at work, the ready, blocked and draft counts, and whether it has checks and a definition. From these the clients say something useful when nothing waits: what is running, and what could be done next. `ProjectLine` in `internal/review` and `projectLine` in `gui/src/renderer/src/lib/inbox-home.ts` word it alike.
+
+**Review.** `GetReview` gives the task, its last checks, the merge commit, why an undo or running the app is not possible, and the app's state. `GetTaskDiff` gives the changes. What a task's state is called and which actions it offers is decided in the clients by one rule set, kept in step in two places: `internal/review` (TUI, CLI) and `gui/src/renderer/src/lib/review.ts`.
+
+| Action | What the daemon does |
+|--------|----------------------|
+| Mark reviewed | `SetReviewed` stamps or clears `reviewed_at` |
+| Request changes | `RequestChanges` with a message and line comments. Work that has not landed: the same task is queued again on its own branch (`retry`); refused when that branch is only on GitHub or belongs to an auto-PR, which the task does not record. An open pull request: a follow-up session starts (`follow_up`). Merged work: a new task is queued (`new_task`) |
+| Undo merge | `UndoMerge` reverts the task's merge commit with a new commit on the checked-out branch and records it as `undone_commit`. Refused while the task is worked on, when the checkout has edits in the way, or when the revert conflicts |
+| Run the app | `StartApp` runs the project's `run_command` in the task's worktree, or in the project folder when the work is merged there, with a free port in `PORT` (`agent/app.go`). The address is read from its output. Stopped by `StopApp`, by any action that changes the work, and with the daemon |
+| Merge, merge anyway, discard, other finish actions | `SessionService.FinishSession` |
+
+### Agent State (v12)
+
+What an agent is doing is taken from the agent where it says so, and read from its screen otherwise.
+
+| Backend | Source |
+|---------|--------|
+| Claude Code | Hooks passed with `--settings` at launch, next to the user's own. Each appends one line to `~/.watchfire/agent-events/<uuid>/events.jsonl`, which the daemon follows and removes afterwards. Not on Windows |
+| Codex | The session's own rollout file. Codex hooks are not used: the user would have to trust them |
+| Others | The screen |
+
+A backend takes part by implementing `backend.StateReporter` (`backend/state.go`): where the file is, and how a line reads as a `StateEvent`. `agent/state.go` turns events into `Process` state:
+
+- **`activity`** on `AgentStatus` and `Session`: `working`, `waiting` (its turn is over) or empty (not known). Clients show "Working" and "Your turn".
+- **Issues**: a question, a permission request, a usage limit or a missing login. While an agent reports that it works, text on its screen that merely looks like a limit or a login prompt is ignored.
+- **The transcript's path**, for history, tokens and resuming. Codex conversations can be resumed; the stored rollout is put into the new session's `CODEX_HOME`.
+
+**Folder trust.** Claude Code and Codex ask before the first session in a folder whether it can be trusted, and Claude Code preselects no. Watchfire does not answer for the user: the session waits as "needs you" (`agent/trustquestion.go`). Older dialogs, which preselect yes, are still accepted.
+
+**Agents that stop halfway** (`agent/stall.go`). An automated agent whose turn ended without marking its task done is reminded after 2 minutes, twice at most. Then the task is marked failed and waits for the user with its branch — also in a project without checks, since nobody said that this work is finished — and the run goes on. Nothing happens for 10 minutes after a person typed, or while the agent's own background work runs. Without a task to give up, the session is marked as waiting instead.
+
+**The task file belongs to the agent from its launch on.** The daemon records the start before launching; written afterwards, it would undo the "done" of a quick agent.
+
+### Live Changes (v12)
+
+`DaemonService.SubscribeChanges` streams `{project_id, topics}` with the topics `tasks`, `sessions` and `project`. It says what to read again, not what changed. `server/changes.go` collects changes for 150 ms and never drops one for a slow reader. They come from the file watcher, from agent state, and from every call that changes something (the auth interceptor sees them all).
+
+In the app the main process follows the stream and passes it on to every window. Views use `useFresh` (`lib/live.ts`): they read when something they show changed, once a minute regardless, and at the old intervals when nobody reports changes (an older daemon, a lost connection).
+
+**Connections.** A browser opens at most six connections to one host name, for all windows together, and a stream holds one. `lib/grpc-client.ts` therefore gives each stream a name of its own, `s<n>.localhost`, which the daemon accepts as a host but not as an origin.
+
+### Automated Tests
+
+| What | Where | Runs in |
+|------|-------|---------|
+| Daemon with a scripted agent, restarts and crashes included | `internal/daemon/server/*_e2e_test.go` | `make test`, on macOS and Linux |
+| Both Linux sandboxes, with real commands | `internal/daemon/agent/sandbox_linux_test.go` | `make test` on Linux. `WATCHFIRE_REQUIRE_SANDBOX=landlock,bwrap` makes a missing one a failure |
+| Webhooks of the three Git hosts and the Slack OAuth flow, set up over the authenticated API | `internal/daemon/server/inbound_git_e2e_test.go` | `make test` |
+| The app's interface in headless Chrome against a real daemon | `gui/test/` | `npm run test:render` in `gui/`. Needs Chrome and Go |
+
+All of them use a throwaway `HOME` and never start a coding agent.
+
 ### Crash Recovery
 
 | Scenario | Behavior |
 |----------|----------|
-| **Daemon crashes mid-task** | On restart, user must manually restart task. Agent reads worktree to understand state. |
 | **Agent crashes** | Daemon detects PTY exit, stops task |
+| **Daemon stops or crashes mid-run** (v12) | The next daemon reads the run journal (`agents.yaml`) and resumes task, Run All and wildfire runs in the slot and worktree they had |
+| **Daemon stops between "done" and "merged"** (v12) | The next daemon runs the finish step for that task, then resumes the run |
+| **Agent process survives the daemon** (v12) | Stopped first, only if both its PID and its start time match the journal (not on Windows) |
+| **Terminal output breaks the emulator** (v12) | The panic is logged and that chunk is dropped; the daemon and other agents go on |
+
+**What does not resume** (v12): a run the user stopped; anything after the tray's "Quit Watchfire" (`quit: true` in the journal); a run interrupted more than an hour ago, or three times in a row without finishing a task (both raise a "run interrupted" notification); chats and hand-started sessions. `watchfire daemon stop` and app updates do resume at the next start.
+
+**Never guessed:** recovery acts on the journal alone. A leftover branch that is not in it is left as it is. With v10 auto-PR, a branch that was already pushed is not merged locally.
+
+Code: `internal/daemon/agent/journal.go` (writing), `internal/daemon/server/recovery.go` (reading).
 
 ### Task Metrics & Code-Output Analytics
 
@@ -448,7 +554,7 @@ Capture is best-effort and backward compatible: metrics files written before v8 
 **Sessions and tokens (v11).** The headline of every insights surface is *sessions run*, *lines changed* and *tokens spent*; tasks done is a planning figure and sits in the second row. `internal/daemon/insights/sessions.go` layers this onto the task rollup:
 
 - A **session** is one agent run. Every run (chat, hand-started session, task run, wildfire phase, generate mode) leaves one session log under `~/.watchfire/logs/<project_id>/`, so the logs are the count. A session is windowed and bucketed by its end time; `chat` and `session` modes are *interactive*, the rest *automated*.
-- **Tokens** come from the session's JSONL transcript (`metrics.TranscriptUsage`): input, output, cache reads and cache writes, counted once per model response (a transcript repeats a response's usage on each of its lines). The result is stored next to the log as `<logID>.usage.json` — written when the session ends, or lazily the first time a rollup sees an older log — so a rollup never re-parses a transcript. Only Claude Code transcripts carry usage, and a session with no user message has no transcript; `sessions_with_tokens` lets a surface say "tokens from N of M sessions".
+- **Tokens** come from the session's JSONL transcript (`metrics.TranscriptUsage`): input, output, cache reads and cache writes, counted once per model response (a transcript repeats a response's usage on each of its lines). The result is stored next to the log as `<logID>.usage.json` — written when the session ends, or lazily the first time a rollup sees an older log — so a rollup never re-parses a transcript. Claude Code and, since v12, Codex transcripts carry usage, and a session with no user message has no transcript; `sessions_with_tokens` lets a surface say "tokens from N of M sessions".
 - `SessionTotals` (sessions total / interactive, session duration, the four token figures, sessions with tokens) is embedded in `ProjectInsights` and `GlobalInsights`. Day buckets gain `sessions` and `tokens`; agent rows gain `sessions` and the cache figures (their `total_tokens_in` / `total_tokens_out` are now filled); top-project rows gain `sessions` and `tokens`, are ranked by sessions, and include projects that ran sessions without completing a task.
 - Lines changed still come from the per-task code metrics, so a main-checkout session's edits are not measured.
 - The rollup cache is dropped when a session log is written, as well as on task and metrics changes. Cache files carry a schema number (3) so entries from an older daemon are recomputed.
@@ -506,6 +612,9 @@ The CLI/TUI is the primary interface for developers. A single binary (`watchfire
 | `watchfire define` | `def` | Edit project definition in $EDITOR |
 | `watchfire configure` | `config` | Configure project settings (interactive) |
 | `watchfire sandbox` | | v11.1: show or change whether agents run sandboxed — `on` / `off` / `global` for the project, `--global on|off` for the default. No argument = print the setting and what it resolves to |
+| `watchfire inbox` | | v12: what waits for the user in every project (`--here`: only this one) |
+| `watchfire review <task>` | | v12: where a task's work stands and what can be done with it. `--diff`; `done <task...>\|--all`, `changes <task> <text>`, `undo <task>`, `run <task>` |
+| `watchfire checks` | | v12: show the project's checks. `suggest [--apply]`, `add <name> <command>`, `remove <name>`, `set --reviewer --timeout --run`, `result <task>` |
 | `watchfire workflow` | | v11: show or change workflow settings — `--finish`, `--pr-draft`, `--base`, `--branch-template`, `--push-remote`, `--pr-base`, `--pr-base-branch`, `--worktree-root`, `--setup`, `--max-parallel`; `--reset` returns to v10 behaviour. No flags = print current settings |
 
 #### Task
@@ -578,12 +687,8 @@ Session and PR commands refuse to run against a daemon older than API level 11 a
 3. Create initial project.yaml (generated UUID, name from folder)
 4. Append .watchfire/ to .gitignore (create if missing)
 5. Commit .gitignore change
-6. Prompt: "Project definition (optional):" → user enters text
-7. Prompt: "Project settings:"
-   - Auto-merge after task completion? (y/n)
-   - Auto-delete worktrees after merge? (y/n)
-   - Auto-start agent when task set to ready? (y/n)
-   - Default branch? (default: main)
+6. Prompt: agent, if settings name none
+7. Prompt: "Run agents in a sandbox?" (default: the global setting)
 8. Save project.yaml
 9. Register project in ~/.watchfire/projects.yaml
 ```
@@ -670,10 +775,13 @@ The header and the status bar are exactly one line each and the view exactly as 
 | `s` | Start task (move to Ready + start agent) |
 | `r` | Move task to Ready |
 | `t` | Move task to Draft |
-| `d` | Mark done |
+| `d` | Mark done; on a done task, open its review |
+| `v` | Inbox (also from the Sessions tab) |
 | `x` | Delete (soft) |
 
 **Note:** Single-letter shortcuts only work when task list panel is focused. When agent terminal is focused, all input goes to the agent.
+
+**Output is opened once per process.** An agent whose process ended still counts as running while its work is checked; `Model.terminalRun` / `endedRun` keep the terminal from opening, and so replaying, its output again.
 
 ### TUI Features
 
@@ -862,7 +970,6 @@ The Settings tab shows an inline form for project configuration.
 | **Color** | Text input (hex) | `project.color` |
 | **Auto-merge** | Toggle (on/off) | `project.auto_merge` |
 | **Auto-delete branch** | Toggle (on/off) | `project.auto_delete_branch` |
-| **Auto-start tasks** | Toggle (on/off) | `project.auto_start_tasks` |
 
 **Navigation:** `j/k` moves between fields. `Enter` or `Space` edits text fields or toggles booleans. Changes saved immediately via `UpdateProject` RPC. Brief "Saved" indicator shown in status bar on success.
 
@@ -888,6 +995,8 @@ Overlays render on top of the main layout and capture all input until dismissed.
 | **Help** | `Ctrl+h` | Keybinding reference table | `Esc` or `Ctrl+h` |
 | **Add Task** | `a` (task list focused) | Title (text), Prompt (textarea), Criteria (textarea), Status (draft/ready) | `Ctrl+s` saves, `Esc` cancels |
 | **Edit Task** | `e` or `Enter` (task list focused) | Same fields as Add, pre-filled | `Ctrl+s` saves, `Esc` cancels |
+| **Inbox** | `v` | What waits for the user in every project (`inbox.go`), refreshed every 5 s; the status bar shows how many. `Enter` opens a review or the agent's terminal, `e` marks reviewed, `E` all | `Esc` |
+| **Review** | `Enter` in the Inbox, `d` on a done task, `Enter` on waiting work | Checks, app and diff on one page (`review.go`) with a cursor on its lines: `c` comments on a line, `s` sends the request for changes, `e` `r` `m` `u` `x` `f` `o` act on the work. Shows only the diff against a daemon older than v12 | `Esc` (back to the Inbox) |
 | **Confirm Delete** | `x` (task list focused) | Inline in status bar: `Delete task #0001? (y/n)` | `y` confirms, `n` or `Esc` cancels |
 | **Quit Confirm** | `Ctrl+q` (if agent running) | Inline in status bar: `Agent running. Quit? (y/n)` | `y` quits, `n` or `Esc` cancels |
 
@@ -1161,75 +1270,48 @@ type WindowScope = { kind: 'home' } | { kind: 'project'; projectId: string } | {
 
 ### Views
 
-#### Home Window — Dashboard / Mission Control
+#### Home Window
 
-The home window is the cross-window monitor: "what's running everywhere, and what needs me?" It hosts the dashboard (and a denser row view) over all registered projects, the sidebar, and global Settings.
+A sidebar (Go to…, four pages, the project list, Settings). The app opens on Home. Each page answers one question about all projects:
 
-- Project cards/rows reuse the Beacon Glance treatment: status dot, task counts (Draft/Ready/Done), current task, per-card live PTY preview, elapsed timers, last-activity timestamp, needs-attention treatment, auto-sort by activity — plus a wildfire phase badge when a project is looping (see Wildfire below).
-- "Open in new window" (context menu / modifier-click) on each card and sidebar row → `createProjectWindow(projectId)`; a plain click also opens the project's window.
-- Needs-attention aggregates across all projects (auth/rate-limit issues, TASK_FAILED) with click-through that opens/focuses the relevant project window. The system tray's Needs-attention / Working / Idle sections route clicks the same way.
-- "Add Project" button.
+- **Home** (`views/Home/`) — how things are going. A line with what waits, what is at work and what was done today; the main numbers (sessions, lines, tokens, time) over a chosen period with the calendar grid of sessions per day; and **Projects** (`Dashboard/ProjectsSection.tsx`), rows or cards with status dot, task counts, current task, live PTY preview, timers, wildfire phase, sorted by activity, with filters. The period also applies to what each project row says it shipped. A modifier-click opens the project's window.
+- **Inbox** (`views/Inbox/`) — what asks for attention: *Needs you*, *To review*, and *Next*, the next useful step for each project (run its ready tasks, write one, set up checks). An agent's question opens its session. A result opens beside the whole list (`InboxView.tsx`): *Needs you*, *To review* and *Earlier* on the left, the review on the right. Escape, or Inbox in the sidebar, leads back. `j`/`k` move, `e` marks reviewed. The badge counts what needs the user, or else what is to review.
+- **Sessions** (`views/Sessions/SessionsPage.tsx`) — every running agent, plain chats included: project, task, agent, branch, whose turn it is, for how long, and the end of its live screen (`SubscribeScreen`, one shared stream per agent in `stores/agent-preview-store.ts`). Those that need the user come first. A click opens the session.
+- **Insights** (`views/Insights/InsightsPage.tsx`) — everything Home shows of the numbers, plus weekly, monthly and "vs lines" bars, commits, and tables of all projects and agents, with export. Both pages render `Dashboard/InsightsRollupCard.tsx` and share the chosen period.
 
-#### Add Project Wizard (3 steps)
+After an absence a line on Home or the Inbox says what happened meanwhile. `stores/inbox-store.ts` feeds every needs-attention mark in the app (`useAttention`). The Review tab of a project uses the same list and result, with an overview of that project (`InboxHome.tsx`). Without projects Home is the first-run page.
 
-**Step 1 — Project Info:**
-- Project name
-- Path (folder picker)
-- Git status (detected)
-- Branch (detected)
+**Review** (`components/review/`): `ReviewScreen` is the same in the Inbox and in a project's Review tab. The diff is highlighted (`lib/highlight.ts`) and goes side by side when there is room; a line number opens a comment on that line. Unsent comments are kept per task (`stores/review-draft-store.ts`).
 
-**Step 2 — Git Configuration:**
-- Target branch
-- Automation toggles:
-  - Auto-merge on completion (local only)
-  - Delete branch after merge (local only)
-  - Auto-start tasks
+**Go to…** (Cmd+K, `components/CommandPalette.tsx`) finds pages, projects, tasks and actions in any window. Dialogs trap focus and give it back (`hooks/useDialog.ts`).
 
-**Step 3 — Project Definition:**
-- Rich markdown editor for project context (the shared `MarkdownEditor`, see below)
-- Skip option
+#### Add Project Wizard (2 steps)
+
+**1 — Project:** folder (the picker opens by itself), name, agent, and "I share this repository with others" (`init --work-repo`). A folder that already has `.watchfire/` is added at once, with the settings it has.
+
+**2 — Sandbox:** on or off, preselected from the global setting.
+
+Merge and delete-branch come from the settings for new projects. The definition is written later, by hand or by an agent, from *Get started*.
 
 #### Project View (per-project window)
 
-Each project window is one project's cockpit. From v11 everything inside a project is **one row of tabs**, each shown full-width (v8–v10 used a split: chat on the left, a tabbed reference region on the right — that split, its `RightPanel` sub-tabs and the "focus chat" toggle are gone).
+Each project window is one project's cockpit: four tabs, each full-width (`lib/project-nav.ts`), with pages inside a tab on its right.
 
-```
-┌───────────────────────────────────────────────────────────────┐
-│  ● project  [mode badge]              Export  Open  ⚙         │
-│  branch · remote · changes · run status                       │
-├───────────────────────────────────────────────────────────────┤
-│ Sessions | Tasks | Definition | Insights | Worktrees | Logs 🔑🗑⚙│
-├───────────────────────────────────────────────────────────────┤
-│ [+ New session]            Automate: Wildfire Generate Plan … │
-│ INTERACTIVE          ║                                        │
-│  ● Chat      main    ║   terminal of the selected session     │
-│  ● Fix login worktree║                                        │
-│ AUTOMATED            ║                                        │
-│  ● Wildfire  …       ║                                        │
-├───────────────────────────────────────────────────────────────┤
-│  Integrated terminal (bottom, Cmd+`)                          │
-└───────────────────────────────────────────────────────────────┘
-```
+| Tab | Pages |
+|-----|-------|
+| **Work** | Where a project opens: the agents at work, the queue, ended sessions and the selected terminal — see below. The badge counts sessions, amber when one needs the user |
+| **Review** | **Results** — this project's part of the Inbox plus what was reviewed earlier, with the Review screen. **Insights** — sessions, lines, tokens, time, a calendar grid, per-agent numbers, export |
+| **Plan** | **Tasks** — by status, search, quick add, issue import; a done task opens its review. **Definition** — markdown editor. A project without work shows *Get started* (`GetStarted.tsx`) above them |
+| **Settings** | **General** — name, color, agent, sandbox, parallel tasks, mute, remove. **Checks** — checks, reviewer, run command. **Finished work** — what happens to it (one choice, stored as `finish_action` and `auto_merge`), pull requests, branches and worktrees. **Secrets**, **Worktrees** (every worktree Watchfire made: merge, remove, prune), **Trash** |
 
-| Tab | Content |
-|-----|---------|
-| **Sessions** | Where a project opens. The agents at work in this project and their terminal, plus the history of ended sessions with their transcripts — see below. A count badge on the tab shows sessions running or waiting to be finished (amber when one needs the user) |
-| **Tasks** | Grouped by status (Draft, Ready, Done). Search, filters. Add task button. Status transition buttons. Issue import |
-| **Definition** | Rich markdown editor for the project definition (see below) |
-| **Insights** | Per-project analytics. Headline: sessions run (interactive / automated), lines changed, tokens spent, agent time. Then commits, net lines, files, tasks done; a sessions-per-day calendar grid (a column per week, a square per day, shaded by session count, filling the width — also the dashboard card's per-day view) and a lines-changed-per-day chart; per-agent sessions, tokens and output |
-| **Worktrees** | Every worktree Watchfire made for the project (`WorktreesTab.tsx`, over `BranchService`): folder, branch, task, merge status, an "In use" marker while a running session works there (merge/remove are disabled then); merge, remove (worktree + branch), prune. Branches whose worktree is already gone are listed below, so they can still be merged or deleted. Replaced the Branches tab in v11 |
-| **Secrets** | `.watchfire/secrets/instructions.md` editor |
-| **Trash** | Soft-deleted tasks. Restore, permanent delete, empty trash. |
-| **Settings** | Git config, automation toggles, workflow, project color |
+Cmd+, opens Settings. The rows and groups of both settings areas are `components/ui/SettingsGroup.tsx`. Focus requests from notifications, the tray and other windows name a target (`review`, `task`, `tasks`, `new-task`, `definition`, `insights`, `settings`, `checks`, `main`) that `pageForTarget` turns into a page.
 
-There is no Logs tab: past sessions are the Sessions tab's History (in the TUI as well). Sessions … Worktrees carry icon + label; Secrets, Trash and Settings are an icon-only utility cluster at the end of the strip. The header gear and Cmd+, also open Settings. Focus requests route to a tab: `tasks`/`task` → Tasks, `settings` → Settings, `main` → Sessions. Attaching to a session or selecting waiting work from anywhere (a task's Run, the dashboard) brings the Sessions tab forward.
-
-**Sessions tab** (`views/ProjectView/SessionsTab/`). A session is an agent at work in the project. There are two types:
+**Work tab** (`views/ProjectView/SessionsTab/`). A session is an agent at work in the project. There are two types:
 
 | Type | What it is | How it starts |
 |------|------------|---------------|
 | **Interactive** | The user chats with it: the project's chat (the primary agent in `chat` mode, auto-started as before), and sessions started by hand | "New session" — the user picks **where it works**: a *new worktree* (own branch, finished with a finish action) or the *main checkout* (the project folder itself; nothing to finish) |
-| **Automated** | It runs by itself: wildfire, Run All lanes, single task runs, Generate / Plan; also queue work waiting for a finish choice | The "Automate" cluster in the tab's toolbar (Wildfire first, confirm-gated), or Run on a task |
+| **Automated** | It runs by itself: wildfire, Run All lanes, single task runs, Generate / Plan. Once ended, its work is in Review | The "Automate" cluster in the tab's toolbar (Wildfire first, confirm-gated), or Run on a task |
 
 Layout: a toolbar that starts either type; on the left the session list (`SessionsList.tsx`, resizable, width in `wf-sessions-list-width`), grouped Interactive / Automated, each row showing state, title, workspace (main checkout or branch), agent and slot, with Stop / Resume / Finish…; on the right the terminal of the selected session (`SessionTerminal.tsx`) with its finish bar and issue banner. The grouping uses `Session.interactive` and `Session.workspace` from the daemon (`lib/sessions.ts:groupSessions`).
 
@@ -1241,7 +1323,7 @@ Layout: a toolbar that starts either type; on the left the session list (`Sessio
 
 Autonomous wildfire mode (Execute → Refine → Generate) runs in the GUI (v8 Inferno — parity with the TUI/daemon). It reuses the existing gRPC surface — `StartAgent` with `mode = "wildfire"` and the `AgentStatus.wildfire_phase` field (`"execute" | "refine" | "generate" | ""`) — so no new RPC was needed.
 
-- **`views/ProjectView/WildfireControl.tsx`** — a start control in the Sessions tab toolbar, a **confirm-before-start modal** ("Start Wildfire?" — autonomous, runs unattended, spends tokens continuously), a live phase indicator, the current task number, and a stop control.
+- **`views/ProjectView/WildfireControl.tsx`** — a start control in the Work tab toolbar, a **confirm-before-start modal** ("Start Wildfire?" — autonomous, runs unattended, spends tokens continuously), a live phase indicator, the current task number, and a stop control.
 - **`components/WildfirePhaseBadge.tsx`** — an Execute → Refine → Generate stepper (a flame icon pulses on the active phase), plus a `compact` single-line variant ("Wildfire · Execute" / "Idle") for space-constrained surfaces.
 - **Mission control:** the home window's project cards (`Dashboard/ProjectCard.tsx`) and rows (`Dashboard/ProjectRow.tsx`) render the compact badge, so you can see which projects are looping and where.
 
@@ -1255,16 +1337,24 @@ An always-on-top, floating mini-window that gives a glanceable, ambient view of 
 
 - **Window**: created by `createMonitorWindow()` in `gui/src/main/windows.ts` as a separate registry entry of `kind: 'monitor'` (singleton). It bypasses the 900×600 `baseWindowOptions` floor (default 320×460, min 240×200), sets `alwaysOnTop: true`, and `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })` so it floats above other apps and over fullscreen spaces. It is excluded from the Cmd+Shift+]/[ window-cycle. Bounds are saved under the `monitor` key in `window-state.json`.
 - **Scope**: the renderer boots with `?monitor=1`; `lib/window-scope.ts` resolves this to `{ kind: 'monitor' }` (`isMonitorWindow()`). `App.tsx` renders only `views/MiniMonitor/MiniMonitor.tsx` for this scope — no sidebar, header, or reconnect overlays. Like project windows (and unlike the home window), it does **not** subscribe to the daemon notification/focus streams, so it never adds a duplicate OS toast (D1).
-- **Content**: one compact row per project (activity-sorted via `sortProjectsByActivity`): a status dot that pulses when the agent is working, the name, and a one-line status — what the agent is doing, a red needs-attention flag (reusing `useNeedsAttention`), or the ready/idle task counts. Clicking a row opens (or focuses) that project's own window. It owns its own light poll of the project list + agent statuses while open.
+- **Content**: one compact row per project (activity-sorted via `sortProjectsByActivity`): a status dot that pulses when the agent is working, the name, and a one-line status — what the agent is doing, a red needs-attention flag (from the Inbox), or the ready/idle task counts. Clicking a row opens (or focuses) that project's own window. It owns its own light poll of the project list + agent statuses while open.
 
 #### Global Settings
 
 | Section | Content |
 |---------|---------|
-| **Defaults** | Default branch, automation toggles for new projects |
-| **Appearance** | Theme (System/Light/Dark) |
-| **Claude CLI** | Path detection, custom path, install instructions |
-| **Updates** | Check frequency, auto-download toggle |
+| **General** | Theme, terminal shell, updates, version |
+| **Agents** | Agent for new projects, sandbox, program paths |
+| **New projects** | Merge finished work, delete branches once merged |
+| **Notifications** | What to notify about, weekly digest, sounds, quiet hours |
+| **Integrations** | Telegram, GitHub, Slack, Discord and webhooks (outgoing), and commands coming in from Slack, Discord and GitHub |
+| **MCP server** | Install Watchfire in other coding agents |
+
+The search finds single settings (`searchIndex.ts`); a test checks that every entry leads to a row. `#names` from before v12 still open the right page.
+
+#### Files in terminals (v12)
+
+Files dropped on a terminal, and images pasted into it, are inserted as a paste of their escaped path (`lib/terminal-files.ts`) — the way agents recognise an image. For an agent's terminal, an image from outside the project is first copied to `~/.watchfire/dropped/` (`gui/src/main/dropped-files.ts`; removed after a week), because a sandboxed agent cannot read the Desktop and the file behind a dragged screenshot soon disappears. The TUI does the same with the paste its terminal sends for a drop (`internal/tui/paste.go`), and forwards every paste with its bracketed-paste marks.
 
 ### Task Status Display
 
@@ -1280,7 +1370,7 @@ An always-on-top, floating mini-window that gives a glanceable, ambient view of 
 
 **Included:**
 - Multi-window model: home window (dashboard / mission control) + independent per-project windows + optional mini-monitor (window registry, per-window PTY routing, `window-state.json` + session restore, single-instance lock)
-- Home window dashboard with Glance project cards/rows + cross-project needs-attention + tray click-through
+- Home window: Home, Inbox, Sessions and Insights pages + tray click-through
 - Add Project wizard
 - Chat-primary Project View (Chat/Branches/Logs left; Tasks/Definition/Insights/Secrets/Trash/Settings right; integrated terminal footer)
 - Wildfire mode in the GUI (control + confirm modal + Execute/Refine/Generate phase indicator)
@@ -1385,7 +1475,7 @@ Tool errors are read by a model, not by a human tailing a log, so they name the 
 
 ### Safety & Limits
 
-- **Local-only, by construction**: the MCP server **never opens a listening socket**. Its only transport is stdio, spawned as a subprocess by an MCP client running on the same host as the daemon. It runs as the invoking user and talks to the localhost daemon over the same unauthenticated channel as the CLI. Nothing in v9.0 makes Watchfire reachable from outside the host machine. This is enforced, not just asserted: `local_only_test.go` parses the package's own source (plus `cmd/watchfire/mcp.go`) and fails on any `net.Listen*` / `http.ListenAndServe` / `grpc.NewServer` call or any HTTP/SSE MCP transport, and pins that `Serve` wires the transport to `os.Stdin`/`os.Stdout`; the e2e test checks the same property from outside by `lsof`-ing the live server process for listening or non-loopback sockets.
+- **Local-only, by construction**: the MCP server **never opens a listening socket**. Its only transport is stdio, spawned as a subprocess by an MCP client running on the same host as the daemon. It runs as the invoking user and talks to the localhost daemon over the same token-authenticated channel as the CLI. Nothing in v9.0 makes Watchfire reachable from outside the host machine. This is enforced, not just asserted: `local_only_test.go` parses the package's own source (plus `cmd/watchfire/mcp.go`) and fails on any `net.Listen*` / `http.ListenAndServe` / `grpc.NewServer` call or any HTTP/SSE MCP transport, and pins that `Serve` wires the transport to `os.Stdin`/`os.Stdout`; the e2e test checks the same property from outside by `lsof`-ing the live server process for listening or non-loopback sockets.
 - **`--read-only` flag**: `watchfire mcp serve --read-only` registers only the observation tools — 10 of the 18: `list_projects`, `get_project`, `list_tasks`, `get_task`, `get_agent_status`, `get_task_diff`, `get_agent_screen`, `get_insights`, `list_logs`, `get_log`. Filtering happens at *registration* time, so the eight write/run tools are absent from `tools/list` and unknown when called by name, not merely refused. An observation-only deployment for dashboards or less-trusted callers.
 - **Recursion**: a Watchfire-managed agent could itself call the Watchfire MCP server (the sandbox permits local exec + network). This is permitted but not the designed pattern; the designed pattern is outer agent → Watchfire. Documentation warns about unbounded task-spawning loops.
 - **Destructive scope**: no tool deletes projects, edits settings/integrations, empties trash, or touches secrets. That surface stays in the human-facing clients.
@@ -1626,8 +1716,8 @@ The bridge observes sessions only through the `telegram.SessionSource` seam (pla
 
 ```
 ~/.watchfire/
-├── daemon.yaml         # Connection info (host, port, PID, started_at)
-├── agents.yaml         # Running agents state (project, mode, task info)
+├── daemon.yaml         # Connection info (host, port, PID, started_at, access token; mode 0600)
+├── agents.yaml         # Run journal: running agents, kept across restarts for recovery
 ├── projects.yaml       # Projects index (id, path, name, position)
 ├── settings.yaml       # Global settings (agent paths, defaults)
 ├── installation_id     # Stable UUID for analytics (decoupled from settings)
@@ -1741,6 +1831,13 @@ pr_checks: "failing"                  # pending | passing | failing
 pr_review: "changes_requested"        # approved | changes_requested
 pr_checked_at: "2026-12-02T09:00:00Z"
 follow_up_of: 7                       # Session that follows up on task 7's pull request
+
+# v12 — optional
+depends_on: [3, 4]                    # Not started by a run until these have landed
+verify_state: "fixing"                # checking | fixing | passed | failed | overridden — written by the daemon
+verify_attempts: 1                    # Fix attempts used
+reviewed_at: 2026-12-28T10:00:00Z     # When the user marked the result reviewed
+undone_commit: "<sha>"                # Merge commit the user undid
 ```
 
 **Task Status Flow:**
@@ -1752,7 +1849,7 @@ draft → ready → done (success: true)
 | Status | Meaning |
 |--------|---------|
 | `draft` | Created, not ready for agent |
-| `ready` | Agent can pick up (triggers auto-start if enabled) OR agent currently working |
+| `ready` | Agent can pick up OR agent currently working |
 | `done` | Completed. Check `success` flag for outcome |
 
 **User reference:** `watchfire task 1` (uses task_number, not task_id)
@@ -1771,7 +1868,7 @@ default_agent: "claude-code"
 sandbox: "auto"                         # v11.1: "auto" (follow global) | "on" | "none" | "seatbelt" | "landlock" | "bwrap"
 auto_merge: true
 auto_delete_branch: true
-auto_start_tasks: true
+auto_start_tasks: true                  # stored for older versions; nothing reads it, and no client shows it since v12
 definition: |
   # Project Name
 
@@ -1802,6 +1899,14 @@ pr_base_branch: "main"                # Default: branch part of base_ref, else t
 worktree_root: "~/.watchfire/worktrees"  # Default <project>/.watchfire/worktrees
 setup_command: "yarn kbn bootstrap"   # Run once per new worktree, before the agent
 max_parallel: 3                       # Default run-all lanes (0/1 = one at a time)
+
+# v12 — what finished work must pass (all optional; see "Verified Merge")
+checks:
+  - name: "test"
+    command: "npm test"
+check_timeout: 15                     # Minutes per check
+reviewer: "codex"                     # Agent that reviews the diff; absent = no review
+run_command: "npm run dev"            # Starts the app, for trying work out
 ```
 
 ### Global Settings File Format
@@ -1822,7 +1927,7 @@ defaults:
   auto_merge: true
   auto_delete_branch: true
   auto_start_tasks: true
-  default_sandbox: "auto"             # v11.1: "auto" (sandboxed) | "none" | backend name; projects set to "auto" follow this
+  default_sandbox: "none"             # "none" (default since v12) | "auto" (sandboxed) | backend name; projects set to "auto" follow this
   default_agent: "claude-code"
 
 updates:
@@ -1863,10 +1968,11 @@ Written by daemon on startup (`~/.watchfire/daemon.yaml`):
 
 ```yaml
 version: 1
-host: "localhost"
+host: "127.0.0.1"
 port: 52431
 pid: 12345
 started_at: "2026-02-03T13:02:52Z"
+token: "<random, new at every start>"   # v12 — the file is mode 0600
 ```
 
 **Port allocation:** Daemon starts with port `0` → OS auto-allocates free port → daemon writes actual port here.
@@ -1887,6 +1993,8 @@ Written by daemon agent manager (`~/.watchfire/agents.yaml`):
 
 ```yaml
 version: 1
+updated_at: "2026-02-03T13:40:00Z"  # v12 — refreshed every minute while agents run
+quit: true                          # v12, optional — the user quit on purpose; nothing resumes
 agents:
   - project_id: "abc12345"
     project_name: "my-project"
@@ -1899,11 +2007,20 @@ agents:
     issue_message: "You've hit your limit"  # Original error message (optional)
     session_id: "k3x9m2aa"    # v11, optional — set for sessions running beside the primary agent
     slot: 2                   # v11, optional — per-project session slot (1..N)
+    # v12, all optional — what recovery needs
+    worktree_path: "/home/user/my-project/.watchfire/worktrees/1"
+    sandbox: "auto"
+    run_started_at: "2026-02-03T13:10:00Z"
+    pid: 4242
+    process_start: "Tue Feb  3 13:10:00 2026"
+    task_finished: true       # the merge / PR step already ran
+    stopped: true             # the user stopped it
+    resumes: 1                # consecutive restarts it was resumed after
 ```
 
 - Updated by daemon agent manager whenever agents start or stop
 - Read by `watchfire daemon status` to display active agents
-- Cleaned up on daemon shutdown
+- Kept on daemon shutdown: it is what the next daemon recovers from (see Crash Recovery)
 - `issue_type` and `issue_message` reflect current blocking issue if any
 
 ---
@@ -1951,6 +2068,7 @@ PTY Read → vt10x.Write → snapshotScreen() → scanInputDialog() → settle 2
 | **Detection** | Daemon parses agent output for rate limit patterns |
 | **Reset time parsing** | Extracts reset time from messages like "resets 4am (Europe/Lisbon)" |
 | **Agent state** | Agent keeps running (allows user to wait or take action) |
+| **Automatic resume** (v12) | Task, Run All and wildfire agents are restarted in the same worktree one minute after the announced reset time, or after 30 min (doubling up to 4 h) when none was announced — only if the limit is still showing. These restarts do not count towards Restart Protection. Chats are left to the user (`internal/daemon/agent/ratelimit.go`) |
 | **Notification** | Clients receive issue with `reset_at` and `cooldown_until` timestamps |
 | **User override** | Call `ResumeAgent` RPC to clear cooldown and retry |
 
@@ -2058,6 +2176,7 @@ message RequestMeta {
 | `ProjectService` | Project CRUD |
 | `TaskService` | Task CRUD + bulk operations |
 | `AgentService` | Agent control, terminal streaming |
+| `ReviewService` | v12: the Inbox, the review of a task's work, undo a merge, request changes, run the app |
 | `SessionService` | v11: list sessions, start sessions by hand, stop, apply finish actions |
 | `BranchService` | Worktree/branch management |
 | `LogService` | Session logs |
@@ -2076,6 +2195,7 @@ message RequestMeta {
 | `CreateProject` | `CreateProjectRequest` | `Project` | Init new project |
 | `UpdateProject` | `UpdateProjectRequest` | `Project` | Update settings/definition |
 | `DeleteProject` | `ProjectId` | `Empty` | Unregister project |
+| `SuggestChecks` | `ProjectId` | `CheckSuggestion` | v12: checks read from the repository's build files; nothing is applied |
 
 ### TaskService
 
@@ -2095,6 +2215,8 @@ message RequestMeta {
 | `CreateTasksBatch` | `CreateTasksBatchRequest` | `TaskList` | v10 Torch quick-add: server-side `task.ParseQuickAdd` splits a free-text bullet list into tasks (one per top-level bullet; `AC:`/`Acceptance:` lines become acceptance criteria; title derived from the first sentence, ≤70 runes). Creates through the same validated path as `CreateTask` — a bad item fails the whole batch atomically. `status` is `draft`\|`ready` only |
 | `ListGitHubIssues` | `ListGitHubIssuesRequest` | `GitHubIssueList` | v11: issues of the project's repository via `gh api` search (`query`, `labels`, `assignee`, `state`, `limit`; `repo` overrides). `imported_task_number` marks issues that already have a task |
 | `ImportGitHubIssues` | `ImportGitHubIssuesRequest` | `ImportGitHubIssuesResponse` | v11: one task per issue number (`status` `draft` default \| `ready`, `include_comments`, `finish`). Already-imported issues come back in `skipped` |
+| `GetVerifyResult` | `TaskId` | `VerifyResult` | v12: the task's latest verification, with check output; empty status if never verified |
+| `StopVerification` | `TaskId` | `Task` | v12: end running checks; the work waits for the user |
 | `ArchiveRetrofitTasks` | `ArchiveRetrofitRequest` | `TaskList` | v10 Torch definition retrofit: soft-deletes the folded done tasks at or below the project's retrofit watermark. The request never names task numbers (server-authoritative window); `dry_run: true` returns candidates for the confirm prompt. Archived tasks carry `retrofit_archived: true` and keep counting in insights (`Task.HiddenFromInsights()`) |
 
 ```protobuf
@@ -2240,7 +2362,7 @@ message Event {
 2. Daemon notifies all connected clients: "shutting down"
 3. Clients display message and close gracefully
 4. Daemon stops all running agents (sends SIGTERM)
-5. Daemon cleans up (releases port, deletes daemon.yaml)
+5. Daemon waits up to 20 s for a merge or PR in progress, writes the run journal, cleans up (releases port, deletes daemon.yaml)
 6. Daemon exits
 ```
 
@@ -2320,12 +2442,10 @@ message Event {
 **Interactive prompts (client displays, daemon executes):**
 ```
 3. Prompt: "Project name:" (default: folder name)
-4. Prompt: "Project definition (optional):"
-5. Prompt: "Project settings:"
-   └─ Auto-merge after task completion? (y/n) [default: y]
-   └─ Auto-delete worktrees after merge? (y/n) [default: y]
-   └─ Auto-start agent when task set to ready? (y/n) [default: y]
-   └─ Default branch? [default: main]
+4. Prompt: agent, if settings name none
+5. Prompt: "Run agents in a sandbox?" [default: the global setting]
+   (merge and delete-branch come from settings; the definition is written later,
+   by hand or with `watchfire generate`)
 
 6. Client calls daemon CreateProject RPC with all inputs
 ```
@@ -2517,16 +2637,16 @@ Each phase is a separate agent process. The daemon manages all transitions.
 
 #### G2: Add Project Wizard
 
-**Entry:** Dashboard "Add Project" button or sidebar
+**Entry:** Sidebar "Add Project", or the first-run page
 
-**Step 1 — Project Info:**
+**Step 1 — Project:**
 ```
 1. Folder picker opens ("New Folder" option available)
 2. User selects/creates folder
 3. If existing project (.watchfire/ exists):
    └─ Import project, register, navigate to Project View
    └─ Skip wizard
-4. Display: Project name, path, git status, branch
+4. Name and agent are filled in; user can change them
 5. Click "Next"
 ```
 
@@ -2929,7 +3049,7 @@ make build            # Build all Go binaries (native arch)
 make build-universal  # Build universal (arm64+amd64) Go binaries via lipo
 make sync-version     # Sync version.json → gui/package.json
 make package-gui      # Build universal binaries + package Electron DMG
-make test             # Run all tests
+make test             # Run all tests (with a private HOME, never ~/.watchfire)
 make lint             # Run all linters
 ```
 

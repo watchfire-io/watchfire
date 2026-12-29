@@ -23,7 +23,7 @@ This allows you to modify:
   - Project name
   - Project color (hex)
   - Default branch
-  - Automation settings (auto-merge, auto-delete, auto-start)
+  - Automation settings (auto-merge, auto-delete)
 
 Press Enter to keep the current value for any setting.`,
 	RunE: runConfigure,
@@ -82,12 +82,6 @@ func runConfigure(cmd *cobra.Command, args []string) error {
 	newAutoDelete := promptYesNoWithCurrent(reader, "Auto-delete worktrees after merge?", project.AutoDeleteBranch)
 	if newAutoDelete != project.AutoDeleteBranch {
 		project.AutoDeleteBranch = newAutoDelete
-		changed = true
-	}
-
-	newAutoStart := promptYesNoWithCurrent(reader, "Auto-start agent when task set to ready?", project.AutoStartTasks)
-	if newAutoStart != project.AutoStartTasks {
-		project.AutoStartTasks = newAutoStart
 		changed = true
 	}
 

@@ -17,12 +17,14 @@ import (
 
 // APILevel is the daemon's feature level, reported in DaemonStatus so a
 // client can tell an older daemon apart (pre-v11 daemons report 0) and hide
-// what it cannot serve. 11 = sessions, finish actions, issue import.
-const APILevel int32 = 11
+// what it cannot serve. 11 = sessions, finish actions, issue import;
+// 12 = checks, verification results, task dependencies.
+const APILevel int32 = 12
 
 type daemonService struct {
 	pb.UnimplementedDaemonServiceServer
-	server *Server
+	server  *Server
+	changes *changeHub
 }
 
 func (s *daemonService) GetStatus(_ context.Context, _ *emptypb.Empty) (*pb.DaemonStatus, error) {

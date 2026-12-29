@@ -89,6 +89,7 @@ export const SettingsSidebar = forwardRef<HTMLInputElement, SettingsSidebarProps
                 <li key={c.id}>
                   <button
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => onSelectCategory(c.id)}
                     className={cn(
                       'w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--wf-radius-md)] text-sm transition-colors',
@@ -107,7 +108,7 @@ export const SettingsSidebar = forwardRef<HTMLInputElement, SettingsSidebarProps
 
           {searching && (
             <div className="mt-3 pt-3 border-t border-[var(--wf-border)] px-2">
-              <p className="px-1 mb-1.5 text-[10px] uppercase tracking-wider font-semibold text-[var(--wf-text-muted)]">
+              <p className="px-1 mb-1.5 text-xs text-[var(--wf-text-muted)]">
                 {results.length === 0 ? 'No results' : `Results (${results.length})`}
               </p>
               <ul ref={resultsRef} className="space-y-0.5">
@@ -128,7 +129,7 @@ export const SettingsSidebar = forwardRef<HTMLInputElement, SettingsSidebarProps
                         )}
                       >
                         <div className="font-medium leading-tight">{entry.label}</div>
-                        <div className="text-[10px] text-[var(--wf-text-muted)] leading-tight mt-0.5">
+                        <div className="text-xs text-[var(--wf-text-muted)] leading-tight mt-0.5">
                           {cat?.label}
                         </div>
                       </button>

@@ -154,7 +154,7 @@ func (p *Process) scanTrustDialogLocked(cleanLine string) {
 		p.logf("auto-accepted Claude Code trust dialog")
 		write := p.trustAckWrite
 		if write == nil {
-			write = p.SendInput
+			write = p.write
 		}
 		if err := write([]byte("\r")); err != nil {
 			p.logf("failed to send trust-dialog auto-ack: %v", err)

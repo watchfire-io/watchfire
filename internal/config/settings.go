@@ -35,6 +35,46 @@ func SaveSettings(settings *models.Settings) error {
 	return SaveYAML(path, settings)
 }
 
+// EnsureSandboxDefault stores the global sandbox setting when settings.yaml
+// has none. Before v12 a missing setting meant sandboxed, now it means not:
+// someone who already has projects keeps the sandbox they had. It has to run
+// before a new user's first project is registered.
+func EnsureSandboxDefault() error {
+	path, err := GlobalSettingsFile()
+	if err != nil {
+		return err
+	}
+	if FileExists(path) {
+		var stored struct {
+			Defaults struct {
+				Sandbox string `yaml:"default_sandbox"`
+			} `yaml:"defaults"`
+		}
+		if stepErr := LoadYAML(path, &stored); stepErr != nil {
+			return stepErr
+		}
+		if strings.TrimSpace(stored.Defaults.Sandbox) != "" {
+			return nil
+		}
+	}
+	settings, err := LoadSettings()
+	if err != nil {
+		return err
+	}
+	index, err := LoadProjectsIndex()
+	if err != nil {
+		return err
+	}
+	settings.Defaults.DefaultSandbox = models.SandboxSettingNone
+	if len(index.Projects) > 0 {
+		settings.Defaults.DefaultSandbox = models.SandboxSettingAuto
+	}
+	if err := EnsureGlobalDir(); err != nil {
+		return err
+	}
+	return SaveSettings(settings)
+}
+
 // InstallationIDFile returns the path to ~/.watchfire/installation_id.
 func InstallationIDFile() (string, error) {
 	dir, err := GlobalDir()

@@ -96,6 +96,9 @@ type CommandOpts struct {
 	// ResumeSessionID continues an earlier conversation instead of starting
 	// a new one. Only backends that implement Resumer honor it.
 	ResumeSessionID string
+	// EventsFile is where the agent should report what it is doing; "" asks
+	// for no reports. Only some StateReporter backends need one.
+	EventsFile string
 }
 
 // Resumer is implemented by backends that can continue an earlier
@@ -199,4 +202,19 @@ func reset() {
 	registryMu.Lock()
 	registry = map[string]Backend{}
 	registryMu.Unlock()
+}
+
+// OneShotArgs returns the extra arguments that make a backend's command
+// answer its initial prompt on stdout and exit, instead of opening its
+// interactive interface.
+func OneShotArgs(name string) []string {
+	switch name {
+	case "claude-code":
+		return []string{"--print"}
+	case "codex":
+		return []string{"exec"}
+	case "copilot":
+		return []string{"--silent"}
+	}
+	return nil // the others already do
 }

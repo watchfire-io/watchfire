@@ -120,6 +120,25 @@ func itoa(n int) string {
 	return string(digits)
 }
 
+const sandboxHeading = "## Sandbox Restrictions"
+
+const noSandboxSection = `## No Sandbox
+
+You run without a sandbox, with the user's own permissions. Nothing stops a mistake, so:
+- Write only inside your working directory, the files these instructions name, and temporary directories
+- Leave credentials alone (~/.ssh, ~/.aws, ~/.gnupg, .env files) unless the user's instructions name them
+- Do not change .git/hooks, system settings or globally installed software`
+
+// Unsandboxed replaces what a composed prompt says about the sandbox, for an
+// agent that runs without one.
+func Unsandboxed(prompt string) string {
+	i := strings.Index(watchfirePrompt, sandboxHeading)
+	if i < 0 {
+		return prompt
+	}
+	return strings.Replace(prompt, strings.TrimSpace(watchfirePrompt[i:]), noSandboxSection, 1)
+}
+
 // ComposePrompt builds the full system prompt for a coding agent session.
 // It layers the base Watchfire context with project-specific instructions.
 func ComposePrompt(project *models.Project) string {

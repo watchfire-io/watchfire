@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/posthog/posthog-go"
@@ -183,11 +184,28 @@ func nextReadyTask(taskMgr *task.Manager, projectPath string, busy map[int]bool)
 		return nil
 	}
 	for _, t := range tasks {
-		if !busy[t.TaskNumber] {
-			return t
+		// A dependency that still has a session is not done, whatever its
+		// file says: its agent is stopping, or its work is being merged.
+		waits := slices.ContainsFunc(t.DependsOn, func(n int) bool { return busy[n] })
+		if busy[t.TaskNumber] || waits || len(task.Blockers(projectPath, t)) > 0 {
+			continue
 		}
+		return t
 	}
 	return nil
+}
+
+// noReadyTask explains why a run cannot start: there is nothing ready, or
+// what is ready waits for other tasks.
+func noReadyTask(projectPath string) error {
+	ready := string(models.TaskStatusReady)
+	tasks, _ := task.NewManager().ListTasks(projectPath, task.ListOptions{Status: &ready, QueueOnly: true})
+	for _, t := range tasks {
+		if b := task.Blockers(projectPath, t); len(b) > 0 {
+			return fmt.Errorf("no ready tasks found for start-all mode: task #%04d waits for task #%04d", t.TaskNumber, b[0])
+		}
+	}
+	return fmt.Errorf("no ready tasks found for start-all mode")
 }
 
 func (s *agentService) setupTaskMode(projectPath string, proj *models.Project, reqTaskNumber int32) (taskNumber int32, taskTitle, taskPrompt, taskSystemPrompt string, err error) {
@@ -209,7 +227,7 @@ func (s *agentService) setupTaskMode(projectPath string, proj *models.Project, r
 func (s *agentService) setupStartAllMode(projectPath string, proj *models.Project) (taskNumber int32, taskTitle, taskPrompt, taskSystemPrompt string, err error) {
 	t := nextReadyTask(task.NewManager(), projectPath, s.manager.BusyTasks(proj.ProjectID))
 	if t == nil {
-		return 0, "", "", "", fmt.Errorf("no ready tasks found for start-all mode")
+		return 0, "", "", "", noReadyTask(projectPath)
 	}
 	userPrompt, systemPrompt := agent.ComposeTaskPrompts(projectPath, proj, t)
 	return int32(t.TaskNumber), t.Title, userPrompt, systemPrompt, nil
@@ -425,6 +443,8 @@ func buildAgentStatus(running *agent.RunningAgent) *pb.AgentStatus {
 	if issue := running.Process.GetIssue(); issue != nil {
 		status.Issue = issueToProto(issue)
 	}
+	activity, _ := running.Process.Activity()
+	status.Activity = string(activity)
 
 	return status
 }

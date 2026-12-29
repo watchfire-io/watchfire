@@ -8,8 +8,8 @@ import (
 // Sandbox setting values (v11.1).
 //
 // The global default (settings.yaml → defaults.default_sandbox) says whether
-// agents run sandboxed: "auto" (sandboxed with the platform's backend — the
-// default) or "none" (no sandbox). A specific backend ("seatbelt",
+// agents run sandboxed: "none" (no sandbox — the default since v12) or "auto"
+// (sandboxed with the platform's backend). A specific backend ("seatbelt",
 // "landlock", "bwrap") is also accepted.
 //
 // A project's `sandbox` field overrides it:
@@ -62,7 +62,7 @@ func NormalizeProjectSandbox(v string) string {
 
 // ResolveSandbox picks the sandbox backend for one agent start.
 // Priority: per-run override (--sandbox / --no-sandbox) > project override >
-// global default > "auto".
+// global default > no sandbox. The sandbox is something the user turns on.
 func ResolveSandbox(override, project, global string) string {
 	if o := NormalizeGlobalSandbox(override); o != "" {
 		return o
@@ -73,12 +73,13 @@ func ResolveSandbox(override, project, global string) string {
 	if g := NormalizeGlobalSandbox(global); g != "" {
 		return g
 	}
-	return SandboxSettingAuto
+	return SandboxSettingNone
 }
 
 // SandboxEnabled reports whether a resolved backend runs the agent sandboxed.
 func SandboxEnabled(resolved string) bool {
-	return NormalizeGlobalSandbox(resolved) != SandboxSettingNone
+	r := NormalizeGlobalSandbox(resolved)
+	return r != "" && r != SandboxSettingNone
 }
 
 // ValidateGlobalSandbox rejects a global default the daemon cannot honor.

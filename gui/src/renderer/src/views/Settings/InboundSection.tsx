@@ -7,8 +7,13 @@ import { Toggle } from '../../components/ui/Toggle'
 
 const POLL_INTERVAL_MS = 5000
 
-const PROVIDER_PATHS: Record<'github' | 'slack' | 'discord', string> = {
-  github: '/echo/github',
+type Provider = 'github' | 'gitlab' | 'bitbucket' | 'slack' | 'discord'
+
+// The routes the daemon serves (internal/daemon/server/server.go).
+const PROVIDER_PATHS: Record<Provider, string> = {
+  github: '/echo/github/webhook',
+  gitlab: '/echo/gitlab/webhook',
+  bitbucket: '/echo/bitbucket/webhook',
   slack: '/echo/slack/commands',
   discord: '/echo/discord/interactions'
 }
@@ -48,6 +53,8 @@ export function InboundSection() {
   const [rateLimit, setRateLimit] = useState('')
   const [discordAppId, setDiscordAppId] = useState('')
   const [githubSecret, setGithubSecret] = useState('')
+  const [gitlabSecret, setGitlabSecret] = useState('')
+  const [bitbucketSecret, setBitbucketSecret] = useState('')
   const [slackSecret, setSlackSecret] = useState('')
   const [discordPubKey, setDiscordPubKey] = useState('')
   const [discordBotToken, setDiscordBotToken] = useState('')
@@ -110,7 +117,7 @@ export function InboundSection() {
   }
 
   const handleSaveSecret = async (
-    field: 'githubSecret' | 'slackSecret' | 'discordPublicKey' | 'discordBotToken',
+    field: 'githubSecret' | 'gitlabSecret' | 'bitbucketSecret' | 'slackSecret' | 'discordPublicKey' | 'discordBotToken',
     value: string,
     label: string,
     clear: () => void
@@ -139,7 +146,7 @@ export function InboundSection() {
     }
   }
 
-  const handleCopyProviderUrl = async (provider: 'github' | 'slack' | 'discord') => {
+  const handleCopyProviderUrl = async (provider: Provider) => {
     const url = joinUrl(publicUrl, PROVIDER_PATHS[provider])
     if (!url) {
       toast('Set a Public URL first', 'info')
@@ -158,12 +165,11 @@ export function InboundSection() {
 
   return (
     <section>
-      <h3 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider mb-1">
-        Inbound (Echo)
-      </h3>
+      <h3 className="text-sm font-semibold mb-1">Commands from Slack and Discord, merges from your Git host</h3>
       <p className="text-xs text-[var(--wf-text-muted)] mb-3">
-        Receive signed webhook deliveries from GitHub / Slack / Discord. Closes the loop on
-        auto-PR merges and powers in-channel slash commands like <code className="font-mono">/watchfire status</code>.
+        Lets those services reach Watchfire: to answer commands such as{' '}
+        <code className="font-mono">/watchfire status</code>, and to hear that a pull request was
+        merged. They need an address on the internet that leads here, for example a tunnel.
       </p>
 
       {/* Listening status pill */}
@@ -195,8 +201,8 @@ export function InboundSection() {
         <Toggle
           checked={!disabled}
           onChange={(on) => setDisabled(!on)}
-          label="Enable inbound"
-          description="When off, the Echo HTTP server doesn't bind any port."
+          label="Listen for them"
+          description="When off, no port is opened."
         />
       </div>
 
@@ -219,26 +225,30 @@ export function InboundSection() {
           />
         </div>
         <p className="text-xs text-[var(--wf-text-muted)]">
-          Set this to your tunneled URL (ngrok / Cloudflare Tunnel) so providers reach the
-          listener over the public internet. Must start with <code className="font-mono">https://</code>.
+          The address of your tunnel, such as ngrok or Cloudflare Tunnel. Must start with <code className="font-mono">https://</code>.
         </p>
         <div data-setting-field-id="inbound-rate-limit">
           <Input
-            label="Rate limit (requests / minute / IP)"
+            label="Requests a minute from one address"
             type="number"
             value={rateLimit}
             onChange={(e) => setRateLimit(e.target.value)}
-            placeholder="30 (default) — 0 = use default, negative = disable"
+            placeholder="30"
           />
           <p className="text-xs text-[var(--wf-text-muted)] mt-1">
-            Per-IP token bucket applied across all <code className="font-mono">/echo/*</code> routes.
-            Defends the verify path against malformed-signature floods. Leave empty (or <code className="font-mono">0</code>)
-            for the 30 / min default; set <code className="font-mono">-1</code> to disable entirely.
+            Requests above this are refused. Leave it empty for 30; <code className="font-mono">-1</code>{' '}
+            sets no limit.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 pt-1">
           <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('github')}>
             Copy as GitHub URL
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('gitlab')}>
+            Copy as GitLab URL
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('bitbucket')}>
+            Copy as Bitbucket URL
           </Button>
           <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('slack')}>
             Copy as Slack URL
@@ -249,7 +259,7 @@ export function InboundSection() {
         </div>
         <div className="flex items-center gap-2 pt-2 border-t border-[var(--wf-border)]">
           <Button onClick={handleSaveAddress} variant="primary" size="sm" disabled={saving}>
-            {saving ? 'Saving…' : 'Restart server'}
+            {saving ? 'Saving…' : 'Save and restart listening'}
           </Button>
         </div>
       </div>
@@ -266,6 +276,34 @@ export function InboundSection() {
             onChange={setGithubSecret}
             onSave={() =>
               handleSaveSecret('githubSecret', githubSecret, 'GitHub secret', () => setGithubSecret(''))
+            }
+            saving={saving}
+          />
+        </div>
+        <div data-setting-field-id="inbound-gitlab-secret">
+          <ProviderSecretRow
+            title="GitLab webhook token"
+            help="The secret token of the webhook, under Settings → Webhooks of the GitLab project."
+            set={inbound?.config?.gitlabSecretSet ?? false}
+            lastDelivery={formatLastDelivery(inbound?.lastGitlabDeliveryUnix)}
+            value={gitlabSecret}
+            onChange={setGitlabSecret}
+            onSave={() =>
+              handleSaveSecret('gitlabSecret', gitlabSecret, 'GitLab token', () => setGitlabSecret(''))
+            }
+            saving={saving}
+          />
+        </div>
+        <div data-setting-field-id="inbound-bitbucket-secret">
+          <ProviderSecretRow
+            title="Bitbucket webhook secret"
+            help="The secret of the webhook, under Repository settings → Webhooks on Bitbucket."
+            set={inbound?.config?.bitbucketSecretSet ?? false}
+            lastDelivery={formatLastDelivery(inbound?.lastBitbucketDeliveryUnix)}
+            value={bitbucketSecret}
+            onChange={setBitbucketSecret}
+            onSave={() =>
+              handleSaveSecret('bitbucketSecret', bitbucketSecret, 'Bitbucket secret', () => setBitbucketSecret(''))
             }
             saving={saving}
           />

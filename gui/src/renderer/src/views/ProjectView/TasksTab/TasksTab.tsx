@@ -1,5 +1,6 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { Github, ListPlus, Plus, RefreshCw, Search } from 'lucide-react'
+import { useAppStore } from '../../../stores/app-store'
 import { useTasksStore } from '../../../stores/tasks-store'
 import { useSessionsSupported } from '../../../stores/daemon-store'
 import { hiddenFromTaskGroups } from '../../../lib/sessions'
@@ -16,6 +17,9 @@ import { ImportIssuesModal } from './ImportIssuesModal'
 
 const EMPTY: never[] = []
 
+// The last request handled; module scope, so coming back does not replay it.
+let lastFocusId = 0
+
 interface Props {
   projectId: string
 }
@@ -24,6 +28,14 @@ export function TasksTab({ projectId }: Props) {
   const tasks = useTasksStore((s) => s.tasks[projectId] ?? EMPTY)
   const reorderTasks = useTasksStore((s) => s.reorderTasks)
   const [modalOpen, setModalOpen] = useState(false)
+  const [openTask, setOpenTask] = useState(0)
+  const focusRequest = useAppStore((s) => s.focusRequest)
+  useEffect(() => {
+    if (!focusRequest || focusRequest.projectId !== projectId || focusRequest.id <= lastFocusId) return
+    lastFocusId = focusRequest.id
+    if (focusRequest.target === 'new-task') setModalOpen(true)
+    else if (focusRequest.target === 'tasks') setOpenTask(focusRequest.taskNumber ?? 0)
+  }, [focusRequest, projectId])
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   // v11 — GitHub issue import; hidden on an older daemon.
   const sessionsSupported = useSessionsSupported()
@@ -183,6 +195,13 @@ export function TasksTab({ projectId }: Props) {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         projectId={projectId}
+      />
+
+      <TaskModal
+        open={tasks.some((t) => t.taskNumber === openTask)}
+        onClose={() => setOpenTask(0)}
+        projectId={projectId}
+        task={tasks.find((t) => t.taskNumber === openTask)}
       />
 
       <QuickAddModal

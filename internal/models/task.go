@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -60,6 +61,17 @@ type Task struct {
 	PRReview    string     `yaml:"pr_review,omitempty"`     // "" | approved | changes_requested
 	PRCheckedAt *time.Time `yaml:"pr_checked_at,omitempty"` // Last successful refresh
 	FollowUpOf  int        `yaml:"follow_up_of,omitempty"`  // Task whose PR this session follows up on
+
+	// v12 — dependencies and verification (see models/checks.go). The verify
+	// fields belong to the daemon.
+	DependsOn      []int  `yaml:"depends_on,omitempty"`      // Tasks whose work must land before this one starts
+	VerifyState    string `yaml:"verify_state,omitempty"`    // "" | checking | fixing | passed | failed | overridden
+	VerifyAttempts int    `yaml:"verify_attempts,omitempty"` // Fix attempts used
+
+	// v12 — review (see daemon/agent/review.go).
+	ReviewedAt    *time.Time `yaml:"reviewed_at,omitempty"`    // When the user marked the result reviewed
+	UndoneCommit  string     `yaml:"undone_commit,omitempty"`  // Merge commit the user undid
+	ChangeRequest string     `yaml:"change_request,omitempty"` // What the user asked to be changed; part of the next agent's instructions
 }
 
 // PR states that end tracking.
@@ -144,6 +156,9 @@ func (t *Task) Delete() {
 func (t *Task) Restore() {
 	t.DeletedAt = nil
 	t.RetrofitArchived = false
+	if t.VerifyState == VerifyChecking { // canceled by the deletion
+		t.VerifyState, t.FinishState = "", FinishStatePending
+	}
 	t.UpdatedAt = time.Now().UTC()
 }
 
@@ -167,9 +182,51 @@ func (t *Task) MarkDone(success bool, failureReason string) {
 	t.UpdatedAt = now
 }
 
+// Reopen clears the outcome of the previous run, for a task that goes back
+// to draft or ready. Without it the next run's work is treated as already
+// finished and never merged, pushed or proposed.
+func (t *Task) Reopen() {
+	switch {
+	case t.UndoneCommit != "":
+		t.ChangeRequest = fmt.Sprintf("An earlier version of this work was merged as %s and then undone. `git show -m --first-parent %s` shows it.", t.UndoneCommit, t.UndoneCommit)
+	case t.Landed():
+		t.ChangeRequest = ""
+	}
+	t.UndoneCommit = ""
+	t.ReviewedAt = nil
+	t.Success = nil
+	t.FailureReason = ""
+	t.MergeFailureReason = ""
+	t.CompletedAt = nil
+	t.FinishState = ""
+	t.FinishedWith = ""
+	t.FinishError = ""
+	// A parked task that is tried again starts from what went wrong, with a
+	// fresh set of attempts.
+	if t.VerifyState == VerifyFailed {
+		t.VerifyState = VerifyFixing
+	} else {
+		t.VerifyState = ""
+	}
+	t.VerifyAttempts = 0
+}
+
+// Landed reports whether tasks that depend on this one can start: it is done,
+// not reported as failed, and not waiting for the user.
+func (t *Task) Landed() bool {
+	return t.Status == TaskStatusDone && (t.Success == nil || *t.Success) &&
+		t.MergeFailureReason == "" && t.UndoneCommit == "" && t.FinishState != FinishStatePending &&
+		t.VerifyState != VerifyChecking && t.VerifyState != VerifyFixing && t.VerifyState != VerifyFailed
+}
+
 // Start marks the task as started by an agent.
 func (t *Task) Start() {
 	now := time.Now().UTC()
+	// Also covers a task reopened by editing its file, which bypasses the
+	// task manager. Pending work is left alone: nothing has finished it yet.
+	if t.Status != TaskStatusDone && (t.FinishState == FinishStateFinished || t.CompletedAt != nil) {
+		t.Reopen()
+	}
 	if t.StartedAt == nil {
 		t.StartedAt = &now
 	}

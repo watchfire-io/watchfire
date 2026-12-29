@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { useFresh } from '../../hooks/useFresh'
 import { History } from 'lucide-react'
 import type { Project } from '../../generated/watchfire_pb'
 import { getProjectClient, getTaskClient } from '../../lib/grpc-client'
@@ -58,9 +59,9 @@ export function DefinitionTab({ projectId, project }: Props) {
     setSaved(true)
   }, [project.definition, projectId])
 
-  // Poll for external changes every 3s
-  useEffect(() => {
-    const interval = setInterval(async () => {
+  // Follow changes made elsewhere, by an agent for instance.
+  useFresh(
+    async () => {
       if (dirtyRef.current) return
       try {
         const client = getProjectClient()
@@ -73,9 +74,9 @@ export function DefinitionTab({ projectId, project }: Props) {
       } catch {
         // ignore polling errors
       }
-    }, 3000)
-    return () => clearInterval(interval)
-  }, [projectId])
+    },
+    { topics: ['project'], projectId, every: 3000 }
+  )
 
   // Detect the retrofit session ending: offer to archive the folded tasks.
   useEffect(() => {

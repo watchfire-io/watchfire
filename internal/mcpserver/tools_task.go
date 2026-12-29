@@ -15,7 +15,7 @@ import (
 var taskTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupTask, Name: "create_task", Title: "Create task",
-		Description: "Create a task in a Watchfire project through the daemon's validated write path. A task is a unit of work a sandboxed coding agent executes in an isolated git worktree, merged into the project's default branch on success. Creating a task never starts it: status \"draft\" (the default) files it for review, status \"ready\" additionally queues it for run_all and lets an already-running run_all or wildfire chain into it. To run it now, call run_task with the returned task_number. \"agent\" overrides the project's default backend for this task and must be a registered backend name. Returns the created task including its assigned task_number.",
+		Description: "Create a task in a Watchfire project through the daemon's validated write path. A task is a unit of work a coding agent executes in an isolated git worktree, merged into the project's default branch on success. Creating a task never starts it: status \"draft\" (the default) files it for review, status \"ready\" additionally queues it for run_all and lets an already-running run_all or wildfire chain into it. To run it now, call run_task with the returned task_number. \"agent\" overrides the project's default backend for this task and must be a registered backend name. Returns the created task including its assigned task_number.",
 	}, handleCreateTask,
 		enumProperty("status", "draft", "ready"),
 		defaultProperty("status", `"draft"`)),
@@ -33,7 +33,7 @@ var taskTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupInspect, Name: "get_task", Title: "Get task",
 		ReadOnly: true, Idempotent: true,
-		Description: "Get one task in full: title, prompt, acceptance criteria, status (draft | ready | done), success, failure_reason (why the agent reported failure), merge_failure_reason (why the post-task merge failed, if it did), agent override, position, session count, and timestamps. This is where to check the outcome after a run finishes — status \"done\" only means the agent stopped, so always read the success flag too.",
+		Description: "Get one task in full: title, prompt, acceptance criteria, status (draft | ready | done), success, failure_reason (why the agent reported failure), merge_failure_reason (why the post-task merge failed, if it did), verify_state (how the project's checks went: checking | fixing | passed | failed | overridden) with each check's outcome and the output of failed ones, agent override, position, session count, and timestamps. This is where to check the outcome after a run finishes — status \"done\" only means the agent stopped, so always read the success flag too. verify_state \"failed\" means the work did not pass after several fixes and waits for a person.",
 	}, handleGetTask),
 	newTool(toolSpec{
 		Group: groupTask, Name: "update_task", Title: "Update task",
@@ -49,13 +49,14 @@ var taskTools = []toolDef{
 }
 
 type createTaskArgs struct {
-	Project            string `json:"project,omitempty" jsonschema:"Project id or name (see list_projects). Optional when the server runs inside a registered project directory."`
-	Title              string `json:"title" jsonschema:"Short task title."`
-	Prompt             string `json:"prompt" jsonschema:"Full instructions for the coding agent: what to build or change, with enough context to work autonomously."`
-	AcceptanceCriteria string `json:"acceptance_criteria,omitempty" jsonschema:"Verifiable conditions that define success for the task."`
-	Status             string `json:"status,omitempty" jsonschema:"Initial status. \"draft\" files the task for review; \"ready\" additionally queues it for run_all. Neither starts an agent — call run_task for that. Defaults to \"draft\"."`
-	Agent              string `json:"agent,omitempty" jsonschema:"Agent backend override for this task (e.g. \"claude-code\"). Must be a registered backend name; omit to use the project default."`
-	Position           *int32 `json:"position,omitempty" jsonschema:"Position in the task list; omit to append at the end."`
+	Project            string  `json:"project,omitempty" jsonschema:"Project id or name (see list_projects). Optional when the server runs inside a registered project directory."`
+	Title              string  `json:"title" jsonschema:"Short task title."`
+	Prompt             string  `json:"prompt" jsonschema:"Full instructions for the coding agent: what to build or change, with enough context to work autonomously."`
+	AcceptanceCriteria string  `json:"acceptance_criteria,omitempty" jsonschema:"Verifiable conditions that define success for the task."`
+	Status             string  `json:"status,omitempty" jsonschema:"Initial status. \"draft\" files the task for review; \"ready\" additionally queues it for run_all. Neither starts an agent — call run_task for that. Defaults to \"draft\"."`
+	Agent              string  `json:"agent,omitempty" jsonschema:"Agent backend override for this task (e.g. \"claude-code\"). Must be a registered backend name; omit to use the project default."`
+	Position           *int32  `json:"position,omitempty" jsonschema:"Position in the task list; omit to append at the end."`
+	DependsOn          []int32 `json:"depends_on,omitempty" jsonschema:"Task numbers whose work must have landed before run_all or wildfire starts this task."`
 }
 
 type listTasksArgs struct {
@@ -93,23 +94,67 @@ type taskSummary struct {
 
 // taskDetail is the full task view returned by create/get/update/delete.
 type taskDetail struct {
-	TaskID             string `json:"task_id"`
-	TaskNumber         int32  `json:"task_number"`
-	Title              string `json:"title"`
-	Prompt             string `json:"prompt"`
-	AcceptanceCriteria string `json:"acceptance_criteria,omitempty"`
-	Status             string `json:"status"`
-	Success            *bool  `json:"success,omitempty"`
-	FailureReason      string `json:"failure_reason,omitempty"`
-	MergeFailureReason string `json:"merge_failure_reason,omitempty"`
-	Agent              string `json:"agent,omitempty"`
-	Position           int32  `json:"position"`
-	AgentSessions      int32  `json:"agent_sessions"`
-	CreatedAt          string `json:"created_at,omitempty"`
-	StartedAt          string `json:"started_at,omitempty"`
-	CompletedAt        string `json:"completed_at,omitempty"`
-	UpdatedAt          string `json:"updated_at,omitempty"`
-	DeletedAt          string `json:"deleted_at,omitempty"`
+	TaskID             string         `json:"task_id"`
+	TaskNumber         int32          `json:"task_number"`
+	Title              string         `json:"title"`
+	Prompt             string         `json:"prompt"`
+	AcceptanceCriteria string         `json:"acceptance_criteria,omitempty"`
+	Status             string         `json:"status"`
+	Success            *bool          `json:"success,omitempty"`
+	FailureReason      string         `json:"failure_reason,omitempty"`
+	MergeFailureReason string         `json:"merge_failure_reason,omitempty"`
+	DependsOn          []int32        `json:"depends_on,omitempty"`
+	VerifyState        string         `json:"verify_state,omitempty"`
+	FinishState        string         `json:"finish_state,omitempty"`
+	FinishError        string         `json:"finish_error,omitempty"`
+	Checks             []checkOutcome `json:"checks,omitempty"`
+	Review             string         `json:"review,omitempty"`
+	Agent              string         `json:"agent,omitempty"`
+	Position           int32          `json:"position"`
+	AgentSessions      int32          `json:"agent_sessions"`
+	CreatedAt          string         `json:"created_at,omitempty"`
+	StartedAt          string         `json:"started_at,omitempty"`
+	CompletedAt        string         `json:"completed_at,omitempty"`
+	UpdatedAt          string         `json:"updated_at,omitempty"`
+	DeletedAt          string         `json:"deleted_at,omitempty"`
+}
+
+// checkOutcome is one of the project's checks as it went for a task. Output is
+// only given for one that did not pass.
+type checkOutcome struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Output string `json:"output,omitempty"`
+}
+
+const maxCheckOutput = 6000
+
+// addVerifyResult fills in how the task's checks went. Best effort: the task
+// itself is the answer.
+func (s *server) addVerifyResult(ctx context.Context, projectID string, d *taskDetail) {
+	if d.VerifyState == "" {
+		return
+	}
+	r, err := s.tasks.GetVerifyResult(ctx, &pb.TaskId{ProjectId: projectID, TaskNumber: d.TaskNumber})
+	if err != nil {
+		return
+	}
+	for _, c := range r.Checks {
+		o := checkOutcome{Name: c.Name, Status: c.Status}
+		if c.Status == "failed" || c.Status == "timed_out" {
+			o.Output = c.Output
+			if len(o.Output) > maxCheckOutput {
+				o.Output = strings.ToValidUTF8(o.Output[len(o.Output)-maxCheckOutput:], "")
+			}
+		}
+		d.Checks = append(d.Checks, o)
+	}
+	if v := r.Review; v != nil {
+		d.Review = v.Status + ": " + v.Text
+		if v.Error != "" {
+			d.Review = "not reviewed: " + v.Error
+		}
+	}
 }
 
 func handleCreateTask(ctx context.Context, s *server, args createTaskArgs) (any, error) {
@@ -150,6 +195,7 @@ func handleCreateTask(ctx context.Context, s *server, args createTaskArgs) (any,
 		req.Agent = &args.Agent
 	}
 	req.Position = args.Position
+	req.DependsOn = args.DependsOn
 
 	t, err := s.tasks.CreateTask(ctx, req)
 	if err != nil {
@@ -200,7 +246,9 @@ func handleGetTask(ctx context.Context, s *server, args taskRefArgs) (any, error
 	if err != nil {
 		return nil, rpcErr(fmt.Sprintf("get task %d", args.TaskNumber), err)
 	}
-	return protoTaskDetail(t), nil
+	d := protoTaskDetail(t)
+	s.addVerifyResult(ctx, projectID, &d)
+	return d, nil
 }
 
 func handleUpdateTask(ctx context.Context, s *server, args updateTaskArgs) (any, error) {
@@ -286,6 +334,10 @@ func protoTaskDetail(t *pb.Task) taskDetail {
 		AcceptanceCriteria: t.AcceptanceCriteria,
 		Status:             t.Status,
 		Success:            t.Success,
+		DependsOn:          t.DependsOn,
+		VerifyState:        t.VerifyState,
+		FinishState:        t.FinishState,
+		FinishError:        t.FinishError,
 		Agent:              t.Agent,
 		Position:           t.Position,
 		AgentSessions:      t.AgentSessions,

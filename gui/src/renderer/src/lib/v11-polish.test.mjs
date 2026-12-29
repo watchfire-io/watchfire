@@ -12,7 +12,7 @@ import {
   daemonErrorText,
   finishedToastText
 } from './finish-actions.ts'
-import { runningVisibleSessions, agentDisplayName, runningDetail } from './sessions.ts'
+import { runningByAttention, agentDisplayName, runningDetail } from './sessions.ts'
 
 describe('lanes control visibility', () => {
   test('a legacy project never shows it, and Run All sends parallel 0', () => {
@@ -55,20 +55,25 @@ describe('task modal "When done" visibility', () => {
   })
 })
 
-describe('dashboard Sessions panel rows', () => {
+describe('Sessions page rows', () => {
   const base = { projectId: 'p', taskNumber: 0, title: '', kind: '', slot: 1, agent: 'claude-code', finishAction: '' }
   const chat = { ...base, sessionId: '', mode: 'chat', state: 'running', isRunning: true }
   const lane = { ...base, sessionId: 's1', mode: 'task', taskNumber: 3, state: 'running', isRunning: true, slot: 2 }
   const ask = { ...base, sessionId: 's2', mode: 'task', taskNumber: 4, state: 'needs_input', isRunning: true, slot: 3 }
   const waiting = { ...base, sessionId: '', mode: '', taskNumber: 9, state: 'ready_to_finish', isRunning: false, slot: 0 }
 
-  test('only sessions with a running agent — waiting work lives in Needs attention', () => {
-    assert.deepEqual(runningVisibleSessions([waiting, lane, chat, ask]).map((s) => s.sessionId), ['s2', 's1'])
+  test('every running agent, chats too — finished work waits in the Inbox', () => {
+    assert.deepEqual(runningByAttention([waiting, lane, chat, ask]).map((s) => s.sessionId), ['s2', 's1', ''])
   })
 
-  test('nothing running → nothing to show (panel hides)', () => {
-    assert.deepEqual(runningVisibleSessions([waiting, chat]), [])
-    assert.deepEqual(runningVisibleSessions(undefined), [])
+  test('an agent whose turn is over comes after those at work', () => {
+    const over = { ...chat, activity: 'waiting' }
+    assert.deepEqual(runningByAttention([over, lane, ask]).map((s) => s.sessionId), ['s2', 's1', ''])
+  })
+
+  test('nothing running → nothing to show', () => {
+    assert.deepEqual(runningByAttention([waiting]), [])
+    assert.deepEqual(runningByAttention(undefined), [])
   })
 
   test('agents show by display name on every surface', () => {

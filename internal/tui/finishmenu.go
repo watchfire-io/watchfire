@@ -64,6 +64,10 @@ type FinishMenu struct {
 	// Hint is an optional line under the title (e.g. what Push means for
 	// a follow-up session).
 	Hint string
+	// ProjectID is set for work of another project (from the Inbox).
+	ProjectID string
+	// FromReview goes back to the review once the menu closes.
+	FromReview bool
 
 	cursor         int
 	confirmDiscard bool
@@ -254,7 +258,7 @@ func (m *Model) handleFinishMenuKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	action, closeMenu := f.HandleKey(msg.String())
 	if closeMenu {
-		m.activeOverlay = overlayNone
+		m.leaveFinishMenu()
 		// A busy menu is only hidden: the result handler still needs to
 		// know which task the in-flight RPC belongs to.
 		if !f.Busy() {
@@ -265,7 +269,19 @@ func (m *Model) handleFinishMenuKey(msg tea.KeyMsg) tea.Cmd {
 	if action == "" {
 		return nil
 	}
-	return finishSessionCmd(m.conn, m.projectID, f.TaskNumber, action)
+	projectID := m.projectID
+	if f.ProjectID != "" {
+		projectID = f.ProjectID
+	}
+	return finishSessionCmd(m.conn, projectID, f.TaskNumber, action)
+}
+
+// leaveFinishMenu closes the menu, back to the review it was opened from.
+func (m *Model) leaveFinishMenu() {
+	m.activeOverlay = overlayNone
+	if m.finishMenu != nil && m.finishMenu.FromReview {
+		m.activeOverlay = overlayReview
+	}
 }
 
 // handleSessionFinished reacts to FinishSession. On error the daemon's
@@ -296,11 +312,15 @@ func (m *Model) handleSessionFinished(msg SessionFinishedMsg) tea.Cmd {
 	}
 
 	if m.finishMenu != nil && m.finishMenu.TaskNumber == msg.TaskNumber {
-		m.finishMenu = nil
 		if menuOpen {
-			m.activeOverlay = overlayNone
+			m.leaveFinishMenu()
 		}
+		m.finishMenu = nil
 	}
+	if m.activeOverlay == overlayReview && m.conn != nil {
+		refresh = append(refresh, loadReviewCmd(m.conn, m.review.id(), m.review.Seq))
+	}
+	refresh = append(refresh, loadInboxCmd(m.conn))
 	text := fmt.Sprintf("#%04d finished: %s", msg.TaskNumber, finishActionLabel(msg.Action))
 	if url := msg.Task.GetPrUrl(); url != "" {
 		text += " — " + url

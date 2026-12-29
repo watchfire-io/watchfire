@@ -25,6 +25,8 @@ export interface SessionLike {
   interactive?: boolean
   branch?: string
   worktreePath?: string
+  /** 'working' | 'waiting' | '' when the agent does not say. */
+  activity?: string
 }
 
 export const SESSION_KIND_HAND_STARTED = 'session'
@@ -65,12 +67,13 @@ export function visibleSessions<T extends SessionLike>(sessions: T[] | undefined
 }
 
 /**
- * Rows for the dashboard Sessions panel: only sessions with an agent running
- * (running / needs you). Finished work waiting for a finish choice is listed
- * by the Needs attention panel instead — never in both.
+ * Every running agent, plain chats included: those that need the user, then
+ * those at work, then those whose turn is over.
  */
-export function runningVisibleSessions<T extends SessionLike>(sessions: T[] | undefined): T[] {
-  return visibleSessions(sessions).filter((s) => s.isRunning)
+export function runningByAttention<T extends SessionLike>(sessions: T[] | undefined): T[] {
+  const rows = sortSessions((sessions ?? []).filter((s) => s.isRunning))
+  const over = (s: T): boolean => s.state !== 'needs_input' && s.activity === 'waiting'
+  return [...rows.filter((s) => !over(s)), ...rows.filter(over)]
 }
 
 // ---------------------------------------------------------------------------
@@ -141,13 +144,18 @@ export function groupSessions<T extends SessionLike>(sessions: T[] | undefined):
   }
 }
 
+/** Queue work that has ended waits in Review, not among the sessions. */
+export function waitsInReview(s: SessionLike): boolean {
+  return !s.isRunning && !isInteractiveSession(s)
+}
+
 /**
- * The count shown on the Sessions tab: running sessions other than the
- * project's idle chat, plus work waiting for a finish choice. `attention`
+ * The count shown on the Work tab: running sessions other than the
+ * project's idle chat, plus hand-started ones that have stopped. `attention`
  * is true when any of them needs the user.
  */
 export function sessionsTabBadge(sessions: SessionLike[] | undefined): { count: number; attention: boolean } {
-  const rows = visibleSessions(sessions)
+  const rows = visibleSessions(sessions).filter((s) => !waitsInReview(s))
   return { count: rows.length, attention: rows.some((s) => s.state === 'needs_input') }
 }
 
@@ -198,12 +206,17 @@ export function sessionRowKey(s: SessionLike): string {
   return `p:${s.projectId}`
 }
 
-export function sessionStateLabel(state: string): string {
+/** The state worth a word in a row; an ordinary running session has none. */
+export function notableState(s: SessionLike): string {
+  return s.state === 'needs_input' || s.activity === 'waiting' ? sessionStateLabel(s.state, s.activity) : ''
+}
+
+export function sessionStateLabel(state: string, activity = ''): string {
   switch (state) {
     case 'needs_input':
       return 'Needs you'
     case 'running':
-      return 'Running'
+      return activity === 'waiting' ? 'Your turn' : activity === 'working' ? 'Working' : 'Running'
     case 'ready_to_finish':
       return 'Ready to finish'
     default:
@@ -346,6 +359,7 @@ export function sessionListsEqual(
       x.mode !== y.mode ||
       x.kind !== y.kind ||
       x.state !== y.state ||
+      (x.activity ?? '') !== (y.activity ?? '') ||
       x.slot !== y.slot ||
       x.agent !== y.agent ||
       x.finishAction !== y.finishAction ||

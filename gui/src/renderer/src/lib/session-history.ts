@@ -83,7 +83,7 @@ export function visibleHistory<T>(entries: readonly T[], limit: number): { shown
 }
 
 /** Agents whose past conversations the daemon can pick back up. */
-const RESUMABLE_AGENTS = new Set(['', 'claude-code'])
+const RESUMABLE_AGENTS = new Set(['', 'claude-code', 'codex'])
 
 /** historyResumable reports whether a past session's conversation can be
  *  continued: the agent must support it and must have left a transcript.

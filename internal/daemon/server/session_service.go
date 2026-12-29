@@ -175,6 +175,10 @@ func runningSession(ra *agent.RunningAgent, proj *models.Project, projectPath st
 	if !ra.StartedAt.IsZero() {
 		sess.StartedAt = timestamppb.New(ra.StartedAt)
 	}
+	if ra.Process != nil {
+		activity, _ := ra.Process.Activity()
+		sess.Activity = string(activity)
+	}
 	if sess.Title == "" {
 		sess.Title = modeTitle(ra.Mode)
 	}
@@ -404,8 +408,9 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 		Cols:         int(req.Cols),
 		Sandbox:      resolveSandbox(req.Sandbox, proj),
 
-		ResumeSessionID: resume.sessionID(),
-		ConversationID:  resume.conversationID(),
+		ResumeSessionID:  resume.sessionID(),
+		ResumeTranscript: resume.transcript(),
+		ConversationID:   resume.conversationID(),
 	})
 	if err != nil {
 		// A session that never started must not leave its task behind as
@@ -466,8 +471,9 @@ func (s *sessionService) startMainSession(req *pb.StartSessionRequest, projectPa
 		Cols:         int(req.Cols),
 		Sandbox:      resolveSandbox(req.Sandbox, proj),
 
-		ResumeSessionID: resume.sessionID(),
-		ConversationID:  resume.conversationID(),
+		ResumeSessionID:  resume.sessionID(),
+		ResumeTranscript: resume.transcript(),
+		ConversationID:   resume.conversationID(),
 	})
 	if err != nil {
 		return nil, err
@@ -531,6 +537,21 @@ func (s *sessionService) FinishSession(_ context.Context, req *pb.FinishSessionR
 		Set("origin", req.GetMeta().GetOrigin()).
 		Set("action", req.Action))
 
+	agent.StopApp(projectPath, int(req.TaskNumber)) // the worktree it runs in may go
+
+	// v12 — work that has not been checked yet is checked first; the finish
+	// follows by itself when it passes.
+	agent.StopVerification(projectPath, int(req.TaskNumber))
+	if agent.NeedsVerification(projectPath, int(req.TaskNumber), req.Action) {
+		t, err := s.manager.VerifyThenFinish(projectPath, int(req.TaskNumber), req.Action, s.bus)
+		if err != nil {
+			return nil, err
+		}
+		pt := modelToProtoTask(t, req.ProjectId)
+		stampResolvedFinish(projectPath, pt)
+		return pt, nil
+	}
+
 	t, finishErr := agent.FinishTask(projectPath, int(req.TaskNumber), req.Action, s.bus)
 	if finishErr != nil {
 		return nil, finishErr
@@ -580,6 +601,14 @@ func (r *sessionResume) sessionID() string {
 		return ""
 	}
 	return r.SessionID
+}
+
+// transcript is nil-safe, like sessionID.
+func (r *sessionResume) transcript() string {
+	if r == nil {
+		return ""
+	}
+	return r.Transcript
 }
 
 // prepare makes sure the agent can still find the conversation, restoring

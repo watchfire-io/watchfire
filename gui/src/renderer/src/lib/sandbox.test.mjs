@@ -7,13 +7,14 @@ import {
   globalSandboxOn,
   globalSandboxValue,
   projectSandboxChoice,
-  projectSandboxOptions
+  projectSandboxOptions,
+  projectSandboxValue
 } from './sandbox.ts'
 
 describe('sandbox settings', () => {
-  test('global default is on unless set to none', () => {
-    assert.equal(globalSandboxOn(''), true)
-    assert.equal(globalSandboxOn(undefined), true)
+  test('global default is off until it is turned on', () => {
+    assert.equal(globalSandboxOn(''), false)
+    assert.equal(globalSandboxOn(undefined), false)
     assert.equal(globalSandboxOn('auto'), true)
     assert.equal(globalSandboxOn('bwrap'), true)
     assert.equal(globalSandboxOn('none'), false)
@@ -39,8 +40,15 @@ describe('sandbox settings', () => {
     assert.equal(effectiveSandboxOn('none', 'auto'), false)
   })
 
+  test('a choice that equals the global setting follows it', () => {
+    assert.equal(projectSandboxValue(false, 'none'), 'auto')
+    assert.equal(projectSandboxValue(true, undefined), 'on')
+    assert.equal(projectSandboxValue(false, 'auto'), 'none')
+    assert.equal(projectSandboxValue(true, 'auto'), 'auto')
+  })
+
   test('the follow-global option names what the global setting is', () => {
-    assert.equal(projectSandboxOptions('none')[0].label, 'Global setting (off)')
-    assert.equal(projectSandboxOptions('auto')[0].label, 'Global setting (on)')
+    assert.equal(projectSandboxOptions('none')[0].label, 'Like the global setting (off)')
+    assert.equal(projectSandboxOptions('auto')[0].label, 'Like the global setting (on)')
   })
 })

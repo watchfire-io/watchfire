@@ -1,4 +1,5 @@
 import { useRef, useEffect } from 'react'
+import { useFresh } from '../../../hooks/useFresh'
 import { ExternalLink, Play, X } from 'lucide-react'
 import type { Session } from '../../../generated/watchfire_pb'
 import { useAgentStore } from '../../../stores/agent-store'
@@ -11,7 +12,7 @@ import { IssueBanner } from '../../../components/IssueBanner'
 import { Button } from '../../../components/ui/Button'
 import { useToast } from '../../../components/ui/Toast'
 import { FinishBar } from '../../../components/sessions/FinishBar'
-import { canFinishSession, sessionStateLabel, sessionTitle, workspaceLabel } from '../../../lib/sessions'
+import { canFinishSession, notableState, sessionTitle, workspaceLabel } from '../../../lib/sessions'
 import { finishedText } from '../../../lib/finish-actions'
 import { formatTaskNumber } from '../../../lib/utils'
 
@@ -120,11 +121,8 @@ export function SessionTerminal({ projectId }: Props) {
     }
   }, [agentStatus])
 
-  // Poll agent status so the terminal reacts to agents started externally (e.g. header buttons)
-  useEffect(() => {
-    const interval = setInterval(() => fetchStatus(projectId), 2000)
-    return () => clearInterval(interval)
-  }, [projectId])
+  // The terminal reacts to agents started elsewhere (e.g. header buttons).
+  useFresh(() => fetchStatus(projectId), { topics: ['sessions'], projectId, every: 2000 })
 
   const handleStart = async (opts?: { silent?: boolean }) => {
     try {
@@ -154,7 +152,7 @@ export function SessionTerminal({ projectId }: Props) {
           {attachedSession && (
             <span className="ml-auto shrink min-w-0 truncate text-[var(--wf-text-muted)]">
               {[
-                attachedSession.state === 'needs_input' ? sessionStateLabel(attachedSession.state) : '',
+                notableState(attachedSession),
                 workspaceLabel(attachedSession, checkoutBranch),
                 agents.find((a) => a.name === attachedSession.agent)?.displayName || attachedSession.agent,
                 attachedSession.slot > 0 ? `slot ${attachedSession.slot}` : ''
@@ -181,7 +179,7 @@ export function SessionTerminal({ projectId }: Props) {
       {sessionsSupported && lastFinished && (
         <div className="flex items-center gap-2 px-3 py-1.5 border-b border-emerald-700/30 bg-emerald-900/15 text-xs text-emerald-300 min-w-0">
           <span className="shrink-0 font-mono">{formatTaskNumber(lastFinished.taskNumber)}</span>
-          <span className="shrink-0">{finishedText(lastFinished.action, lastFinished.prUrl !== '')}</span>
+          <span className="shrink-0">{finishedText(lastFinished.action, lastFinished.prUrl !== '', lastFinished.checking)}</span>
           {lastFinished.prUrl !== '' && (
             <a
               href={lastFinished.prUrl}

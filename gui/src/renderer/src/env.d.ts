@@ -5,6 +5,7 @@ interface DaemonInfo {
   port: number
   pid: number
   started_at: string
+  token?: string
 }
 
 interface CLIInstallStatus {
@@ -25,6 +26,8 @@ interface WatchfireAPI {
   getVersion(): Promise<string>
   onDaemonShutdown(callback: () => void): void
   onDaemonReady(callback: () => void): () => void
+  onDaemonChange?(callback: (change: { live: boolean; projectId: string; topics: string[] }) => void): void
+  isDaemonLive(): Promise<boolean>
 
   // CLI installation
   installCLI(): Promise<boolean>
@@ -75,7 +78,7 @@ interface WatchfireAPI {
     taskNumber?: number,
     // v11 — attach to a running session / select waiting work to finish
     // …or open the Follow up dialog for a task's pull request
-    session?: { sessionId?: string; finishTask?: number; followUpTask?: number }
+    session?: { sessionId?: string; finishTask?: number }
   ): Promise<void>
   onProjectFocus(
     callback: (payload: {
@@ -84,7 +87,6 @@ interface WatchfireAPI {
       taskNumber?: number
       sessionId?: string
       finishTask?: number
-      followUpTask?: number
     }) => void
   ): void
 
@@ -109,6 +111,11 @@ interface WatchfireAPI {
   // v6.0 Ember — weekly digest reads
   readDigest(dateKey: string): Promise<string | null>
   listDigests(): Promise<string[]>
+  getPathForFile(file: File): string
+  keepDroppedFiles(
+    files: { path: string; name: string; bytes?: Uint8Array }[],
+    projectDir: string
+  ): Promise<string[]>
 
   // v10 Torch (task 0148) — app-menu "Settings…" / CmdOrCtrl+, routing
   onOpenSettings(callback: () => void): void

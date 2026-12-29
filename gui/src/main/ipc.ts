@@ -1,8 +1,10 @@
+import { isLive } from './live-changes'
 import { ipcMain, dialog, shell, BrowserWindow, Notification } from 'electron'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, delimiter } from 'path'
 import { homedir } from 'os'
 import { spawn } from 'child_process'
+import { keepDropped, type DroppedFile } from './dropped-files'
 import { getDaemonInfo, ensureDaemon } from './daemon'
 import { installCLI, needsInstall } from './cli-installer'
 import * as ptyManager from './pty-manager'
@@ -154,6 +156,11 @@ export function setupIpc(): void {
   ipcMain.handle('pty-resize', (_ev, id: string, cols: number, rows: number) => ptyManager.resizePty(id, cols, rows))
   ipcMain.handle('pty-destroy', (_ev, id: string) => ptyManager.destroyPty(id))
   ipcMain.handle('pty-destroy-all', () => ptyManager.destroyAll())
+  ipcMain.handle('daemon-live', () => isLive())
+
+  ipcMain.handle('keep-dropped-files', (_ev, files: DroppedFile[], projectDir: string) =>
+    keepDropped(files, projectDir, join(homedir(), '.watchfire', 'dropped'))
+  )
   ipcMain.handle('get-daemon-info', () => {
     return getDaemonInfo()
   })
@@ -223,13 +230,11 @@ export function setupIpc(): void {
       target?: string,
       taskNumber?: number,
       // v11 — optional session routing, forwarded verbatim to the renderer.
-      session?: { sessionId?: string; finishTask?: number; followUpTask?: number }
+      session?: { sessionId?: string; finishTask?: number }
     ) => {
       if (typeof projectId !== 'string' || !projectId) return
       const sessionId = typeof session?.sessionId === 'string' ? session.sessionId : undefined
       const finishTask = typeof session?.finishTask === 'number' ? session.finishTask : undefined
-      const followUpTask =
-        typeof session?.followUpTask === 'number' ? session.followUpTask : undefined
       const win = createProjectWindow(projectId)
       if (!win || win.isDestroyed()) return
       if (win.isMinimized()) win.restore()
@@ -238,7 +243,7 @@ export function setupIpc(): void {
 
       const send = (): void => {
         if (win.isDestroyed()) return
-        win.webContents.send('project-focus', { projectId, target, taskNumber, sessionId, finishTask, followUpTask })
+        win.webContents.send('project-focus', { projectId, target, taskNumber, sessionId, finishTask })
       }
       if (win.webContents.isLoading()) {
         win.webContents.once('did-finish-load', send)

@@ -1,3 +1,4 @@
+import { QueueGroup } from './QueueGroup'
 import { useEffect, useState } from 'react'
 import { Bot, FolderGit2, GitBranch, History, MessageSquare, Play } from 'lucide-react'
 import type { Session } from '../../../generated/watchfire_pb'
@@ -28,9 +29,11 @@ import { cn, formatTaskNumber } from '../../../lib/utils'
 import {
   WORKSPACE_MAIN,
   groupSessions,
+  waitsInReview,
   isSelectedSessionRow,
   sessionRowActions,
   sessionRowKey,
+  notableState,
   sessionStateLabel,
   sessionTitle,
   sessionWorkspace,
@@ -45,12 +48,13 @@ interface Props {
   projectId: string
 }
 
-function stateDot(state: string): { color: string; pulsing: boolean } {
+function stateDot(state: string, activity = ''): { color: string; pulsing: boolean } {
   switch (state) {
     case 'needs_input':
       return { color: 'var(--wf-warning)', pulsing: true }
     case 'running':
-      return { color: 'var(--color-fire-500)', pulsing: true }
+      // Its turn is over: nothing is happening until the user writes.
+      return { color: 'var(--color-fire-500)', pulsing: activity !== 'waiting' }
     default:
       return { color: 'var(--wf-success)', pulsing: false }
   }
@@ -63,8 +67,7 @@ function stateDot(state: string): { color: string; pulsing: boolean } {
  *  - Interactive: sessions a person chats with — the project's chat, and
  *    sessions started by hand in the main checkout or in a worktree.
  *  - Automated: sessions that run by themselves — wildfire, Run All lanes,
- *    task runs, the generate modes — and queue work waiting for a finish
- *    choice.
+ *    task runs, the generate modes. Once ended, their work is in Review.
  *
  *  - History: sessions that have ended. They are read from the session logs
  *    on disk, so they are still listed after the daemon or the app restarts.
@@ -92,7 +95,8 @@ export function SessionsList({ projectId }: Props) {
   const [finishing, setFinishing] = useState<Session | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
-  const groups = groupSessions(supported ? sessions : EMPTY)
+  const all = groupSessions(supported ? sessions : EMPTY)
+  const groups = { ...all, automated: all.automated.filter((s) => !waitsInReview(s)) }
   const rowCount = groups.interactive.length + groups.automated.length
 
   // History — finished sessions, newest first. Refetched whenever the set of
@@ -145,7 +149,7 @@ export function SessionsList({ projectId }: Props) {
   const renderRow = (s: Session) => {
     const key = sessionRowKey(s)
     const actions = sessionRowActions(s)
-    const dot = stateDot(s.state)
+    const dot = stateDot(s.state, s.activity)
     const selected = !historyId && isSelectedSessionRow(s, attachedId, finishTarget)
     const busy = busyKey === key
     const onMain = sessionWorkspace(s) === WORKSPACE_MAIN
@@ -154,7 +158,7 @@ export function SessionsList({ projectId }: Props) {
       s.taskNumber > 0 ? followUpLabel(tasks?.find((t) => t.taskNumber === s.taskNumber)) : ''
     const detail = s.isRunning
       ? [
-          s.state === 'needs_input' ? sessionStateLabel(s.state) : '',
+          notableState(s),
           s.agent ? agentLabel(s.agent) : '',
           s.slot > 0 ? `slot ${s.slot}` : ''
         ]
@@ -188,8 +192,8 @@ export function SessionsList({ projectId }: Props) {
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
-            title={sessionStateLabel(s.state)}
-            aria-label={sessionStateLabel(s.state)}
+            title={sessionStateLabel(s.state, s.activity)}
+            aria-label={sessionStateLabel(s.state, s.activity)}
             className={cn('w-2 h-2 rounded-full shrink-0', dot.pulsing && 'animate-pulse')}
             style={{ backgroundColor: dot.color }}
           />
@@ -285,6 +289,8 @@ export function SessionsList({ projectId }: Props) {
       >
         {groups.automated.map(renderRow)}
       </Group>
+
+      <QueueGroup projectId={projectId} />
 
       <Group
         icon={History}

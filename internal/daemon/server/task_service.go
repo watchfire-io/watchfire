@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/watchfire-io/watchfire/internal/config"
+	"github.com/watchfire-io/watchfire/internal/daemon/agent"
 	"github.com/watchfire-io/watchfire/internal/daemon/task"
 	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
@@ -127,6 +129,7 @@ func (s *taskService) CreateTask(_ context.Context, req *pb.CreateTaskRequest) (
 	if req.Finish != nil {
 		opts.Finish = *req.Finish
 	}
+	opts.DependsOn = taskNumbers(req.DependsOn)
 
 	t, err := s.manager.CreateTask(projectPath, opts)
 	if err != nil {
@@ -234,7 +237,50 @@ func (s *taskService) UpdateTask(_ context.Context, req *pb.UpdateTaskRequest) (
 		opts.Position = &pos
 	}
 
+	if req.DependsOn != nil {
+		deps := taskNumbers(req.DependsOn.Numbers)
+		opts.DependsOn = &deps
+	}
+
 	t, err := s.manager.UpdateTask(projectPath, opts)
+	if err != nil {
+		return nil, err
+	}
+	return modelToProtoTask(t, req.ProjectId), nil
+}
+
+func taskNumbers(in []int32) []int {
+	var out []int //nolint:prealloc // nil keeps the YAML field absent
+	for _, n := range in {
+		out = append(out, int(n))
+	}
+	return out
+}
+
+// GetVerifyResult returns a task's latest verification.
+func (s *taskService) GetVerifyResult(_ context.Context, req *pb.TaskId) (*pb.VerifyResult, error) {
+	projectPath, err := getProjectPath(req.ProjectId)
+	if err != nil {
+		return nil, err
+	}
+	r, err := config.LoadVerifyResult(projectPath, int(req.TaskNumber))
+	if err != nil {
+		return nil, err
+	}
+	return verifyResultToProto(r), nil
+}
+
+// StopVerification ends a task's running checks.
+func (s *taskService) StopVerification(_ context.Context, req *pb.TaskId) (*pb.Task, error) {
+	projectPath, err := getProjectPath(req.ProjectId)
+	if err != nil {
+		return nil, err
+	}
+	if !agent.IsVerifying(projectPath, int(req.TaskNumber)) {
+		return nil, fmt.Errorf("the work of task #%04d is not being checked", req.TaskNumber)
+	}
+	agent.StopVerification(projectPath, int(req.TaskNumber))
+	t, err := s.manager.GetTask(projectPath, int(req.TaskNumber))
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +293,7 @@ func (s *taskService) DeleteTask(_ context.Context, req *pb.TaskId) (*pb.Task, e
 		return nil, err
 	}
 
+	agent.StopVerification(projectPath, int(req.TaskNumber))
 	t, err := s.manager.DeleteTask(projectPath, int(req.TaskNumber))
 	if err != nil {
 		return nil, err

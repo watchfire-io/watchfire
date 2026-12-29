@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,15 +87,6 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to get current directory: %w", err)
 	}
 
-	// Sandbox preflight (#17): fail fast with the actionable message before
-	// prompting — a project under ~/Desktop etc. can never run agents. The
-	// project manager re-checks this at registration as a backstop.
-	if home, herr := os.UserHomeDir(); herr == nil {
-		if denial := agent.CheckProjectPath(home, cwd); denial != nil {
-			return denial
-		}
-	}
-
 	// Check if already a project
 	if config.ProjectExists(cwd) {
 		return fmt.Errorf("already a Watchfire project")
@@ -116,34 +108,34 @@ func runInit(cmd *cobra.Command, args []string) error {
 		name = defaultName
 	}
 
-	// Prompt for definition (optional)
-	fmt.Print("Project definition (optional, press Enter to skip): ")
-	definition, _ := reader.ReadString('\n')
-	definition = strings.TrimSpace(definition)
-
 	// Prompt for agent
 	defaultAgent, err := promptAgent(reader)
 	if err != nil {
 		return err
 	}
 
-	// Prompt for settings
-	fmt.Println("\nProject settings:")
-
-	autoMerge := promptYesNo(reader, "Auto-merge after task completion?", true)
-	autoDeleteBranch := promptYesNo(reader, "Auto-delete worktrees after merge?", true)
-	autoStartTasks := promptYesNo(reader, "Auto-start agent when task set to ready?", true)
+	if sandboxErr := config.EnsureSandboxDefault(); sandboxErr != nil {
+		return sandboxErr
+	}
+	settings, err := config.LoadSettings()
+	if err != nil {
+		return err
+	}
+	sandbox, err := promptSandbox(reader, cwd, settings.Defaults.DefaultSandbox)
+	if err != nil {
+		return err
+	}
 
 	// Create project using the project manager
 	mgr := project.NewManager()
 	pwe, err := mgr.CreateProject(project.CreateOptions{
 		Path:             cwd,
 		Name:             name,
-		Definition:       definition,
 		DefaultAgent:     defaultAgent,
-		AutoMerge:        autoMerge,
-		AutoDeleteBranch: autoDeleteBranch,
-		AutoStartTasks:   autoStartTasks,
+		Sandbox:          sandbox,
+		AutoMerge:        settings.Defaults.AutoMerge,
+		AutoDeleteBranch: settings.Defaults.AutoDeleteBranch,
+		AutoStartTasks:   settings.Defaults.AutoStartTasks,
 		GitExclude:       gitExclude,
 		Workflow:         workflow,
 	})
@@ -165,7 +157,9 @@ func runInit(cmd *cobra.Command, args []string) error {
 		fmt.Println(styleHint.Render("  .watchfire/ is hidden through .git/info/exclude — no tracked file was changed."))
 	}
 	fmt.Println("\nNext steps:")
-	fmt.Printf("  - Run %s to open the TUI\n", styleCommand.Render("watchfire"))
+	fmt.Printf("  - Run %s so that work is tested before it is merged\n", styleCommand.Render("watchfire checks suggest --apply"))
+	fmt.Printf("  - Run %s to let an agent describe the project\n", styleCommand.Render("watchfire generate"))
+	fmt.Printf("  - Run %s to open the TUI, which also has the project's settings\n", styleCommand.Render("watchfire"))
 	fmt.Printf("  - Run %s to create your first task\n", styleCommand.Render("watchfire task add"))
 	fmt.Printf("  - Run %s to see all tasks\n", styleCommand.Render("watchfire task list"))
 
@@ -229,12 +223,15 @@ func promptAgent(reader *bufio.Reader) (string, error) {
 		} else {
 			fmt.Print("Select agent: ")
 		}
-		response, _ := reader.ReadString('\n')
+		response, readErr := reader.ReadString('\n')
 		response = strings.TrimSpace(response)
 
 		if response == "" {
 			if defaultIdx >= 0 {
 				return backends[defaultIdx].Name(), nil
+			}
+			if readErr != nil {
+				return "", errors.New("no agent chosen, and no default agent is set")
 			}
 			fmt.Println("  Please choose an agent.")
 			continue
@@ -248,6 +245,31 @@ func promptAgent(reader *bufio.Reader) (string, error) {
 		}
 		fmt.Println("  Invalid selection. Try again.")
 	}
+}
+
+// promptSandbox asks whether the project's agents run sandboxed and returns
+// the project setting: "auto" when the answer is what the global one says.
+func promptSandbox(reader *bufio.Reader, path, global string) (string, error) {
+	on := models.SandboxEnabled(models.ResolveSandbox("", "", global))
+	fmt.Println("\nAgents run with your permissions. A sandbox keeps them out of your credentials")
+	fmt.Println("and personal folders, and lets them write only to the project and to caches.")
+	want := promptYesNo(reader, "Run this project's agents in a sandbox?", on)
+	if home, err := os.UserHomeDir(); want && err == nil {
+		if denial := agent.CheckProjectPath(home, path); denial != nil {
+			fmt.Printf("  %s\n", denial)
+			if !promptYesNo(reader, "Go on without a sandbox?", false) {
+				return "", denial
+			}
+			want = false
+		}
+	}
+	switch {
+	case want == on:
+		return models.SandboxSettingAuto, nil
+	case want:
+		return models.SandboxSettingOn, nil
+	}
+	return models.SandboxSettingNone, nil
 }
 
 func promptYesNo(reader *bufio.Reader, prompt string, defaultVal bool) bool {

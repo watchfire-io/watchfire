@@ -27,6 +27,7 @@ const (
 	ProjectService_DeleteProject_FullMethodName                 = "/watchfire.ProjectService/DeleteProject"
 	ProjectService_GetGitInfo_FullMethodName                    = "/watchfire.ProjectService/GetGitInfo"
 	ProjectService_ReorderProjects_FullMethodName               = "/watchfire.ProjectService/ReorderProjects"
+	ProjectService_SuggestChecks_FullMethodName                 = "/watchfire.ProjectService/SuggestChecks"
 	ProjectService_RegenerateProjectId_FullMethodName           = "/watchfire.ProjectService/RegenerateProjectId"
 	ProjectService_ResetTaskNumbering_FullMethodName            = "/watchfire.ProjectService/ResetTaskNumbering"
 	ProjectService_UnregisterProject_FullMethodName             = "/watchfire.ProjectService/UnregisterProject"
@@ -47,6 +48,7 @@ type ProjectServiceClient interface {
 	DeleteProject(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	GetGitInfo(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*GitInfo, error)
 	ReorderProjects(ctx context.Context, in *ReorderProjectsRequest, opts ...grpc.CallOption) (*ProjectList, error)
+	SuggestChecks(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*CheckSuggestion, error)
 	// v6 (#0091) — Danger-zone actions
 	// RegenerateProjectId mints a new UUID for the project, rewrites
 	// project.yaml + the global projects.yaml entry, and logs the prior ID
@@ -149,6 +151,16 @@ func (c *projectServiceClient) ReorderProjects(ctx context.Context, in *ReorderP
 	return out, nil
 }
 
+func (c *projectServiceClient) SuggestChecks(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*CheckSuggestion, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckSuggestion)
+	err := c.cc.Invoke(ctx, ProjectService_SuggestChecks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *projectServiceClient) RegenerateProjectId(ctx context.Context, in *ProjectId, opts ...grpc.CallOption) (*Project, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Project)
@@ -212,6 +224,7 @@ type ProjectServiceServer interface {
 	DeleteProject(context.Context, *ProjectId) (*emptypb.Empty, error)
 	GetGitInfo(context.Context, *ProjectId) (*GitInfo, error)
 	ReorderProjects(context.Context, *ReorderProjectsRequest) (*ProjectList, error)
+	SuggestChecks(context.Context, *ProjectId) (*CheckSuggestion, error)
 	// v6 (#0091) — Danger-zone actions
 	// RegenerateProjectId mints a new UUID for the project, rewrites
 	// project.yaml + the global projects.yaml entry, and logs the prior ID
@@ -264,6 +277,9 @@ func (UnimplementedProjectServiceServer) GetGitInfo(context.Context, *ProjectId)
 }
 func (UnimplementedProjectServiceServer) ReorderProjects(context.Context, *ReorderProjectsRequest) (*ProjectList, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReorderProjects not implemented")
+}
+func (UnimplementedProjectServiceServer) SuggestChecks(context.Context, *ProjectId) (*CheckSuggestion, error) {
+	return nil, status.Error(codes.Unimplemented, "method SuggestChecks not implemented")
 }
 func (UnimplementedProjectServiceServer) RegenerateProjectId(context.Context, *ProjectId) (*Project, error) {
 	return nil, status.Error(codes.Unimplemented, "method RegenerateProjectId not implemented")
@@ -427,6 +443,24 @@ func _ProjectService_ReorderProjects_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProjectService_SuggestChecks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProjectId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProjectServiceServer).SuggestChecks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProjectService_SuggestChecks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProjectServiceServer).SuggestChecks(ctx, req.(*ProjectId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ProjectService_RegenerateProjectId_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ProjectId)
 	if err := dec(in); err != nil {
@@ -553,6 +587,10 @@ var ProjectService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ProjectService_ReorderProjects_Handler,
 		},
 		{
+			MethodName: "SuggestChecks",
+			Handler:    _ProjectService_SuggestChecks_Handler,
+		},
+		{
 			MethodName: "RegenerateProjectId",
 			Handler:    _ProjectService_RegenerateProjectId_Handler,
 		},
@@ -595,6 +633,8 @@ const (
 	TaskService_ArchiveRetrofitTasks_FullMethodName = "/watchfire.TaskService/ArchiveRetrofitTasks"
 	TaskService_ListGitHubIssues_FullMethodName     = "/watchfire.TaskService/ListGitHubIssues"
 	TaskService_ImportGitHubIssues_FullMethodName   = "/watchfire.TaskService/ImportGitHubIssues"
+	TaskService_GetVerifyResult_FullMethodName      = "/watchfire.TaskService/GetVerifyResult"
+	TaskService_StopVerification_FullMethodName     = "/watchfire.TaskService/StopVerification"
 )
 
 // TaskServiceClient is the client API for TaskService service.
@@ -626,6 +666,10 @@ type TaskServiceClient interface {
 	// v11 — GitHub issue import. Both shell out to the `gh` CLI.
 	ListGitHubIssues(ctx context.Context, in *ListGitHubIssuesRequest, opts ...grpc.CallOption) (*GitHubIssueList, error)
 	ImportGitHubIssues(ctx context.Context, in *ImportGitHubIssuesRequest, opts ...grpc.CallOption) (*ImportGitHubIssuesResponse, error)
+	// v12 — the task's latest verification; empty status when there is none.
+	GetVerifyResult(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*VerifyResult, error)
+	// StopVerification ends running checks; the work waits for the user.
+	StopVerification(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Task, error)
 }
 
 type taskServiceClient struct {
@@ -806,6 +850,26 @@ func (c *taskServiceClient) ImportGitHubIssues(ctx context.Context, in *ImportGi
 	return out, nil
 }
 
+func (c *taskServiceClient) GetVerifyResult(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*VerifyResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyResult)
+	err := c.cc.Invoke(ctx, TaskService_GetVerifyResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) StopVerification(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Task, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Task)
+	err := c.cc.Invoke(ctx, TaskService_StopVerification_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TaskServiceServer is the server API for TaskService service.
 // All implementations must embed UnimplementedTaskServiceServer
 // for forward compatibility.
@@ -835,6 +899,10 @@ type TaskServiceServer interface {
 	// v11 — GitHub issue import. Both shell out to the `gh` CLI.
 	ListGitHubIssues(context.Context, *ListGitHubIssuesRequest) (*GitHubIssueList, error)
 	ImportGitHubIssues(context.Context, *ImportGitHubIssuesRequest) (*ImportGitHubIssuesResponse, error)
+	// v12 — the task's latest verification; empty status when there is none.
+	GetVerifyResult(context.Context, *TaskId) (*VerifyResult, error)
+	// StopVerification ends running checks; the work waits for the user.
+	StopVerification(context.Context, *TaskId) (*Task, error)
 	mustEmbedUnimplementedTaskServiceServer()
 }
 
@@ -895,6 +963,12 @@ func (UnimplementedTaskServiceServer) ListGitHubIssues(context.Context, *ListGit
 }
 func (UnimplementedTaskServiceServer) ImportGitHubIssues(context.Context, *ImportGitHubIssuesRequest) (*ImportGitHubIssuesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ImportGitHubIssues not implemented")
+}
+func (UnimplementedTaskServiceServer) GetVerifyResult(context.Context, *TaskId) (*VerifyResult, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetVerifyResult not implemented")
+}
+func (UnimplementedTaskServiceServer) StopVerification(context.Context, *TaskId) (*Task, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopVerification not implemented")
 }
 func (UnimplementedTaskServiceServer) mustEmbedUnimplementedTaskServiceServer() {}
 func (UnimplementedTaskServiceServer) testEmbeddedByValue()                     {}
@@ -1223,6 +1297,42 @@ func _TaskService_ImportGitHubIssues_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_GetVerifyResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).GetVerifyResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_GetVerifyResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).GetVerifyResult(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_StopVerification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).StopVerification(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_StopVerification_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).StopVerification(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TaskService_ServiceDesc is the grpc.ServiceDesc for TaskService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1298,6 +1408,14 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ImportGitHubIssues",
 			Handler:    _TaskService_ImportGitHubIssues_Handler,
 		},
+		{
+			MethodName: "GetVerifyResult",
+			Handler:    _TaskService_GetVerifyResult_Handler,
+		},
+		{
+			MethodName: "StopVerification",
+			Handler:    _TaskService_StopVerification_Handler,
+		},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "proto/watchfire.proto",
@@ -1308,6 +1426,7 @@ const (
 	DaemonService_Shutdown_FullMethodName             = "/watchfire.DaemonService/Shutdown"
 	DaemonService_Ping_FullMethodName                 = "/watchfire.DaemonService/Ping"
 	DaemonService_SubscribeFocusEvents_FullMethodName = "/watchfire.DaemonService/SubscribeFocusEvents"
+	DaemonService_SubscribeChanges_FullMethodName     = "/watchfire.DaemonService/SubscribeChanges"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -1320,6 +1439,10 @@ type DaemonServiceClient interface {
 	Shutdown(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	Ping(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	SubscribeFocusEvents(ctx context.Context, in *SubscribeFocusEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FocusEvent], error)
+	// v12 — says that something changed, so that clients can read it again
+	// instead of asking every few seconds. Changes that come close together
+	// arrive as one.
+	SubscribeChanges(ctx context.Context, in *SubscribeChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Change], error)
 }
 
 type daemonServiceClient struct {
@@ -1379,6 +1502,25 @@ func (c *daemonServiceClient) SubscribeFocusEvents(ctx context.Context, in *Subs
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_SubscribeFocusEventsClient = grpc.ServerStreamingClient[FocusEvent]
 
+func (c *daemonServiceClient) SubscribeChanges(ctx context.Context, in *SubscribeChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Change], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[1], DaemonService_SubscribeChanges_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SubscribeChangesRequest, Change]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_SubscribeChangesClient = grpc.ServerStreamingClient[Change]
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -1389,6 +1531,10 @@ type DaemonServiceServer interface {
 	Shutdown(context.Context, *emptypb.Empty) (*emptypb.Empty, error)
 	Ping(context.Context, *emptypb.Empty) (*emptypb.Empty, error)
 	SubscribeFocusEvents(*SubscribeFocusEventsRequest, grpc.ServerStreamingServer[FocusEvent]) error
+	// v12 — says that something changed, so that clients can read it again
+	// instead of asking every few seconds. Changes that come close together
+	// arrive as one.
+	SubscribeChanges(*SubscribeChangesRequest, grpc.ServerStreamingServer[Change]) error
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1410,6 +1556,9 @@ func (UnimplementedDaemonServiceServer) Ping(context.Context, *emptypb.Empty) (*
 }
 func (UnimplementedDaemonServiceServer) SubscribeFocusEvents(*SubscribeFocusEventsRequest, grpc.ServerStreamingServer[FocusEvent]) error {
 	return status.Error(codes.Unimplemented, "method SubscribeFocusEvents not implemented")
+}
+func (UnimplementedDaemonServiceServer) SubscribeChanges(*SubscribeChangesRequest, grpc.ServerStreamingServer[Change]) error {
+	return status.Error(codes.Unimplemented, "method SubscribeChanges not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -1497,6 +1646,17 @@ func _DaemonService_SubscribeFocusEvents_Handler(srv interface{}, stream grpc.Se
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_SubscribeFocusEventsServer = grpc.ServerStreamingServer[FocusEvent]
 
+func _DaemonService_SubscribeChanges_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(SubscribeChangesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).SubscribeChanges(m, &grpc.GenericServerStream[SubscribeChangesRequest, Change]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_SubscribeChangesServer = grpc.ServerStreamingServer[Change]
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1521,6 +1681,11 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "SubscribeFocusEvents",
 			Handler:       _DaemonService_SubscribeFocusEvents_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "SubscribeChanges",
+			Handler:       _DaemonService_SubscribeChanges_Handler,
 			ServerStreams: true,
 		},
 	},
@@ -2471,6 +2636,386 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StartFollowUp",
 			Handler:    _SessionService_StartFollowUp_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "proto/watchfire.proto",
+}
+
+const (
+	ReviewService_ListInbox_FullMethodName      = "/watchfire.ReviewService/ListInbox"
+	ReviewService_GetReview_FullMethodName      = "/watchfire.ReviewService/GetReview"
+	ReviewService_SetReviewed_FullMethodName    = "/watchfire.ReviewService/SetReviewed"
+	ReviewService_RequestChanges_FullMethodName = "/watchfire.ReviewService/RequestChanges"
+	ReviewService_UndoMerge_FullMethodName      = "/watchfire.ReviewService/UndoMerge"
+	ReviewService_StartApp_FullMethodName       = "/watchfire.ReviewService/StartApp"
+	ReviewService_StopApp_FullMethodName        = "/watchfire.ReviewService/StopApp"
+	ReviewService_GetApp_FullMethodName         = "/watchfire.ReviewService/GetApp"
+)
+
+// ReviewServiceClient is the client API for ReviewService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// v12 — what waits for the user, and what they can do about it.
+type ReviewServiceClient interface {
+	ListInbox(ctx context.Context, in *ListInboxRequest, opts ...grpc.CallOption) (*Inbox, error)
+	GetReview(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Review, error)
+	SetReviewed(ctx context.Context, in *SetReviewedRequest, opts ...grpc.CallOption) (*TaskList, error)
+	// Work that has not landed goes back to an agent on its own branch; for an
+	// open pull request a follow-up session starts; merged work gets a new task.
+	RequestChanges(ctx context.Context, in *RequestChangesRequest, opts ...grpc.CallOption) (*RequestChangesResponse, error)
+	// Reverts the task's merge commit on the checked-out branch.
+	UndoMerge(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Task, error)
+	// Runs the project's run_command on the task's work.
+	StartApp(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*AppRun, error)
+	StopApp(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*AppRun, error)
+	GetApp(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*AppRun, error)
+}
+
+type reviewServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewReviewServiceClient(cc grpc.ClientConnInterface) ReviewServiceClient {
+	return &reviewServiceClient{cc}
+}
+
+func (c *reviewServiceClient) ListInbox(ctx context.Context, in *ListInboxRequest, opts ...grpc.CallOption) (*Inbox, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Inbox)
+	err := c.cc.Invoke(ctx, ReviewService_ListInbox_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) GetReview(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Review, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Review)
+	err := c.cc.Invoke(ctx, ReviewService_GetReview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) SetReviewed(ctx context.Context, in *SetReviewedRequest, opts ...grpc.CallOption) (*TaskList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TaskList)
+	err := c.cc.Invoke(ctx, ReviewService_SetReviewed_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) RequestChanges(ctx context.Context, in *RequestChangesRequest, opts ...grpc.CallOption) (*RequestChangesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestChangesResponse)
+	err := c.cc.Invoke(ctx, ReviewService_RequestChanges_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) UndoMerge(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*Task, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Task)
+	err := c.cc.Invoke(ctx, ReviewService_UndoMerge_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) StartApp(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*AppRun, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppRun)
+	err := c.cc.Invoke(ctx, ReviewService_StartApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) StopApp(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*AppRun, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppRun)
+	err := c.cc.Invoke(ctx, ReviewService_StopApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *reviewServiceClient) GetApp(ctx context.Context, in *TaskId, opts ...grpc.CallOption) (*AppRun, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AppRun)
+	err := c.cc.Invoke(ctx, ReviewService_GetApp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ReviewServiceServer is the server API for ReviewService service.
+// All implementations must embed UnimplementedReviewServiceServer
+// for forward compatibility.
+//
+// v12 — what waits for the user, and what they can do about it.
+type ReviewServiceServer interface {
+	ListInbox(context.Context, *ListInboxRequest) (*Inbox, error)
+	GetReview(context.Context, *TaskId) (*Review, error)
+	SetReviewed(context.Context, *SetReviewedRequest) (*TaskList, error)
+	// Work that has not landed goes back to an agent on its own branch; for an
+	// open pull request a follow-up session starts; merged work gets a new task.
+	RequestChanges(context.Context, *RequestChangesRequest) (*RequestChangesResponse, error)
+	// Reverts the task's merge commit on the checked-out branch.
+	UndoMerge(context.Context, *TaskId) (*Task, error)
+	// Runs the project's run_command on the task's work.
+	StartApp(context.Context, *TaskId) (*AppRun, error)
+	StopApp(context.Context, *TaskId) (*AppRun, error)
+	GetApp(context.Context, *TaskId) (*AppRun, error)
+	mustEmbedUnimplementedReviewServiceServer()
+}
+
+// UnimplementedReviewServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedReviewServiceServer struct{}
+
+func (UnimplementedReviewServiceServer) ListInbox(context.Context, *ListInboxRequest) (*Inbox, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListInbox not implemented")
+}
+func (UnimplementedReviewServiceServer) GetReview(context.Context, *TaskId) (*Review, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReview not implemented")
+}
+func (UnimplementedReviewServiceServer) SetReviewed(context.Context, *SetReviewedRequest) (*TaskList, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetReviewed not implemented")
+}
+func (UnimplementedReviewServiceServer) RequestChanges(context.Context, *RequestChangesRequest) (*RequestChangesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestChanges not implemented")
+}
+func (UnimplementedReviewServiceServer) UndoMerge(context.Context, *TaskId) (*Task, error) {
+	return nil, status.Error(codes.Unimplemented, "method UndoMerge not implemented")
+}
+func (UnimplementedReviewServiceServer) StartApp(context.Context, *TaskId) (*AppRun, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartApp not implemented")
+}
+func (UnimplementedReviewServiceServer) StopApp(context.Context, *TaskId) (*AppRun, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopApp not implemented")
+}
+func (UnimplementedReviewServiceServer) GetApp(context.Context, *TaskId) (*AppRun, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetApp not implemented")
+}
+func (UnimplementedReviewServiceServer) mustEmbedUnimplementedReviewServiceServer() {}
+func (UnimplementedReviewServiceServer) testEmbeddedByValue()                       {}
+
+// UnsafeReviewServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ReviewServiceServer will
+// result in compilation errors.
+type UnsafeReviewServiceServer interface {
+	mustEmbedUnimplementedReviewServiceServer()
+}
+
+func RegisterReviewServiceServer(s grpc.ServiceRegistrar, srv ReviewServiceServer) {
+	// If the following call panics, it indicates UnimplementedReviewServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&ReviewService_ServiceDesc, srv)
+}
+
+func _ReviewService_ListInbox_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListInboxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).ListInbox(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_ListInbox_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).ListInbox(ctx, req.(*ListInboxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_GetReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).GetReview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_GetReview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).GetReview(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_SetReviewed_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetReviewedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).SetReviewed(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_SetReviewed_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).SetReviewed(ctx, req.(*SetReviewedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_RequestChanges_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestChangesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).RequestChanges(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_RequestChanges_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).RequestChanges(ctx, req.(*RequestChangesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_UndoMerge_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).UndoMerge(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_UndoMerge_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).UndoMerge(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_StartApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).StartApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_StartApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).StartApp(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_StopApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).StopApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_StopApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).StopApp(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ReviewService_GetApp_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TaskId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ReviewServiceServer).GetApp(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ReviewService_GetApp_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ReviewServiceServer).GetApp(ctx, req.(*TaskId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// ReviewService_ServiceDesc is the grpc.ServiceDesc for ReviewService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var ReviewService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "watchfire.ReviewService",
+	HandlerType: (*ReviewServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListInbox",
+			Handler:    _ReviewService_ListInbox_Handler,
+		},
+		{
+			MethodName: "GetReview",
+			Handler:    _ReviewService_GetReview_Handler,
+		},
+		{
+			MethodName: "SetReviewed",
+			Handler:    _ReviewService_SetReviewed_Handler,
+		},
+		{
+			MethodName: "RequestChanges",
+			Handler:    _ReviewService_RequestChanges_Handler,
+		},
+		{
+			MethodName: "UndoMerge",
+			Handler:    _ReviewService_UndoMerge_Handler,
+		},
+		{
+			MethodName: "StartApp",
+			Handler:    _ReviewService_StartApp_Handler,
+		},
+		{
+			MethodName: "StopApp",
+			Handler:    _ReviewService_StopApp_Handler,
+		},
+		{
+			MethodName: "GetApp",
+			Handler:    _ReviewService_GetApp_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

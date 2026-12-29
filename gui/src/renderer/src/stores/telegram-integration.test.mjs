@@ -74,7 +74,7 @@ describe('IntegrationsSection wiring', () => {
     assert.match(src, /TelegramDetail/)
     assert.match(src, /label: 'Telegram'/)
     // Existing entries stay.
-    for (const label of ['Webhook', 'Slack', 'Discord', 'GitHub Auto-PR']) {
+    for (const label of ['Webhook', 'Slack', 'Discord', 'GitHub pull requests']) {
       assert.match(src, new RegExp(label), `picker should still offer ${label}`)
     }
   })
@@ -85,7 +85,7 @@ describe('IntegrationsSection wiring', () => {
     // permanent singleton entry; TelegramDetail renders its blank state for
     // an unset config (old daemons included), so this stays crash-free.
     assert.match(src, /Set up Telegram/)
-    assert.match(src, /Configured ✓/)
+    assert.match(src, /Connected/)
     assert.match(src, /telegramConfigured/)
   })
 })

@@ -1,5 +1,5 @@
-// v11 — pull request status badge, Follow up gating, needs-attention rows
-// and the summary count. Imports the real .ts modules via node's type
+// v11 — pull request status badge, and
+// Follow up gating. Imports the real .ts modules via node's type
 // stripping.
 
 import { describe, test } from 'node:test'
@@ -14,20 +14,12 @@ import {
   canFollowUp,
   followUpProminent,
   projectHasActivePr,
-  prAttentionLabel,
   isFollowUp,
   followUpLabel,
   FOLLOW_UP_PRIMARY_ACTION,
   FOLLOW_UP_FINISH_HINT,
   FOLLOW_UP_PROMPT_HINT
 } from './pull-requests.ts'
-import {
-  buildAttentionEntries,
-  prAttentionTasks,
-  prAttentionEntryLabel,
-  taskNeedsAttention
-} from './needs-attention.ts'
-import { summaryCounts } from './dashboard-summary.ts'
 import { hiddenFromTaskGroups } from './sessions.ts'
 
 const NOW = 1_800_000_000_000
@@ -158,105 +150,5 @@ describe('Follow up + Refresh PRs gating', () => {
     assert.equal(hiddenFromTaskGroups({ kind: 'session', status: 'done', prState: 'open' }), false)
     assert.equal(hiddenFromTaskGroups({ kind: 'session', status: 'done', prUrl: 'https://x/pull/1' }), false)
     assert.equal(hiddenFromTaskGroups({ kind: 'session', status: 'ready', prState: 'open' }), true)
-  })
-})
-
-describe('needs attention: pull requests', () => {
-  const project = { projectId: 'p1', name: 'Alpha' }
-  const task = (over = {}) => ({
-    taskNumber: 7, title: 'Ship it', status: 'done', success: true, finishState: 'finished', ...pr(), ...over
-  })
-
-  test('labels: checks failing / changes requested / both', () => {
-    assert.equal(prAttentionLabel({ prChecks: 'failing' }), 'Checks failing')
-    assert.equal(prAttentionLabel({ prReview: 'changes_requested' }), 'Changes requested')
-    assert.equal(
-      prAttentionLabel({ prChecks: 'failing', prReview: 'changes_requested' }),
-      'Checks failing · changes requested'
-    )
-    assert.equal(prAttentionLabel({}), 'PR needs attention')
-  })
-
-  test('the entry label is the same text the badge logic produces', () => {
-    for (const t of [
-      { prChecks: 'failing' },
-      { prReview: 'changes_requested' },
-      { prChecks: 'failing', prReview: 'changes_requested' },
-      { prChecks: 'pending', prReview: 'approved' }
-    ]) {
-      assert.equal(prAttentionEntryLabel(t), prAttentionLabel(t))
-    }
-  })
-
-  test('prNeedsAttention is the predicate; deleted tasks and PR-less tasks are out', () => {
-    const tasks = [
-      task({ taskNumber: 1, prNeedsAttention: true, prChecks: 'failing' }),
-      task({ taskNumber: 2 }),
-      task({ taskNumber: 3, prNeedsAttention: true, deletedAt: { seconds: 1n } }),
-      { taskNumber: 4, title: 'v10', status: 'done', success: true }
-    ]
-    assert.deepEqual(prAttentionTasks(tasks).map((t) => t.taskNumber), [1])
-    assert.equal(taskNeedsAttention(tasks[0]), true)
-    assert.equal(taskNeedsAttention(tasks[1]), false)
-    assert.equal(taskNeedsAttention(tasks[3]), false)
-    assert.deepEqual(prAttentionTasks(undefined), [])
-  })
-
-  test('a PR row links to the project task and offers Follow up', () => {
-    const entries = buildAttentionEntries(
-      [project],
-      { p1: [task({ prNeedsAttention: true, prChecks: 'failing', prReview: 'changes_requested' })] },
-      {}
-    )
-    assert.deepEqual(entries, [
-      {
-        id: 'pr:p1:7',
-        projectId: 'p1',
-        projectName: 'Alpha',
-        kind: 'pr_attention',
-        canFollowUp: true,
-        label: 'Checks failing · changes requested',
-        detail: 'Ship it',
-        taskNumber: 7,
-        target: 'tasks'
-      }
-    ])
-  })
-
-  test('order: issues, failed, pending finish, then PRs; only PR rows offer Follow up', () => {
-    const entries = buildAttentionEntries(
-      [project],
-      {
-        p1: [
-          task({ taskNumber: 1, prNeedsAttention: true, prChecks: 'failing' }),
-          task({ taskNumber: 2, ...pr({ prState: '', prUrl: '' }), finishState: 'pending' }),
-          task({ taskNumber: 3, ...pr({ prState: '', prUrl: '' }), success: false })
-        ]
-      },
-      { p1: { issueType: 'rate_limited', message: '' } }
-    )
-    assert.deepEqual(entries.map((e) => e.kind), ['rate_limited', 'task_failed', 'finish_pending', 'pr_attention'])
-    assert.deepEqual(entries.map((e) => !!e.canFollowUp), [false, false, false, true])
-  })
-
-  test('the summary count still equals the rows shown', () => {
-    const tasks = {
-      p1: [
-        task({ taskNumber: 1, prNeedsAttention: true, prChecks: 'failing' }),
-        task({ taskNumber: 2, prNeedsAttention: true, prReview: 'changes_requested' }),
-        task({ taskNumber: 3 })
-      ]
-    }
-    const entries = buildAttentionEntries([project], tasks, {})
-    const counts = summaryCounts([project], tasks, {}, [], entries, NOW)
-    assert.equal(entries.length, 2)
-    assert.equal(counts.needsAttention, entries.length)
-    assert.equal(counts.idle, 0) // a project with a PR needing attention is not idle
-  })
-
-  test('a project with no PRs produces exactly what it did before', () => {
-    const tasks = { p1: [{ taskNumber: 1, title: 't', status: 'done', success: true }] }
-    assert.deepEqual(buildAttentionEntries([project], tasks, {}), [])
-    assert.equal(summaryCounts([project], tasks, {}, [], [], NOW).idle, 1)
   })
 })

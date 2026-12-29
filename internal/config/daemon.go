@@ -27,6 +27,7 @@ func LoadDaemonInfo() (*models.DaemonInfo, error) {
 }
 
 // SaveDaemonInfo saves the daemon connection info to ~/.watchfire/daemon.yaml.
+// The file carries the access token, so only the owner may read it.
 func SaveDaemonInfo(info *models.DaemonInfo) error {
 	if err := EnsureGlobalDir(); err != nil {
 		return err
@@ -36,7 +37,7 @@ func SaveDaemonInfo(info *models.DaemonInfo) error {
 	if err != nil {
 		return err
 	}
-	return SaveYAML(path, info)
+	return SaveYAMLPrivate(path, info)
 }
 
 // RemoveDaemonInfo removes the daemon.yaml file.
@@ -82,19 +83,6 @@ func SaveAgentState(state *models.AgentState) error {
 		return err
 	}
 	return SaveYAML(path, state)
-}
-
-// RemoveAgentState removes the agents.yaml file.
-func RemoveAgentState() error {
-	path, err := GlobalAgentsFile()
-	if err != nil {
-		return err
-	}
-
-	if !FileExists(path) {
-		return nil
-	}
-	return os.Remove(path)
 }
 
 // IsDaemonRunning checks if the daemon process is still running.

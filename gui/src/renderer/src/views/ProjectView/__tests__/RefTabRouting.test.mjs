@@ -1,60 +1,45 @@
-// v10 Torch (task 0148) — project-window IA revisit.
+// v10 Torch (task 0148), four tabs since v12 — project-window IA revisit.
 //
 // Run with: node --test gui/src/renderer/src/views/ProjectView/__tests__/RefTabRouting.test.mjs
 //
-// Three behaviors are locked in here:
-//  1. Focus-request routing in ProjectView: 'tasks'/'task' targets land on
-//     the Tasks tab (notification / needs-attention deep links), 'settings'
-//     on the Settings tab, and 'main' on the Sessions tab.
-//  2. Cmd+, / app-menu Settings routing in App.tsx: a project window opens
-//     PROJECT settings via a focus request; the home window keeps its
-//     historical global-settings behavior.
-//  3. Structure (v11): everything inside a project is ONE row of tabs —
-//     Sessions first, then Tasks / Definition / Insights / Worktrees / Logs,
-//     plus the three utility-cluster tabs. The header gear is still there,
-//     and Wildfire leads the mode cluster in the Sessions tab toolbar.
-//
-// The logic mirrors must be kept in sync with the effects they mirror — any
-// change to those code paths must be reflected here.
+// Locked in here: where a request to show something leads, Cmd+, routing, and
+// which control sits on which surface.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
+import { PROJECT_TABS, asFocusTarget, pageForTarget, tabKeyTarget, tabOf } from '../../../lib/project-nav.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = (rel) => readFile(resolve(here, rel), 'utf8')
 
-// --- Logic mirror: ProjectView focusRequest effect --------------------------
-// Mirrors the useEffect in ProjectView.tsx that consumes app-store focus
-// requests ("Honour tray-driven focus requests ...").
-
-function routeFocusRequest(tab, focusRequest, projectId) {
-  if (!focusRequest || focusRequest.projectId !== projectId) return tab
-  if (focusRequest.target === 'tasks' || focusRequest.target === 'task') return 'tasks'
-  if (focusRequest.target === 'settings') return 'settings'
-  if (focusRequest.target === 'main') return 'sessions'
-  return tab
-}
-
-test('tasks/task deep links land on the Tasks tab', () => {
-  for (const target of ['tasks', 'task']) {
-    assert.equal(
-      routeFocusRequest('definition', { id: 1, projectId: 'p1', target, taskNumber: 42 }, 'p1'),
-      'tasks'
-    )
-  }
+test('a project has four tabs, and every page is in one of them', () => {
+  assert.deepEqual(PROJECT_TABS.map((t) => t.label), ['Work', 'Review', 'Plan', 'Settings'])
+  for (const t of PROJECT_TABS) for (const p of t.pages) assert.equal(tabOf(p.page), t.tab)
 })
 
-test('settings target lands on Settings; main lands on Sessions', () => {
-  assert.equal(routeFocusRequest('tasks', { id: 2, projectId: 'p1', target: 'settings' }, 'p1'), 'settings')
-  assert.equal(routeFocusRequest('worktrees', { id: 3, projectId: 'p1', target: 'main' }, 'p1'), 'sessions')
+test('requests lead to the page they name; a single task to its result', () => {
+  assert.equal(pageForTarget('task'), 'results')
+  assert.equal(pageForTarget('review'), 'results')
+  assert.equal(pageForTarget('tasks'), 'tasks')
+  assert.equal(pageForTarget('new-task'), 'tasks')
+  assert.equal(pageForTarget('settings'), 'general')
+  assert.equal(pageForTarget('main'), 'sessions')
 })
 
-test('requests for another project leave the tab untouched', () => {
-  assert.equal(routeFocusRequest('insights', { id: 4, projectId: 'OTHER', target: 'settings' }, 'p1'), 'insights')
-  assert.equal(routeFocusRequest('insights', null, 'p1'), 'insights')
+test('a target from another window that is not known opens the work', () => {
+  assert.equal(asFocusTarget('review'), 'review')
+  assert.equal(asFocusTarget('nonsense'), 'main')
+  assert.equal(asFocusTarget(undefined), 'main')
+})
+
+test('arrow keys wrap around a tab list; other keys do nothing', () => {
+  assert.equal(tabKeyTarget('ArrowRight', 3, 4), 0)
+  assert.equal(tabKeyTarget('ArrowLeft', 0, 4), 3)
+  assert.equal(tabKeyTarget('End', 0, 4), 3)
+  assert.equal(tabKeyTarget('a', 0, 4), -1)
 })
 
 // --- Logic mirror: App.tsx openSettings ------------------------------------
@@ -86,44 +71,17 @@ test('Cmd+, in the home window keeps opening global settings', () => {
 
 // --- Structural assertions ---------------------------------------------------
 
-test('ProjectView is one row of tabs: Sessions first, then the rest', async () => {
+test('every page has exactly one content mount, and a project opens on its work', async () => {
   const s = await src('../ProjectView.tsx')
-  // The working set at full weight, Sessions leading it.
-  assert.match(s, /PRIMARY_TABS[\s\S]*?'sessions'[\s\S]*?'tasks'[\s\S]*?'definition'[\s\S]*?'insights'[\s\S]*?'worktrees'/)
-  // Past sessions live in the Sessions tab's History — there is no Logs tab.
-  assert.doesNotMatch(s, /'logs'/)
-  assert.doesNotMatch(s, /LogsTab/)
-  // Admin set grouped as the utility cluster.
-  assert.match(s, /UTILITY_TABS[\s\S]*?'secrets'[\s\S]*?'trash'[\s\S]*?'settings'/)
-  // Both groups actually render in the tab bar.
-  assert.match(s, /PRIMARY_TABS\.map/)
-  assert.match(s, /UTILITY_TABS\.map/)
-  // Every surface has exactly one content mount, keyed on the one tab state.
-  for (const tab of ['sessions', 'tasks', 'definition', 'insights', 'worktrees', 'secrets', 'trash', 'settings']) {
-    assert.match(s, new RegExp(`tab === '${tab}' && <`), `content mount for ${tab}`)
+  for (const { page } of PROJECT_TABS.flatMap((t) => t.pages)) {
+    assert.equal(s.split(`page === '${page}'`).length, 2, `content mount for ${page}`)
   }
-  // A project opens on its sessions.
-  assert.match(s, /useState<ProjectTab>\('sessions'\)/)
-  // No second level of tabs and no split layout any more.
-  assert.ok(!s.includes('RightPanel'), 'the chat/branches/logs sub-tab panel is gone')
-  assert.ok(!s.includes('chatFocus'), 'the collapsible reference region is gone')
-  // Worktrees replaced the Branches tab.
-  assert.ok(!s.includes('BranchesTab') && !s.includes("'branches'"), 'the Branches tab is gone')
+  assert.match(s, /useState<ProjectPage>\('sessions'\)/)
 })
 
-test('ProjectView keeps the header Settings gear', async () => {
+test('attaching to a session or selecting waiting work brings the Work tab forward', async () => {
   const s = await src('../ProjectView.tsx')
-  assert.match(s, /openProjectSettings/)
-  assert.match(s, /title="Project settings/)
-  // The gear lives in the header, above the tab strip.
-  const gearIdx = s.indexOf('title="Project settings')
-  const tabsIdx = s.indexOf('role="tablist"')
-  assert.ok(gearIdx > -1 && tabsIdx > -1 && gearIdx < tabsIdx, 'header gear must render before the tab strip')
-})
-
-test('attaching to a session or selecting waiting work brings the Sessions tab forward', async () => {
-  const s = await src('../ProjectView.tsx')
-  assert.match(s, /if \(attachedChanged \|\| targetChanged\) setTab\('sessions'\)/)
+  assert.match(s, /if \(attachedChanged \|\| targetChanged\) setPage\('sessions'\)/)
 })
 
 test('sessions live in the Sessions tab, not in the Tasks tab', async () => {
@@ -139,11 +97,6 @@ test('sessions live in the Sessions tab, not in the Tasks tab', async () => {
   assert.match(modal, /startSession\(projectId, \{\s*prompt: prompt\.trim\(\),\s*agent,\s*workspace,/)
   // …or resumes a stopped session in the worktree it already has.
   assert.match(modal, /resumeSession\(projectId, Number\(existingValue\)\)/)
-})
-
-test('ProjectView focus effect handles the settings target', async () => {
-  const s = await src('../ProjectView.tsx')
-  assert.match(s, /focusRequest\.target === 'settings'/)
 })
 
 test('Wildfire leads the mode cluster in the Sessions tab toolbar, not the ProjectView header', async () => {
@@ -189,11 +142,6 @@ test('live run state renders as the header RunStatusLine, not inside the chat to
     assert.ok(!(await src(file)).includes('<AgentBadge'),
       'the Sessions tab must not duplicate the header AgentBadge')
   }
-})
-
-test('app-store exposes the settings focus target', async () => {
-  const s = await src('../../../stores/app-store.ts')
-  assert.match(s, /FocusRequestTarget = 'main' \| 'tasks' \| 'task' \| 'settings'/)
 })
 
 test('App.tsx wires Cmd+, and the menu IPC to openSettings', async () => {

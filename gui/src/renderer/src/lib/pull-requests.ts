@@ -157,19 +157,6 @@ export function projectHasActivePr(tasks: PrTaskLike[] | undefined, sessionsSupp
   return sessionsSupported && (tasks ?? []).some(hasActivePr)
 }
 
-/**
- * Needs-attention label for a PR: "Checks failing", "Changes requested", or
- * both. Falls back to a generic label if the daemon flagged the PR without
- * either detail being set.
- */
-export function prAttentionLabel(task: PrTaskLike): string {
-  const parts: string[] = []
-  if (task.prChecks === 'failing') parts.push('Checks failing')
-  if (task.prReview === 'changes_requested') parts.push('Changes requested')
-  if (parts.length === 0) return 'PR needs attention'
-  return parts.length === 1 ? parts[0] : `${parts[0]} · ${parts[1].toLowerCase()}`
-}
-
 /** True for a session task that follows up on another task's PR. */
 export function isFollowUp(task: PrTaskLike | undefined): boolean {
   return !!task && (task.followUpOf ?? 0) > 0

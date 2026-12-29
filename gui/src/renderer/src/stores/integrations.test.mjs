@@ -39,7 +39,7 @@ describe('IntegrationsSection (v7.0 Relay)', () => {
     assert.match(src, /Webhook/)
     assert.match(src, /Slack/)
     assert.match(src, /Discord/)
-    assert.match(src, /GitHub Auto-PR/)
+    assert.match(src, /GitHub pull requests/)
   })
 
   test('per-type detail panels exist and export', () => {

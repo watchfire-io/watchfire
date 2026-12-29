@@ -74,6 +74,7 @@ type TaskListKeys struct {
 	Enter       key.Binding
 	Insights    key.Binding // v6.0 Ember per-project insights overlay
 	TrashToggle key.Binding // v6 — flip Tasks tab between active and trash
+	Inbox       key.Binding // v12 what waits for the user
 	Restore     key.Binding // v6 — restore (`u`) in trash mode
 }
 
@@ -138,6 +139,10 @@ var taskListKeys = TaskListKeys{
 	Done: key.NewBinding(
 		key.WithKeys("d"),
 		key.WithHelp("d", "set done"),
+	),
+	Inbox: key.NewBinding(
+		key.WithKeys("v"),
+		key.WithHelp("v", "inbox"),
 	),
 	Delete: key.NewBinding(
 		key.WithKeys("x"),

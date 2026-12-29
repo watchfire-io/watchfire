@@ -8,7 +8,9 @@ func TestResolveSandbox(t *testing.T) {
 		override, project, global string
 		want                      string
 	}{
-		{"all unset", "", "", "", "auto"},
+		{"all unset", "", "", "", "none"},
+		{"project on, global unset", "", "on", "", "auto"},
+		{"project auto, global unset", "", "auto", "", "none"},
 		{"project auto follows global off", "", "auto", "none", "none"},
 		{"project empty follows global off", "", "", "none", "none"},
 		{"project auto follows global on", "", "auto", "auto", "auto"},

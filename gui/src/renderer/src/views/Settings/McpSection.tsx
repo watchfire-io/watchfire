@@ -89,14 +89,9 @@ export function McpSection() {
 
   return (
     <section>
-      <h3 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider mb-1">
-        MCP Server
-      </h3>
       <p className="text-xs text-[var(--wf-text-muted)] mb-4">
-        Watchfire can act as a local MCP server so coding agents — Claude Code, Codex, Gemini CLI,
-        opencode, Copilot CLI — can create and run Watchfire tasks themselves. Connections are{' '}
-        <span className="font-medium text-[var(--wf-text-secondary)]">stdio-only and host-local</span>:
-        nothing is exposed on the network.
+        Lets the coding agents you use elsewhere create and run Watchfire tasks. They talk to it on
+        this computer only; nothing is opened to the network.
       </p>
 
       {error && (
