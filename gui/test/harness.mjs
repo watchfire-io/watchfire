@@ -268,7 +268,15 @@ async function connect(wsUrl) {
         const b = e.getBoundingClientRect()
         return [b.x + b.width / 2, b.y + b.height / 2]
       })()`
-      const [x, y] = await until(`a control “${text}”`, () => page.eval(find)).catch(async (err) => {
+      // Where it is once it stays there: what loads around it can move it.
+      let last = ''
+      const settled = async () => {
+        const at = await page.eval(find)
+        const same = at !== null && String(at) === last
+        last = String(at)
+        return same ? at : null
+      }
+      const [x, y] = await until(`a control “${text}”`, settled).catch(async (err) => {
         throw new Error(`${err.message}; the page shows:\n${await page.eval('document.body.innerText.slice(0, 1500)')}`)
       })
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {

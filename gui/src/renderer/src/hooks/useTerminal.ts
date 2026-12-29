@@ -82,9 +82,9 @@ export function useTerminal({ sessionId, containerRef, visible }: UseTerminalOpt
       const s = useTerminalStore.getState()
       s.unregisterOutputCallback(sessionId)
       s.unregisterExitCallback(sessionId)
-      // Not at once: open() has set a timer that needs the renderer, and it
-      // may not have fired yet. This one fires after it.
-      setTimeout(() => term.dispose())
+      // Not at once: open() sets a timer and reset() asks for a frame, and
+      // both need the renderer. This comes after either.
+      requestAnimationFrame(() => setTimeout(() => term.dispose()))
       termRef.current = null
       fitRef.current = null
     }

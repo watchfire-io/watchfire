@@ -11,7 +11,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "proto:gen": "buf generate",
-    "test:render": "node --test --test-timeout=180000 test/render.test.mjs",
+    "test:render": "node --test --test-force-exit --test-timeout=180000 test/render.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "test": "node --test $(find src -type f -name '*.test.mjs' | sort)",
