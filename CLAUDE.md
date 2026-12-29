@@ -91,6 +91,18 @@ See `architecture.md` → "Verified Merge (v12)".
 - **Tests must not use the real HOME**: a developer's daemon may be running.
   Use `make test`, or set `HOME` to a temp dir.
 
+## Agent state and live changes (v12)
+
+See `architecture.md` → "Agent State (v12)" and "Live Changes (v12)".
+
+- **The task file is the agent's from its launch on.** Write what the daemon
+  records about a start before launching, never after.
+- **Streams in the app go through `getTransport()`**, which gives each its own
+  host name. A stream on the shared one can freeze every window.
+- **Views read with `useFresh`**, not with a timer of their own.
+- **A sandbox that was asked for and cannot be set up stops the launch.**
+- Rendered GUI tests: `npm run test:render` in `gui/`.
+
 ## Telegram Bridge (v10.0 Torch)
 
 The daemon can be supervised from Telegram: a long-polling bridge

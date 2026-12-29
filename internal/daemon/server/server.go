@@ -40,6 +40,7 @@ import (
 
 // Server is the daemon's gRPC server with gRPC-Web support.
 type Server struct {
+	changes        *changeHub // tells clients what changed (v12)
 	grpcServer     *grpc.Server
 	grpcWebWrapper *grpcweb.WrappedGrpcServer
 	httpServer     *http.Server
@@ -92,7 +93,8 @@ func New(port int) (*Server, error) {
 		_ = listener.Close()
 		return nil, fmt.Errorf("failed to create access token: %w", err)
 	}
-	grpcServer := grpc.NewServer(authServerOptions(token)...)
+	changes := newChangeHub()
+	grpcServer := grpc.NewServer(authServerOptions(token, changes)...)
 
 	// Initialize analytics
 	if installID, loadErr := config.LoadInstallationID(); loadErr == nil {
@@ -119,6 +121,7 @@ func New(port int) (*Server, error) {
 	// gRPC subscription (added in 0049's NotificationService.Subscribe RPC).
 	notifyBus := notify.NewBus()
 	agentMgr.SetNotifyBus(notifyBus)
+	agentMgr.SetOnStateChange(func(projectID string) { changes.publish(projectID, topicSessions) })
 
 	// Create and start file watcher
 	w, err := watcher.New()
@@ -285,6 +288,7 @@ func New(port int) (*Server, error) {
 		agentManager:   agentMgr,
 		watcher:        w,
 		notifyBus:      notifyBus,
+		changes:        changes,
 		digestRunner:   newDigestRunner(notifyBus),
 	}
 
@@ -306,7 +310,7 @@ func New(port int) (*Server, error) {
 	// Register services with generated proto descriptors
 	pb.RegisterProjectServiceServer(grpcServer, &projectService{manager: projectMgr, agentMgr: agentMgr})
 	pb.RegisterTaskServiceServer(grpcServer, &taskService{manager: taskMgr})
-	pb.RegisterDaemonServiceServer(grpcServer, &daemonService{server: srv})
+	pb.RegisterDaemonServiceServer(grpcServer, &daemonService{server: srv, changes: changes})
 	pb.RegisterAgentServiceServer(grpcServer, &agentService{manager: agentMgr, watcher: w})
 	srv.sessions = &sessionService{manager: agentMgr, tasks: taskMgr, watcher: w, bus: notifyBus}
 	pb.RegisterSessionServiceServer(grpcServer, srv.sessions)
@@ -797,6 +801,7 @@ func (s *Server) processWatcherEvents() {
 		switch event.Type {
 		case watcher.EventProjectChanged:
 			config.ProjectLogf(event.ProjectID, "[project-watch] Project changed (path: %s)", event.Path)
+			s.changes.publish(event.ProjectID, topicProject)
 		case watcher.EventTaskChanged, watcher.EventTaskCreated, watcher.EventTaskDeleted:
 			// Handle both: atomic writes (write tmp → rename) produce Create events
 			// even for existing files, so we can't rely on the distinction.
@@ -811,6 +816,7 @@ func (s *Server) processWatcherEvents() {
 			// v6.0 Ember rollup cache cascade — any task-shape change
 			// drops the per-project + global insights caches.
 			insights.InvalidateProjectCache(event.ProjectID)
+			s.changes.publish(event.ProjectID, topicTasks)
 		case watcher.EventRefinePhaseEnded:
 			s.handlePhaseEnded(event, agent.WildfirePhaseRefine)
 		case watcher.EventGeneratePhaseEnded:

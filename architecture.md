@@ -141,7 +141,7 @@ The `Backend` interface methods:
 | **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on |
 | **Backend selection** | `auto`: platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
 | **macOS backend** | `sandbox-exec -f <profile>` (Seatbelt) |
-| **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed |
+| **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed. If Landlock is there but its rules cannot be set, the agent is not started (v12). Landlock can only allow, so the folders that lead to a denied path are allowed entry by entry: something created directly in the home folder after the agent started is not readable to it |
 | **Profile storage** | Generated at runtime from `SandboxPolicy` struct |
 | **Agent permissions** | Agent runs in "yolo mode" — full permissions within sandbox |
 | **Claude Code flag** | `--dangerously-skip-permissions` |
@@ -476,6 +476,47 @@ The answer also has `recent` (dealt with in the last 7 days, at most 20) and `pr
 | Run the app | `StartApp` runs the project's `run_command` in the task's worktree, or in the project folder when the work is merged there, with a free port in `PORT` (`agent/app.go`). The address is read from its output. Stopped by `StopApp`, by any action that changes the work, and with the daemon |
 | Merge, merge anyway, discard, other finish actions | `SessionService.FinishSession` |
 
+### Agent State (v12)
+
+What an agent is doing is taken from the agent where it says so, and read from its screen otherwise.
+
+| Backend | Source |
+|---------|--------|
+| Claude Code | Hooks passed with `--settings` at launch, next to the user's own. Each appends one line to `~/.watchfire/agent-events/<uuid>/events.jsonl`, which the daemon follows and removes afterwards. Not on Windows |
+| Codex | The session's own rollout file. Codex hooks are not used: the user would have to trust them |
+| Others | The screen |
+
+A backend takes part by implementing `backend.StateReporter` (`backend/state.go`): where the file is, and how a line reads as a `StateEvent`. `agent/state.go` turns events into `Process` state:
+
+- **`activity`** on `AgentStatus` and `Session`: `working`, `waiting` (its turn is over) or empty (not known). Clients show "Working" and "Your turn".
+- **Issues**: a question, a permission request, a usage limit or a missing login. While an agent reports that it works, text on its screen that merely looks like a limit or a login prompt is ignored.
+- **The transcript's path**, for history, tokens and resuming. Codex conversations can be resumed; the stored rollout is put into the new session's `CODEX_HOME`.
+
+**Folder trust.** Claude Code and Codex ask before the first session in a folder whether it can be trusted, and Claude Code preselects no. Watchfire does not answer for the user: the session waits as "needs you" (`agent/trustquestion.go`). Older dialogs, which preselect yes, are still accepted.
+
+**Agents that stop halfway** (`agent/stall.go`). An automated agent whose turn ended without marking its task done is reminded after 2 minutes, twice at most. Then the task is marked failed and waits for the user with its branch — also in a project without checks, since nobody said that this work is finished — and the run goes on. Nothing happens for 10 minutes after a person typed, or while the agent's own background work runs. Without a task to give up, the session is marked as waiting instead.
+
+**The task file belongs to the agent from its launch on.** The daemon records the start before launching; written afterwards, it would undo the "done" of a quick agent.
+
+### Live Changes (v12)
+
+`DaemonService.SubscribeChanges` streams `{project_id, topics}` with the topics `tasks`, `sessions` and `project`. It says what to read again, not what changed. `server/changes.go` collects changes for 150 ms and never drops one for a slow reader. They come from the file watcher, from agent state, and from every call that changes something (the auth interceptor sees them all).
+
+In the app the main process follows the stream and passes it on to every window. Views use `useFresh` (`lib/live.ts`): they read when something they show changed, once a minute regardless, and at the old intervals when nobody reports changes (an older daemon, a lost connection).
+
+**Connections.** A browser opens at most six connections to one host name, for all windows together, and a stream holds one. `lib/grpc-client.ts` therefore gives each stream a name of its own, `s<n>.localhost`, which the daemon accepts as a host but not as an origin.
+
+### Automated Tests
+
+| What | Where | Runs in |
+|------|-------|---------|
+| Daemon with a scripted agent, restarts and crashes included | `internal/daemon/server/*_e2e_test.go` | `make test`, on macOS and Linux |
+| Both Linux sandboxes, with real commands | `internal/daemon/agent/sandbox_linux_test.go` | `make test` on Linux. `WATCHFIRE_REQUIRE_SANDBOX=landlock,bwrap` makes a missing one a failure |
+| Webhooks of the three Git hosts and the Slack OAuth flow, set up over the authenticated API | `internal/daemon/server/inbound_git_e2e_test.go` | `make test` |
+| The app's interface in headless Chrome against a real daemon | `gui/test/` | `npm run test:render` in `gui/`. Needs Chrome and Go |
+
+All of them use a throwaway `HOME` and never start a coding agent.
+
 ### Crash Recovery
 
 | Scenario | Behavior |
@@ -513,7 +554,7 @@ Capture is best-effort and backward compatible: metrics files written before v8 
 **Sessions and tokens (v11).** The headline of every insights surface is *sessions run*, *lines changed* and *tokens spent*; tasks done is a planning figure and sits in the second row. `internal/daemon/insights/sessions.go` layers this onto the task rollup:
 
 - A **session** is one agent run. Every run (chat, hand-started session, task run, wildfire phase, generate mode) leaves one session log under `~/.watchfire/logs/<project_id>/`, so the logs are the count. A session is windowed and bucketed by its end time; `chat` and `session` modes are *interactive*, the rest *automated*.
-- **Tokens** come from the session's JSONL transcript (`metrics.TranscriptUsage`): input, output, cache reads and cache writes, counted once per model response (a transcript repeats a response's usage on each of its lines). The result is stored next to the log as `<logID>.usage.json` — written when the session ends, or lazily the first time a rollup sees an older log — so a rollup never re-parses a transcript. Only Claude Code transcripts carry usage, and a session with no user message has no transcript; `sessions_with_tokens` lets a surface say "tokens from N of M sessions".
+- **Tokens** come from the session's JSONL transcript (`metrics.TranscriptUsage`): input, output, cache reads and cache writes, counted once per model response (a transcript repeats a response's usage on each of its lines). The result is stored next to the log as `<logID>.usage.json` — written when the session ends, or lazily the first time a rollup sees an older log — so a rollup never re-parses a transcript. Claude Code and, since v12, Codex transcripts carry usage, and a session with no user message has no transcript; `sessions_with_tokens` lets a surface say "tokens from N of M sessions".
 - `SessionTotals` (sessions total / interactive, session duration, the four token figures, sessions with tokens) is embedded in `ProjectInsights` and `GlobalInsights`. Day buckets gain `sessions` and `tokens`; agent rows gain `sessions` and the cache figures (their `total_tokens_in` / `total_tokens_out` are now filled); top-project rows gain `sessions` and `tokens`, are ranked by sessions, and include projects that ran sessions without completing a task.
 - Lines changed still come from the per-task code metrics, so a main-checkout session's edits are not measured.
 - The rollup cache is dropped when a session log is written, as well as on task and metrics changes. Cache files carry a schema number (3) so entries from an older daemon are recomputed.

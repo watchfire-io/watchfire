@@ -138,9 +138,20 @@ func (c *Codex) BuildCommand(opts CommandOpts) (Command, error) {
 		return Command{}, err
 	}
 
-	args := []string{"--dangerously-bypass-approvals-and-sandbox"}
+	args := []string{
+		"--dangerously-bypass-approvals-and-sandbox",
+		// Codex shares a background server between its windows, one per
+		// CODEX_HOME. Every session has its own, so each would leave a server
+		// behind; and the macOS sandbox stops Codex from starting it, which
+		// ends the session. Given as a setting because versions without the
+		// feature ignore it, where they would refuse the --no-daemon flag.
+		"-c", "features.daemon_auto_start=false",
+	}
 	if len(opts.ExtraArgs) > 0 {
 		args = append(args, opts.ExtraArgs...)
+	}
+	if opts.ResumeSessionID != "" {
+		args = append(args, "resume", opts.ResumeSessionID)
 	}
 	if opts.InitialPrompt != "" {
 		args = append(args, opts.InitialPrompt)
@@ -247,27 +258,20 @@ func (c *Codex) LocateTranscript(workDir string, started time.Time, sessionHint 
 		return "", err
 	}
 
-	matches, err := filepath.Glob(filepath.Join(sessionHome, "sessions", "**", "rollout-*.jsonl"))
-	if err != nil {
-		return "", err
-	}
-	// Go's filepath.Glob doesn't expand ** as recursive; walk manually.
-	if len(matches) == 0 {
-		matches = nil
-		_ = filepath.Walk(filepath.Join(sessionHome, "sessions"), func(path string, info os.FileInfo, werr error) error {
-			if werr != nil {
-				return nil
-			}
-			if info.IsDir() {
-				return nil
-			}
-			base := filepath.Base(path)
-			if strings.HasPrefix(base, "rollout-") && strings.HasSuffix(base, ".jsonl") {
-				matches = append(matches, path)
-			}
+	var matches []string
+	_ = filepath.Walk(filepath.Join(sessionHome, "sessions"), func(path string, info os.FileInfo, werr error) error {
+		if werr != nil {
 			return nil
-		})
-	}
+		}
+		if info.IsDir() {
+			return nil
+		}
+		base := filepath.Base(path)
+		if strings.HasPrefix(base, "rollout-") && strings.HasSuffix(base, ".jsonl") && !codexHelperRollout(path) {
+			matches = append(matches, path)
+		}
+		return nil
+	})
 
 	if len(matches) == 0 {
 		return "", fmt.Errorf("no codex rollout found under %s", sessionHome)
@@ -329,13 +333,31 @@ func (c *Codex) FormatTranscript(jsonlPath string) (string, error) {
 
 	var sb strings.Builder
 	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), 64*1024*1024)
 
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var evt codexEvent
 		if err := json.Unmarshal(line, &evt); err != nil {
 			continue
+		}
+		if evt.Type == "response_item" {
+			// Current rollouts wrap every item; the payload names its kind.
+			var item struct {
+				Type string `json:"type"`
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(evt.Payload, &item) != nil || item.Role == "developer" {
+				continue
+			}
+			switch item.Type {
+			case "message":
+				evt.Type = "message"
+			case "function_call", "custom_tool_call":
+				evt.Type = "tool_use"
+			case "local_shell_call":
+				evt.Type, evt.Name = "tool_use", "shell"
+			}
 		}
 		switch evt.Type {
 		case "item.message", "message":
@@ -388,7 +410,7 @@ func formatCodexMessage(sb *strings.Builder, line []byte, evt codexEvent) {
 		text = evt.Text
 	}
 
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" || (role == "user" && codexInjectedText(text)) {
 		return
 	}
 

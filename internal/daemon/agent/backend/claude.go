@@ -73,6 +73,8 @@ func (c *Claude) BuildCommand(opts CommandOpts) (Command, error) {
 		"--append-system-prompt", opts.SystemPrompt,
 		"--dangerously-skip-permissions",
 	}
+	stateArgs, env := claudeStateArgs(opts.EventsFile)
+	args = append(args, stateArgs...)
 	if opts.ResumeSessionID != "" {
 		args = append(args, "--resume", opts.ResumeSessionID)
 	}
@@ -82,7 +84,7 @@ func (c *Claude) BuildCommand(opts CommandOpts) (Command, error) {
 	if len(opts.ExtraArgs) > 0 {
 		args = append(args, opts.ExtraArgs...)
 	}
-	return Command{Args: args, PasteInitialPrompt: false}, nil
+	return Command{Args: args, Env: env, PasteInitialPrompt: false}, nil
 }
 
 // SandboxExtras returns the Claude-specific paths the sandbox policy must allow.

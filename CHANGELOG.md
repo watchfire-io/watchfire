@@ -20,6 +20,9 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 - **Check results.** Each task keeps the outcome of its last checks: `watchfire checks result <n>`, the task in the app, and MCP `get_task`.
 - **Runs resume after a restart or crash.** The next daemon merges work that was finished but not merged, stops agents left behind, and continues Run All, wildfire and single tasks where they were. "Quit Watchfire" in the tray is still a full stop.
 - **Runs continue after a usage limit.** An automated run restarts its task by itself once the limit resets.
+- **You see whose turn it is.** Sessions say "Working" or "Your turn" in the app, the terminal interface and the CLI. Claude Code and Codex now report this themselves instead of Watchfire guessing from their screen, which also ends false alarms about usage limits and logins.
+- **Agents that stop halfway are reminded.** When an agent in an automated run ends its turn without finishing the task, Watchfire asks it to go on, twice at most. After that the task waits for you, its work is kept but not merged, and the run continues with the next one.
+- **Codex conversations can be resumed**, have a readable history, and count in the token figures.
 - **`scripts/try.sh`.** Tries a checkout in a throwaway home folder with a demo project and a pretend agent, without touching the Watchfire you use.
 
 - **Drop images on a terminal.** Drag a picture or any file onto an agent's terminal in the app, or paste a copied image into it, and the agent gets it as in its own terminal. It works for sandboxed agents too, which cannot read your Desktop. In the terminal interface, pastes now reach the agent as pastes, so dropped images work there as well.
@@ -31,6 +34,9 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 - **Settings are regrouped.** Six pages instead of nine in the app's Settings, and a project's settings are split into General, Checks and Finished work.
 - **A project in the app has four tabs: Work, Review, Plan and Settings.** They replace eight. Definition is in Plan, Insights in Review, and Secrets, Worktrees and Trash in Settings. Insights over all projects have their own page.
 - **The app can be used from the keyboard and with a screen reader** in more places: dialogs keep and return the focus, tabs and buttons have names, and the focused element is visible.
+- **The app updates at once** when something changes, also from the command line or an agent, instead of asking the daemon every few seconds.
+- **You decide whether to trust a folder.** When Claude Code or Codex asks this about a new folder, the session waits for your answer.
+- **GitLab and Bitbucket webhooks can be set up in the app.** Until now only the terminal interface could.
 - **The daemon is private to your machine.** It accepted unauthenticated calls on every network interface and from any web page. It now listens on `127.0.0.1` only, requires a token that is new at every start, and refuses other web origins.
 - **A failed merge or check no longer ends a run in a project with checks.** The task waits for you and tasks that depend on it are held back.
 - **Work from a hand-started session is checked and merged when its agent exits by itself**, in a project with checks and no finish action of its own. A session you stop still waits for you.
@@ -41,6 +47,12 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 
 ### Fixed
 
+- **The Linux sandbox now works for agents with a settings file in the home folder, such as Claude Code.** Landlock refused such a file, and the agent was started without any sandbox. It also did not keep agents from reading `~/.ssh` and other credentials. If Landlock's rules cannot be set, the agent now does not start. Bubblewrap no longer leaves folders named `~/.npmrc` or `~/.netrc` behind.
+- **The app no longer freezes with several terminals open.** Three project windows could be enough.
+- **Saving the inbound settings in the app no longer erases the Git host and the Slack and Discord app details**, and the GitHub address it copies is the right one.
+- **Webhooks recognize branches with names other than `watchfire/<number>`.**
+- **Codex starts in the macOS sandbox**, and sessions no longer leave a Codex server running.
+- **An agent that finishes within moments of starting is no longer overlooked.**
 - **Agents started over MCP or Telegram follow the sandbox setting.** They were always sandboxed, whatever you had chosen.
 - **The terminal interface no longer repeats an agent's last output** over and over while its finished work is being merged or checked.
 - **Reopening a finished task clears its old outcome**, so the new work is merged too.

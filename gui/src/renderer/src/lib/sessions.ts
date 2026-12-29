@@ -25,6 +25,8 @@ export interface SessionLike {
   interactive?: boolean
   branch?: string
   worktreePath?: string
+  /** 'working' | 'waiting' | '' when the agent does not say. */
+  activity?: string
 }
 
 export const SESSION_KIND_HAND_STARTED = 'session'
@@ -203,12 +205,17 @@ export function sessionRowKey(s: SessionLike): string {
   return `p:${s.projectId}`
 }
 
-export function sessionStateLabel(state: string): string {
+/** The state worth a word in a row; an ordinary running session has none. */
+export function notableState(s: SessionLike): string {
+  return s.state === 'needs_input' || s.activity === 'waiting' ? sessionStateLabel(s.state, s.activity) : ''
+}
+
+export function sessionStateLabel(state: string, activity = ''): string {
   switch (state) {
     case 'needs_input':
       return 'Needs you'
     case 'running':
-      return 'Running'
+      return activity === 'waiting' ? 'Your turn' : activity === 'working' ? 'Working' : 'Running'
     case 'ready_to_finish':
       return 'Ready to finish'
     default:
@@ -351,6 +358,7 @@ export function sessionListsEqual(
       x.mode !== y.mode ||
       x.kind !== y.kind ||
       x.state !== y.state ||
+      (x.activity ?? '') !== (y.activity ?? '') ||
       x.slot !== y.slot ||
       x.agent !== y.agent ||
       x.finishAction !== y.finishAction ||

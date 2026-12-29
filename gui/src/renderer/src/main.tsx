@@ -61,6 +61,8 @@ window.addEventListener('unhandledrejection', onRejection)
       ])
     const { ignoreStrayFiles } = await import('./lib/terminal-files')
     ignoreStrayFiles()
+    const { connectLive } = await import('./lib/live')
+    connectLive()
     await import('./global.css')
     await import('@xterm/xterm/css/xterm.css')
 

@@ -96,6 +96,9 @@ type CommandOpts struct {
 	// ResumeSessionID continues an earlier conversation instead of starting
 	// a new one. Only backends that implement Resumer honor it.
 	ResumeSessionID string
+	// EventsFile is where the agent should report what it is doing; "" asks
+	// for no reports. Only some StateReporter backends need one.
+	EventsFile string
 }
 
 // Resumer is implemented by backends that can continue an earlier

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { useFresh } from '../../hooks/useFresh'
 import type { Project } from '../../generated/watchfire_pb'
 import { getProjectClient } from '../../lib/grpc-client'
 import { useToast } from '../../components/ui/Toast'
@@ -20,9 +21,9 @@ export function SecretsTab({ projectId, project }: Props) {
     setSaved(true)
   }, [project.secretsInstructions, projectId])
 
-  // Poll for external changes every 3s
-  useEffect(() => {
-    const interval = setInterval(async () => {
+  // Follow changes made elsewhere, by an agent for instance.
+  useFresh(
+    async () => {
       if (dirtyRef.current) return
       try {
         const client = getProjectClient()
@@ -35,9 +36,9 @@ export function SecretsTab({ projectId, project }: Props) {
       } catch {
         // ignore polling errors
       }
-    }, 3000)
-    return () => clearInterval(interval)
-  }, [projectId])
+    },
+    { topics: ['project'], projectId, every: 3000 }
+  )
 
   const save = useCallback(async (text: string) => {
     try {

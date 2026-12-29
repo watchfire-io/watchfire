@@ -443,6 +443,8 @@ func buildAgentStatus(running *agent.RunningAgent) *pb.AgentStatus {
 	if issue := running.Process.GetIssue(); issue != nil {
 		status.Issue = issueToProto(issue)
 	}
+	activity, _ := running.Process.Activity()
+	status.Activity = string(activity)
 
 	return status
 }

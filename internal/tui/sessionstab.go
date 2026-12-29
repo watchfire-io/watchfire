@@ -207,13 +207,13 @@ func conversationTitle(c *conversation) string {
 }
 
 // conversationCanResume reports whether the daemon can pick the
-// conversation back up: only Claude Code sessions that kept a transcript.
+// conversation back up: only Claude Code and Codex sessions that kept a transcript.
 func conversationCanResume(c *conversation) bool {
 	if c == nil {
 		return false
 	}
 	shown := c.Shown()
-	return shown.HasTranscript && (shown.Agent == "" || shown.Agent == "claude-code")
+	return shown.HasTranscript && (shown.Agent == "" || shown.Agent == "claude-code" || shown.Agent == "codex")
 }
 
 func formatSpan(d time.Duration) string {

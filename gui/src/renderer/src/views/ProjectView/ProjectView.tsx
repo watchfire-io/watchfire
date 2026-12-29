@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useFresh } from '../../hooks/useFresh'
 import { Circle, GitBranch, Globe } from 'lucide-react'
 import type { Task } from '../../generated/watchfire_pb'
 import { useAppStore } from '../../stores/app-store'
@@ -120,12 +121,11 @@ export function ProjectView() {
     if (attachedChanged || targetChanged) setPage('sessions')
   }, [projectId, attachedId, finishTarget])
 
-  useEffect(() => {
-    if (!projectId || !sessionsSupported) return
-    void fetchSessions(projectId)
-    const interval = setInterval(() => void fetchSessions(projectId), 2000)
-    return () => clearInterval(interval)
-  }, [projectId, sessionsSupported, fetchSessions])
+  useFresh(
+    () => projectId && fetchSessions(projectId),
+    { topics: ['sessions', 'tasks'], projectId: projectId ?? undefined, every: 2000 },
+    !!projectId && sessionsSupported
+  )
 
   // v11 — dashboard Sessions click-through: attach the terminal to the
   // requested session, or select the waiting work so its finish bar shows.
@@ -150,27 +150,22 @@ export function ProjectView() {
     if (projectId) fetchTasks(projectId, true)
   }, [projectId])
 
-  // Poll tasks regularly (every 3s when agent running, every 5s otherwise)
-  useEffect(() => {
-    if (!projectId) return
-    const interval = setInterval(() => fetchTasks(projectId), isAgentRunning ? 3000 : 5000)
-    return () => clearInterval(interval)
-  }, [projectId, isAgentRunning])
-
-  // Poll agent status every 5s to detect external changes
-  useEffect(() => {
-    if (!projectId) return
-    const interval = setInterval(() => fetchAgentStatus(projectId), 5000)
-    return () => clearInterval(interval)
-  }, [projectId])
-
-  // Fetch git info on mount and poll every 10s
-  useEffect(() => {
-    if (!projectId) return
-    fetchGitInfo(projectId)
-    const interval = setInterval(() => fetchGitInfo(projectId), 10000)
-    return () => clearInterval(interval)
-  }, [projectId])
+  useFresh(
+    () => projectId && fetchTasks(projectId),
+    { topics: ['tasks', 'sessions'], projectId: projectId ?? undefined, every: isAgentRunning ? 3000 : 5000 },
+    !!projectId
+  )
+  useFresh(
+    () => projectId && fetchAgentStatus(projectId),
+    { topics: ['sessions'], projectId: projectId ?? undefined, every: 5000 },
+    !!projectId
+  )
+  // The user's own edits and commits are not reported.
+  useFresh(
+    () => projectId && fetchGitInfo(projectId),
+    { topics: ['tasks', 'sessions'], projectId: projectId ?? undefined, every: 10_000, everyLive: 15_000 },
+    !!projectId
+  )
 
   // Cmd+` / Ctrl+` to toggle terminal panel.
   // Sessions persist across panel collapse — we only flip visibility, never destroy.

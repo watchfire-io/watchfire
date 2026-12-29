@@ -96,6 +96,9 @@ type Process struct {
 	// Claude Code approval/question dialog detection (guarded by issueMu;
 	// see inputdialog.go). Fed from the screen snapshot, not the line stream.
 	inputDialog inputDialogState
+
+	// What the agent reports about itself (guarded by issueMu; see state.go).
+	state processState
 }
 
 // NewProcess creates and starts a new agent process with PTY and vt10x terminal emulation.
@@ -256,6 +259,14 @@ func (p *Process) renderScreenANSI(rows, cols int) string {
 
 // SendInput writes data to the PTY (user input).
 func (p *Process) SendInput(data []byte) error {
+	p.issueMu.Lock()
+	p.noteInputLocked(data)
+	p.issueMu.Unlock()
+	return p.write(data)
+}
+
+// write sends data that no user typed.
+func (p *Process) write(data []byte) error {
 	_, err := p.ptyFile.Write(data)
 	return err
 }
@@ -632,6 +643,12 @@ func (p *Process) detectIssues(data []byte) {
 
 		p.scanTrustDialogLocked(cleanLine)
 
+		// An agent that reports being at work is not stopped by a limit or a
+		// login: the line is something it reads or writes. A turn that ends
+		// that way is reported too.
+		if p.state.activity == ActivityWorking || p.state.reported {
+			continue
+		}
 		if issue := DetectIssue(cleanLine); issue != nil {
 			p.cleanLineCount = 0
 			p.setIssueLocked(issue)
@@ -643,7 +660,7 @@ func (p *Process) detectIssues(data []byte) {
 	// the agent has resumed working — clear the issue banner. input_required
 	// is owned by the screen scanner (inputdialog.go): a parked dialog keeps
 	// redrawing, which would otherwise count as "clean" output.
-	if hasNonEmpty && p.issue != nil && p.issue.Type != AgentIssueInputRequired {
+	if hasNonEmpty && p.issue != nil && !p.state.reported && p.issue.Type != AgentIssueInputRequired {
 		p.cleanLineCount++
 		if p.cleanLineCount >= issueAutoClearThreshold {
 			p.logf("Issue auto-cleared after %d clean line batches", p.cleanLineCount)
@@ -657,6 +674,8 @@ func (p *Process) detectIssues(data []byte) {
 func (p *Process) clearIssueLocked() {
 	p.cleanLineCount = 0
 	p.issue = nil
+	p.state.reported = false
+	p.stateChangedLocked()
 	for _, ch := range p.issueSubs {
 		select {
 		case ch <- nil:
@@ -676,6 +695,8 @@ func stripANSI(s string) string {
 // Must be called while holding issueMu.
 func (p *Process) setIssueLocked(issue *AgentIssue) {
 	p.issue = issue
+	p.state.reported = false
+	p.stateChangedLocked()
 	p.logf("Issue detected: type=%s message=%q", issue.Type, issue.Message)
 
 	// Broadcast to subscribers (non-blocking)

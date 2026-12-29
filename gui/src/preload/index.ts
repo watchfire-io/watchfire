@@ -46,6 +46,13 @@ const api = {
     return () => ipcRenderer.removeListener('daemon-ready', listener)
   },
 
+  // v12 — what the daemon reports as changed (see main/live-changes.ts).
+  onDaemonChange: (callback: (change: { live: boolean; projectId: string; topics: string[] }) => void): void => {
+    ipcRenderer.on('daemon-change', (_event, change) => callback(change))
+  },
+
+  isDaemonLive: (): Promise<boolean> => ipcRenderer.invoke('daemon-live'),
+
   // CLI installation
   installCLI: (): Promise<boolean> =>
     ipcRenderer.invoke('install-cli'),

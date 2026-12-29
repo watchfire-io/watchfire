@@ -506,10 +506,13 @@ func (s *inputDialogState) settleFor() time.Duration {
 // issue itself is raised or cleared by settleInputDialog once the screen
 // has been stable for inputDialogSettle.
 func (p *Process) scanInputDialog(lines []string) {
-	if p.backendName != backend.ClaudeBackendName {
+	frame := detectTrustQuestion(p.backendName, lines)
+	if frame == nil && p.backendName == backend.ClaudeBackendName {
+		frame = detectInputDialog(lines)
+	}
+	if frame == nil && p.backendName != backend.ClaudeBackendName && p.backendName != backend.CodexBackendName {
 		return
 	}
-	frame := detectInputDialog(lines)
 	sig := frame.signature()
 
 	p.issueMu.Lock()
@@ -554,6 +557,12 @@ func (p *Process) settleInputDialog() {
 // issue to match the settled frame. Must be called with issueMu held.
 func (p *Process) applyInputDialogLocked() {
 	st := &p.inputDialog
+	if p.issue != nil && p.state.reported && (st.frame == nil || p.issue.Type != AgentIssueInputRequired) {
+		// The agent said this itself: a limit is not a dialog just because
+		// a menu shows with it, and a question is not over because the
+		// screen reader does not know its looks.
+		return
+	}
 	current := p.issue != nil && p.issue.Type == AgentIssueInputRequired
 	if st.frame == nil {
 		if current {

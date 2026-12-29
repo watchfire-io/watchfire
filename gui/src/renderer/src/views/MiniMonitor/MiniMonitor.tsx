@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react'
+import { useFresh } from '../../hooks/useFresh'
 import { AlertTriangle, LayoutDashboard } from 'lucide-react'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useTasksStore } from '../../stores/tasks-store'
@@ -43,23 +44,10 @@ export function MiniMonitor() {
   const allSessions = useSessionsStore((s) => s.all)
   const fetchAllSessions = useSessionsStore((s) => s.fetchAll)
 
-  // Keep project + agent status live. The home window only refetches on
-  // (re)connect, so the monitor owns its own light poll while it's open.
-  useEffect(() => {
-    fetchProjects()
-    const interval = setInterval(() => {
-      void fetchAllAgentStatuses()
-    }, 4000)
-    return () => clearInterval(interval)
-  }, [fetchProjects, fetchAllAgentStatuses])
+  useFresh(fetchProjects, { topics: ['project'], every: 60_000 })
+  useFresh(fetchAllAgentStatuses, { topics: ['sessions'], every: 4000 })
 
-  // Sessions ride the same 4 s cadence as the agent-status poll above.
-  useEffect(() => {
-    if (!sessionsSupported) return
-    void fetchAllSessions()
-    const interval = setInterval(() => void fetchAllSessions(), 4000)
-    return () => clearInterval(interval)
-  }, [sessionsSupported, fetchAllSessions])
+  useFresh(fetchAllSessions, { topics: ['sessions', 'tasks'], every: 4000 }, sessionsSupported)
 
   const attentionByProject = useMemo(() => {
     const map = new Map<string, number>()

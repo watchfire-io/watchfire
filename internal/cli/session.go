@@ -371,7 +371,7 @@ func formatSessionRows(sessions []*pb.Session, showProject bool) []string {
 		if len(notes) > 0 {
 			title += "  (" + strings.Join(notes, "; ") + ")"
 		}
-		row := fmt.Sprintf("%-4s  %-15s  %-6s  %-12s  %s", slot, sessionStateLabel(s.State), taskCol, dashIfEmpty(s.Agent), title)
+		row := fmt.Sprintf("%-4s  %-15s  %-6s  %-12s  %s", slot, sessionStateLabel(s), taskCol, dashIfEmpty(s.Agent), title)
 		if showProject {
 			row = fmt.Sprintf("%-18s  %s", truncateRunes(s.ProjectName, 18), row)
 		}
@@ -380,16 +380,22 @@ func formatSessionRows(sessions []*pb.Session, showProject bool) []string {
 	return rows
 }
 
-func sessionStateLabel(state string) string {
-	switch state {
+func sessionStateLabel(s *pb.Session) string {
+	switch s.State {
 	case "running":
+		switch s.Activity {
+		case "waiting":
+			return "your turn"
+		case "working":
+			return "working"
+		}
 		return "running"
 	case "needs_input":
 		return "needs you"
 	case "ready_to_finish":
 		return "ready to finish"
 	}
-	return state
+	return s.State
 }
 
 func dashIfEmpty(s string) string {

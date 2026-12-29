@@ -42,13 +42,17 @@ func newAccessToken() (string, error) {
 
 // authServerOptions enforces the token on every method of every service,
 // including ones added later.
-func authServerOptions(token string) []grpc.ServerOption {
+func authServerOptions(token string, changes *changeHub) []grpc.ServerOption {
 	return []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 			if err := checkToken(ctx, token); err != nil {
 				return nil, err
 			}
-			return handler(ctx, req)
+			out, err := handler(ctx, req)
+			if err == nil {
+				changes.publishCall(info.FullMethod)
+			}
+			return out, err
 		}),
 		grpc.ChainStreamInterceptor(func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 			if err := checkToken(ss.Context(), token); err != nil {
@@ -92,7 +96,7 @@ func localOnly(next http.Handler) http.Handler {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
-		if !isLoopbackName(strings.Trim(host, "[]")) {
+		if !isLoopbackName(strings.Trim(host, "[]")) && !isStreamName(host) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
@@ -102,6 +106,14 @@ func localOnly(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isStreamName accepts the names the app gives its streams, s1.localhost and
+// so on (see gui lib/grpc-client.ts). Browsers resolve every name under
+// localhost to this computer without asking a DNS server (RFC 6761), so such
+// a name cannot be pointed here from outside.
+func isStreamName(host string) bool {
+	return strings.HasSuffix(strings.ToLower(host), ".localhost")
 }
 
 func isLoopbackName(host string) bool {

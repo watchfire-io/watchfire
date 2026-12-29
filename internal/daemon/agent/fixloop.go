@@ -33,7 +33,7 @@ func (m *Manager) startFixLocked(key string, opts StartOptions, info models.Runn
 	if opts.Mode == ModeSession {
 		opts.Mode = ModeTask
 	}
-	opts.ResumeSessionID, opts.ConversationID = "", ""
+	opts.ResumeSessionID, opts.ResumeTranscript, opts.ConversationID = "", "", ""
 	info.Mode, info.TaskFinished = string(opts.Mode), false
 	m.inTransit[key] = info
 	m.chaining[key] = true

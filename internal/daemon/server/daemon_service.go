@@ -23,7 +23,8 @@ const APILevel int32 = 12
 
 type daemonService struct {
 	pb.UnimplementedDaemonServiceServer
-	server *Server
+	server  *Server
+	changes *changeHub
 }
 
 func (s *daemonService) GetStatus(_ context.Context, _ *emptypb.Empty) (*pb.DaemonStatus, error) {

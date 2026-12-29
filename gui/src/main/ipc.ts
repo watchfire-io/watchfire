@@ -1,3 +1,4 @@
+import { isLive } from './live-changes'
 import { ipcMain, dialog, shell, BrowserWindow, Notification } from 'electron'
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, delimiter } from 'path'
@@ -155,6 +156,8 @@ export function setupIpc(): void {
   ipcMain.handle('pty-resize', (_ev, id: string, cols: number, rows: number) => ptyManager.resizePty(id, cols, rows))
   ipcMain.handle('pty-destroy', (_ev, id: string) => ptyManager.destroyPty(id))
   ipcMain.handle('pty-destroy-all', () => ptyManager.destroyAll())
+  ipcMain.handle('daemon-live', () => isLive())
+
   ipcMain.handle('keep-dropped-files', (_ev, files: DroppedFile[], projectDir: string) =>
     keepDropped(files, projectDir, join(homedir(), '.watchfire', 'dropped'))
   )

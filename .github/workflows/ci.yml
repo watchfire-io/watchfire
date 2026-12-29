@@ -47,6 +47,51 @@ jobs:
       - name: Run tests
         run: make test
 
+  go-test-linux:
+    name: Go Test (Linux, with both sandboxes)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install bubblewrap and the tray library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap libayatana-appindicator3-dev
+          # Ubuntu keeps programs without an AppArmor profile from creating
+          # user namespaces, which bubblewrap is made of.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run tests
+        env:
+          # A sandbox that is missing fails the test instead of skipping it.
+          WATCHFIRE_REQUIRE_SANDBOX: landlock,bwrap
+        run: make test
+
+  gui-render:
+    name: GUI in a browser, against a real daemon
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: Install dependencies
+        working-directory: gui
+        run: npm ci
+      - name: Build the daemon
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/watchfired" ./cmd/watchfired
+      - name: Run rendered tests
+        working-directory: gui
+        env:
+          WATCHFIRE_DAEMON: ${{ runner.temp }}/watchfired
+        run: npm run test:render
+
   go-build-arm64:
     name: Go Build (arm64)
     runs-on: macos-15

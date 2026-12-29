@@ -198,7 +198,10 @@ export const useIntegrationsStore = create<IntegrationsStoreState>((set, get) =>
     set({ saving: true })
     try {
       const client = getIntegrationsClient()
-      const inbound = await client.saveInboundConfig({ config: cfg as InboundConfig } as never)
+      // The daemon stores the whole message. Fields this form does not show
+      // (set in the terminal interface) have to go back as they came.
+      const config = { ...get().inbound?.config, ...cfg } as InboundConfig
+      const inbound = await client.saveInboundConfig({ config } as never)
       set({ inbound, saving: false })
     } catch (err) {
       set({ saving: false })

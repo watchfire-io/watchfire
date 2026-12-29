@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
     --name) name="$2"; shift 2 ;;
     --append-system-prompt) system="$2"; shift 2 ;;
     --resume) resume="$2"; shift 2 ;;
+    --settings) shift 2 ;;
     --*) shift ;;
     *) prompt="$1"; shift ;;
   esac
@@ -148,7 +149,14 @@ func newE2E(t *testing.T) *e2e {
 
 	e := &e2e{t: t, home: home, agentLog: agentLog}
 	e.startDaemon()
-	t.Cleanup(e.stopDaemon)
+	t.Cleanup(func() {
+		e.stopDaemon()
+		// A task's metrics are written in the background and may still land;
+		// removing the folder at the same moment would fail the test.
+		for end := time.Now().Add(5 * time.Second); os.RemoveAll(home) != nil && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	return e
 }
 

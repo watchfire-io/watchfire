@@ -26,10 +26,18 @@ function withToken(token: string): Interceptor {
 }
 
 export function initTransport(port: number, host = 'localhost', token?: string): void {
-  transport = createGrpcWebTransport({
-    baseUrl: `http://${host}:${port}`,
-    interceptors: token ? [withToken(token)] : []
-  })
+  const interceptors = token ? [withToken(token)] : []
+  const to = (name: string): Transport => createGrpcWebTransport({ baseUrl: `http://${name}:${port}`, interceptors })
+  const calls = to(host)
+  let streams = 0
+  transport = {
+    unary: (...args) => calls.unary(...args),
+    // The browser opens at most six connections to one host name, for all
+    // windows together, and a stream holds one for as long as it runs: a few
+    // terminals would block every other call. So each stream gets a name of
+    // its own; all names under localhost lead to this computer.
+    stream: (...args) => to(`s${Date.now().toString(36)}-${++streams}.localhost`).stream(...args)
+  }
 }
 
 export function getTransport(): Transport {

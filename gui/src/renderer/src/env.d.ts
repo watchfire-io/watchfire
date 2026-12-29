@@ -26,6 +26,8 @@ interface WatchfireAPI {
   getVersion(): Promise<string>
   onDaemonShutdown(callback: () => void): void
   onDaemonReady(callback: () => void): () => void
+  onDaemonChange?(callback: (change: { live: boolean; projectId: string; topics: string[] }) => void): void
+  isDaemonLive(): Promise<boolean>
 
   // CLI installation
   installCLI(): Promise<boolean>

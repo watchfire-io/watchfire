@@ -82,7 +82,7 @@ var rateLimitPatterns = []*regexp.Regexp{
 }
 
 // rateLimitResetPattern extracts reset time from rate limit messages
-var rateLimitResetPattern = regexp.MustCompile(`(?i)resets?\s+(\d+(?::\d+)?(?:\s*(?:am|pm))?)\s*(?:\(([^)]+)\))?`)
+var rateLimitResetPattern = regexp.MustCompile(`(?i)(?:resets?|try again)\s+(?:at\s+)?(\d+(?::\d+)?(?:\s*(?:am|pm))?)\s*(?:\(([^)]+)\))?`)
 
 // DetectAuthError checks if a line contains an authentication error.
 func DetectAuthError(line string) bool {

@@ -141,6 +141,9 @@ func HandleTaskDone(projectPath string, taskNumber int, worktreePath string, bus
 		return verifyAndFinish(defaultTaskDoneFns, projectPath, taskNumber, bus)
 	}
 	if taskNumber > 0 && worktreePath != "" {
+		if taskIsParked(projectPath, taskNumber) {
+			return TaskDoneResult{Outcome: TaskDoneOK}
+		}
 		clearVerifyState(projectPath, taskNumber)
 	}
 	// v11 — several sessions per project can finish at once; completion
@@ -148,6 +151,15 @@ func HandleTaskDone(projectPath string, taskNumber int, worktreePath string, bus
 	unlock := lockProject(projectPath)
 	defer unlock()
 	return handleTaskDoneWith(defaultTaskDoneFns, projectPath, taskNumber, worktreePath, bus)
+}
+
+// taskIsParked reports whether Watchfire itself gave up on a task, which is
+// then the user's to finish or throw away.
+func taskIsParked(projectPath string, taskNumber int) bool {
+	t, err := config.LoadTask(projectPath, taskNumber)
+	return err == nil && t != nil && t.Status == models.TaskStatusDone &&
+		t.Success != nil && !*t.Success &&
+		t.VerifyState == models.VerifyFailed && t.FinishState == models.FinishStatePending
 }
 
 // clearVerifyState drops the "fixing" of a done task whose project stopped

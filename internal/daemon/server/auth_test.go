@@ -155,6 +155,7 @@ func TestAllowedOrigin(t *testing.T) {
 		"app://other":               false,
 		"https://evil.example":      false,
 		"http://localhost.evil.com": false,
+		"http://other.localhost":    false,
 		"http://192.168.1.20:5173":  false,
 	} {
 		if got := allowedOrigin(origin); got != want {
@@ -167,7 +168,7 @@ func TestLocalOnlyAcceptsLoopbackHosts(t *testing.T) {
 	h := localOnly(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	for host, want := range map[string]int{
 		"localhost:1234": http.StatusNoContent, "127.0.0.1:1234": http.StatusNoContent,
-		"[::1]:1234": http.StatusNoContent, "localhost": http.StatusNoContent,
+		"[::1]:1234": http.StatusNoContent, "localhost": http.StatusNoContent, "s1-2.localhost:1234": http.StatusNoContent, "localhost.evil.com:1234": http.StatusForbidden,
 		"192.168.1.5:1234": http.StatusForbidden, "rebind.example:1234": http.StatusForbidden,
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)

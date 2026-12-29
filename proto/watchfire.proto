@@ -424,6 +424,7 @@ message AgentStatus {
   string session_id = 10;                       // v11 — "" for the project's primary agent
   int32 slot = 11;                              // v11 — per-project session slot (1..N)
   string agent = 12;                            // v11 — backend running in this session
+  string activity = 13;                         // v12 — "working" | "waiting" (its turn is over) | "" (the agent does not say)
 }
 
 message StartAgentRequest {
@@ -547,6 +548,7 @@ message Session {
   string workspace = 20;                        // "main" (the project's own checkout) | "worktree" (its own branch + worktree)
   bool interactive = 21;                        // true = a person chats with it (chat, hand-started); false = automated (task run, run-all, wildfire, generate)
   string conversation_id = 22;                  // conversation a running session belongs to (matches LogEntry.conversation_id of the sessions it resumed)
+  string activity = 23;                         // v12 — "working" | "waiting" (its turn is over) | "" (the agent does not say)
 }
 
 message ListSessionsRequest {
@@ -876,6 +878,11 @@ service DaemonService {
   rpc Shutdown(google.protobuf.Empty) returns (google.protobuf.Empty);
   rpc Ping(google.protobuf.Empty) returns (google.protobuf.Empty);
   rpc SubscribeFocusEvents(SubscribeFocusEventsRequest) returns (stream FocusEvent);
+
+  // v12 — says that something changed, so that clients can read it again
+  // instead of asking every few seconds. Changes that come close together
+  // arrive as one.
+  rpc SubscribeChanges(SubscribeChangesRequest) returns (stream Change);
 }
 
 // FocusTarget identifies which view in the GUI a focus event is targeting.
@@ -888,6 +895,15 @@ enum FocusTarget {
 
 message SubscribeFocusEventsRequest {
   RequestMeta meta = 1;
+}
+
+message SubscribeChangesRequest {
+  RequestMeta meta = 1;
+}
+
+message Change {
+  string project_id = 1;                        // "" = any project
+  repeated string topics = 2;                   // "tasks" | "sessions" | "project"; empty in the first message, which says the stream is up
 }
 
 message FocusEvent {

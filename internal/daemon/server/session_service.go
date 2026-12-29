@@ -175,6 +175,10 @@ func runningSession(ra *agent.RunningAgent, proj *models.Project, projectPath st
 	if !ra.StartedAt.IsZero() {
 		sess.StartedAt = timestamppb.New(ra.StartedAt)
 	}
+	if ra.Process != nil {
+		activity, _ := ra.Process.Activity()
+		sess.Activity = string(activity)
+	}
 	if sess.Title == "" {
 		sess.Title = modeTitle(ra.Mode)
 	}
@@ -404,8 +408,9 @@ func (s *sessionService) StartSession(_ context.Context, req *pb.StartSessionReq
 		Cols:         int(req.Cols),
 		Sandbox:      resolveSandbox(req.Sandbox, proj),
 
-		ResumeSessionID: resume.sessionID(),
-		ConversationID:  resume.conversationID(),
+		ResumeSessionID:  resume.sessionID(),
+		ResumeTranscript: resume.transcript(),
+		ConversationID:   resume.conversationID(),
 	})
 	if err != nil {
 		// A session that never started must not leave its task behind as
@@ -466,8 +471,9 @@ func (s *sessionService) startMainSession(req *pb.StartSessionRequest, projectPa
 		Cols:         int(req.Cols),
 		Sandbox:      resolveSandbox(req.Sandbox, proj),
 
-		ResumeSessionID: resume.sessionID(),
-		ConversationID:  resume.conversationID(),
+		ResumeSessionID:  resume.sessionID(),
+		ResumeTranscript: resume.transcript(),
+		ConversationID:   resume.conversationID(),
 	})
 	if err != nil {
 		return nil, err
@@ -595,6 +601,14 @@ func (r *sessionResume) sessionID() string {
 		return ""
 	}
 	return r.SessionID
+}
+
+// transcript is nil-safe, like sessionID.
+func (r *sessionResume) transcript() string {
+	if r == nil {
+		return ""
+	}
+	return r.Transcript
 }
 
 // prepare makes sure the agent can still find the conversation, restoring

@@ -186,6 +186,9 @@ type StartOptions struct {
 	// own session ID, as read from a stored transcript. Ignored by backends
 	// that cannot resume.
 	ResumeSessionID string
+	// ResumeTranscript is the stored transcript of that conversation, for
+	// backends that need it put back before they can continue it.
+	ResumeTranscript string
 	// ConversationID (v11) is the conversation this run belongs to. A
 	// resumed session passes the ID of the conversation it continues; empty
 	// starts a new conversation with a fresh ID.
@@ -231,18 +234,19 @@ func refuseChatStart(mode Mode, existing *RunningAgent, chaining, replacing bool
 
 // Manager handles agent lifecycle operations.
 type Manager struct {
-	mu             sync.RWMutex
-	agents         map[string]*RunningAgent // keyed by ProjectID
-	taskRestarts   map[string]int           // keyed by ProjectID — consecutive restarts of the same task
-	chaining       map[string]bool          // keyed by ProjectID — true between "finished agent removed" and "next chained agent registered"
-	chainProject   map[string]string        // slot key → ProjectID for slots mid-chain (v11; lets a lane see that sibling lanes are still running)
-	laneMu         map[string]*sync.Mutex   // ProjectID → mutex serializing "pick next task + start it" across parallel run-all lanes (v11)
-	replacing      map[string]bool          // keyed by ProjectID — true while StartAgent is killing a running agent to replace it (v10.0.4)
-	onChangeFn     func()                   // called when agent state changes (for tray updates)
-	nextTaskFn     func(projectID, projectPath string, mode Mode, phase WildfirePhase, rows, cols int) (*StartOptions, error)
-	onTaskDoneFn   func(projectPath string, taskNumber int, worktreePath string) TaskDoneResult // v5.0 — structured outcome; chain advances iff TaskDoneOK
-	watchProjectFn func(projectID, projectPath string)                                          // called to ensure project watcher is active
-	notifyBus      *notify.Bus                                                                  // optional; nil disables in-process fan-out (headless log file is still written)
+	mu              sync.RWMutex
+	agents          map[string]*RunningAgent // keyed by ProjectID
+	taskRestarts    map[string]int           // keyed by ProjectID — consecutive restarts of the same task
+	chaining        map[string]bool          // keyed by ProjectID — true between "finished agent removed" and "next chained agent registered"
+	chainProject    map[string]string        // slot key → ProjectID for slots mid-chain (v11; lets a lane see that sibling lanes are still running)
+	laneMu          map[string]*sync.Mutex   // ProjectID → mutex serializing "pick next task + start it" across parallel run-all lanes (v11)
+	replacing       map[string]bool          // keyed by ProjectID — true while StartAgent is killing a running agent to replace it (v10.0.4)
+	onStateChangeFn func(projectID string)   // an agent's activity or issue changed
+	onChangeFn      func()                   // called when agent state changes (for tray updates)
+	nextTaskFn      func(projectID, projectPath string, mode Mode, phase WildfirePhase, rows, cols int) (*StartOptions, error)
+	onTaskDoneFn    func(projectPath string, taskNumber int, worktreePath string) TaskDoneResult // v5.0 — structured outcome; chain advances iff TaskDoneOK
+	watchProjectFn  func(projectID, projectPath string)                                          // called to ensure project watcher is active
+	notifyBus       *notify.Bus                                                                  // optional; nil disables in-process fan-out (headless log file is still written)
 	// preflightIssues holds issues detected before any Process exists (e.g.
 	// sandbox_denied at StartAgent preflight, #17). The regular issue
 	// plumbing hangs off a running Process, so these ride AgentStatus.issue
@@ -406,6 +410,24 @@ func (m *Manager) setPreflightIssue(projectID string, issue *AgentIssue) {
 		delete(m.preflightIssues, projectID)
 	} else {
 		m.preflightIssues[projectID] = issue
+	}
+}
+
+// SetOnStateChange sets a callback invoked when an agent's activity or issue
+// changes, on its own goroutine.
+// An empty project ID stands for any of them.
+func (m *Manager) SetOnStateChange(fn func(projectID string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onStateChangeFn = fn
+}
+
+func (m *Manager) notifyState(projectID string) {
+	m.mu.RLock()
+	fn := m.onStateChangeFn
+	m.mu.RUnlock()
+	if fn != nil {
+		fn(projectID)
 	}
 }
 
@@ -667,14 +689,7 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		workDir = wt
 		worktreePath = wt
 
-		// 2. (Stamp moved post-launch.) The task is marked as started
-		//    (AgentSessions++, StartedAt) only AFTER the PTY process is
-		//    confirmed running — see below, just past NewProcess. Stamping
-		//    here used to orphan a task: if any step between here and the
-		//    process spawn failed (system-prompt install, command build,
-		//    sandbox/PTY spawn), the task was already persisted as
-		//    "started" (sessions=1) while no agent ever ran and the chain
-		//    silently dropped to idle, leaving a ready task stranded.
+		// 2. The task is marked as started right before the launch, below.
 
 		// 3. Use task-specific system prompt (includes task details)
 		if opts.TaskSystemPrompt != "" {
@@ -749,12 +764,31 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	if _, canResume := be.(backend.Resumer); !canResume {
 		resumeID = ""
 	}
+	if inst, needs := be.(backend.ResumeInstaller); needs && resumeID != "" {
+		if resumeErr := inst.InstallResume(sessionName, resumeID, opts.ResumeTranscript); resumeErr != nil {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("could not restore the conversation for the agent: %w", resumeErr)
+		}
+	}
+	eventsFile, started := "", false
+	reporter, reports := be.(backend.StateReporter)
+	if reports {
+		if eventsFile, err = newEventsFile(); err != nil {
+			config.ProjectLogf(opts.ProjectID, "[agent] The agent's state will be read off the screen: %v", err)
+		}
+		defer func() {
+			if !started {
+				removeEventsFile(eventsFile)
+			}
+		}()
+	}
 	built, err := be.BuildCommand(backend.CommandOpts{
 		WorkDir:         workDir,
 		SessionName:     sessionName,
 		SystemPrompt:    composedPrompt,
 		InitialPrompt:   initialPrompt,
 		ResumeSessionID: resumeID,
+		EventsFile:      eventsFile,
 	})
 	if err != nil {
 		m.mu.Unlock()
@@ -776,6 +810,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 	extras := be.SandboxExtras()
 	if worktreePath != "" && !config.IsInside(opts.ProjectPath, worktreePath) {
 		extras.WritableSubpaths = append(append([]string(nil), extras.WritableSubpaths...), worktreePath)
+	}
+
+	if eventsFile != "" {
+		extras.WritableSubpaths = append(append([]string(nil), extras.WritableSubpaths...), filepath.Dir(eventsFile))
 	}
 
 	// v11 — run the project's setup command once per worktree, inside the
@@ -805,6 +843,21 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		cmd.Env = setEnv(cmd.Env, "WATCHFIRE_TASK_NUMBER", strconv.Itoa(opts.TaskNumber))
 	}
 
+	// Mark the task as started (AgentSessions++, StartedAt, draft→ready). From
+	// the launch on, the file is the agent's: written afterwards, this would
+	// undo the "done" of an agent that is quick. A failed launch puts the file
+	// back, so that no task looks started without an agent behind it.
+	unstart := func() {}
+	if isTaskScoped && taskModel != nil {
+		before := *taskModel
+		unstart = func() { _ = config.SaveTask(opts.ProjectPath, &before) }
+		taskModel.Start()
+		if taskModel.Status == models.TaskStatusDraft {
+			taskModel.Status = models.TaskStatusReady
+		}
+		_ = config.SaveTask(opts.ProjectPath, taskModel)
+	}
+
 	// Start in PTY
 	proc, err := NewProcess(ProcessOptions{
 		ProjectID:   opts.ProjectID,
@@ -815,22 +868,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		BackendName: be.Name(),
 	})
 	if err != nil {
+		unstart()
 		_ = os.Remove(sandboxTmp)
 		m.mu.Unlock()
 		return nil, fmt.Errorf("failed to start agent process: %w", err)
-	}
-
-	// Now that the PTY process is confirmed running, mark the task as
-	// started (AgentSessions++, StartedAt, draft→ready). Doing this here
-	// — rather than before the spawn — guarantees a launch failure above
-	// can never leave a task persisted as "started" with no agent behind
-	// it (the stranded-ready-task / silent-drop-to-chat bug).
-	if isTaskScoped && taskModel != nil {
-		taskModel.Start() // increments AgentSessions, sets StartedAt
-		if taskModel.Status == models.TaskStatusDraft {
-			taskModel.Status = models.TaskStatusReady
-		}
-		_ = config.SaveTask(opts.ProjectPath, taskModel)
 	}
 
 	startedAt := time.Now().UTC()
@@ -873,6 +914,8 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		ra.taskGuard = &guard
 	}
 
+	started = true
+	proc.OnStateChange(func() { m.notifyState(opts.ProjectID) })
 	m.agents[key] = ra
 	delete(m.inTransit, key)
 	m.persistStateLocked()
@@ -890,6 +933,16 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 			}
 		}
 		ra.checksGuard = &checks
+	}
+
+	if reports {
+		go func() {
+			defer removeEventsFile(eventsFile)
+			followState(proc, reporter, eventsFile, workDir, sessionName)
+		}()
+		if unattended(opts.Mode) {
+			go m.watchStall(key, proc)
+		}
 	}
 
 	// Monitor process in background
@@ -1545,6 +1598,11 @@ func (m *Manager) writeSessionLog(ag *RunningAgent, proc *Process) {
 				}
 			}
 		}
+		// The agent's own word beats both lookups: it renames sessions, and
+		// a name can be shared.
+		if p := proc.TranscriptPath(); p != "" {
+			transcriptPath, findErr = p, nil
+		}
 		if findErr != nil {
 			config.ProjectLogf(ag.ProjectID, "[session-log] No transcript found for session %q: %v", ag.SessionName, findErr)
 		} else {
@@ -1574,6 +1632,9 @@ func (m *Manager) persistStateLocked() {
 	// and persistStateLocked is called while m.mu is write-locked.
 	if m.onChangeFn != nil {
 		go m.onChangeFn()
+	}
+	if m.onStateChangeFn != nil {
+		go m.onStateChangeFn("")
 	}
 }
 

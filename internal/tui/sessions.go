@@ -188,6 +188,10 @@ func sessionStateLabel(s *pb.Session) string {
 		return ""
 	case s.State == sessionStateNeedsInput:
 		return "needs you"
+	case s.IsRunning && s.Activity == "waiting":
+		return "your turn"
+	case s.IsRunning && s.Activity == "working":
+		return "working"
 	case s.IsRunning:
 		return "running"
 	default:

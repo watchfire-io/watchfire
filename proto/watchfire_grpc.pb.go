@@ -1426,6 +1426,7 @@ const (
 	DaemonService_Shutdown_FullMethodName             = "/watchfire.DaemonService/Shutdown"
 	DaemonService_Ping_FullMethodName                 = "/watchfire.DaemonService/Ping"
 	DaemonService_SubscribeFocusEvents_FullMethodName = "/watchfire.DaemonService/SubscribeFocusEvents"
+	DaemonService_SubscribeChanges_FullMethodName     = "/watchfire.DaemonService/SubscribeChanges"
 )
 
 // DaemonServiceClient is the client API for DaemonService service.
@@ -1438,6 +1439,10 @@ type DaemonServiceClient interface {
 	Shutdown(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	Ping(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	SubscribeFocusEvents(ctx context.Context, in *SubscribeFocusEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FocusEvent], error)
+	// v12 — says that something changed, so that clients can read it again
+	// instead of asking every few seconds. Changes that come close together
+	// arrive as one.
+	SubscribeChanges(ctx context.Context, in *SubscribeChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Change], error)
 }
 
 type daemonServiceClient struct {
@@ -1497,6 +1502,25 @@ func (c *daemonServiceClient) SubscribeFocusEvents(ctx context.Context, in *Subs
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_SubscribeFocusEventsClient = grpc.ServerStreamingClient[FocusEvent]
 
+func (c *daemonServiceClient) SubscribeChanges(ctx context.Context, in *SubscribeChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Change], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &DaemonService_ServiceDesc.Streams[1], DaemonService_SubscribeChanges_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SubscribeChangesRequest, Change]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_SubscribeChangesClient = grpc.ServerStreamingClient[Change]
+
 // DaemonServiceServer is the server API for DaemonService service.
 // All implementations must embed UnimplementedDaemonServiceServer
 // for forward compatibility.
@@ -1507,6 +1531,10 @@ type DaemonServiceServer interface {
 	Shutdown(context.Context, *emptypb.Empty) (*emptypb.Empty, error)
 	Ping(context.Context, *emptypb.Empty) (*emptypb.Empty, error)
 	SubscribeFocusEvents(*SubscribeFocusEventsRequest, grpc.ServerStreamingServer[FocusEvent]) error
+	// v12 — says that something changed, so that clients can read it again
+	// instead of asking every few seconds. Changes that come close together
+	// arrive as one.
+	SubscribeChanges(*SubscribeChangesRequest, grpc.ServerStreamingServer[Change]) error
 	mustEmbedUnimplementedDaemonServiceServer()
 }
 
@@ -1528,6 +1556,9 @@ func (UnimplementedDaemonServiceServer) Ping(context.Context, *emptypb.Empty) (*
 }
 func (UnimplementedDaemonServiceServer) SubscribeFocusEvents(*SubscribeFocusEventsRequest, grpc.ServerStreamingServer[FocusEvent]) error {
 	return status.Error(codes.Unimplemented, "method SubscribeFocusEvents not implemented")
+}
+func (UnimplementedDaemonServiceServer) SubscribeChanges(*SubscribeChangesRequest, grpc.ServerStreamingServer[Change]) error {
+	return status.Error(codes.Unimplemented, "method SubscribeChanges not implemented")
 }
 func (UnimplementedDaemonServiceServer) mustEmbedUnimplementedDaemonServiceServer() {}
 func (UnimplementedDaemonServiceServer) testEmbeddedByValue()                       {}
@@ -1615,6 +1646,17 @@ func _DaemonService_SubscribeFocusEvents_Handler(srv interface{}, stream grpc.Se
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type DaemonService_SubscribeFocusEventsServer = grpc.ServerStreamingServer[FocusEvent]
 
+func _DaemonService_SubscribeChanges_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(SubscribeChangesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(DaemonServiceServer).SubscribeChanges(m, &grpc.GenericServerStream[SubscribeChangesRequest, Change]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type DaemonService_SubscribeChangesServer = grpc.ServerStreamingServer[Change]
+
 // DaemonService_ServiceDesc is the grpc.ServiceDesc for DaemonService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1639,6 +1681,11 @@ var DaemonService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "SubscribeFocusEvents",
 			Handler:       _DaemonService_SubscribeFocusEvents_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "SubscribeChanges",
+			Handler:       _DaemonService_SubscribeChanges_Handler,
 			ServerStreams: true,
 		},
 	},

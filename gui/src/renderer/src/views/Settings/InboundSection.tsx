@@ -7,8 +7,13 @@ import { Toggle } from '../../components/ui/Toggle'
 
 const POLL_INTERVAL_MS = 5000
 
-const PROVIDER_PATHS: Record<'github' | 'slack' | 'discord', string> = {
-  github: '/echo/github',
+type Provider = 'github' | 'gitlab' | 'bitbucket' | 'slack' | 'discord'
+
+// The routes the daemon serves (internal/daemon/server/server.go).
+const PROVIDER_PATHS: Record<Provider, string> = {
+  github: '/echo/github/webhook',
+  gitlab: '/echo/gitlab/webhook',
+  bitbucket: '/echo/bitbucket/webhook',
   slack: '/echo/slack/commands',
   discord: '/echo/discord/interactions'
 }
@@ -48,6 +53,8 @@ export function InboundSection() {
   const [rateLimit, setRateLimit] = useState('')
   const [discordAppId, setDiscordAppId] = useState('')
   const [githubSecret, setGithubSecret] = useState('')
+  const [gitlabSecret, setGitlabSecret] = useState('')
+  const [bitbucketSecret, setBitbucketSecret] = useState('')
   const [slackSecret, setSlackSecret] = useState('')
   const [discordPubKey, setDiscordPubKey] = useState('')
   const [discordBotToken, setDiscordBotToken] = useState('')
@@ -110,7 +117,7 @@ export function InboundSection() {
   }
 
   const handleSaveSecret = async (
-    field: 'githubSecret' | 'slackSecret' | 'discordPublicKey' | 'discordBotToken',
+    field: 'githubSecret' | 'gitlabSecret' | 'bitbucketSecret' | 'slackSecret' | 'discordPublicKey' | 'discordBotToken',
     value: string,
     label: string,
     clear: () => void
@@ -139,7 +146,7 @@ export function InboundSection() {
     }
   }
 
-  const handleCopyProviderUrl = async (provider: 'github' | 'slack' | 'discord') => {
+  const handleCopyProviderUrl = async (provider: Provider) => {
     const url = joinUrl(publicUrl, PROVIDER_PATHS[provider])
     if (!url) {
       toast('Set a Public URL first', 'info')
@@ -158,7 +165,7 @@ export function InboundSection() {
 
   return (
     <section>
-      <h3 className="text-sm font-semibold mb-1">Commands from Slack, Discord and GitHub</h3>
+      <h3 className="text-sm font-semibold mb-1">Commands from Slack and Discord, merges from your Git host</h3>
       <p className="text-xs text-[var(--wf-text-muted)] mb-3">
         Lets those services reach Watchfire: to answer commands such as{' '}
         <code className="font-mono">/watchfire status</code>, and to hear that a pull request was
@@ -237,6 +244,12 @@ export function InboundSection() {
           <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('github')}>
             Copy as GitHub URL
           </Button>
+          <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('gitlab')}>
+            Copy as GitLab URL
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('bitbucket')}>
+            Copy as Bitbucket URL
+          </Button>
           <Button variant="secondary" size="sm" onClick={() => handleCopyProviderUrl('slack')}>
             Copy as Slack URL
           </Button>
@@ -263,6 +276,34 @@ export function InboundSection() {
             onChange={setGithubSecret}
             onSave={() =>
               handleSaveSecret('githubSecret', githubSecret, 'GitHub secret', () => setGithubSecret(''))
+            }
+            saving={saving}
+          />
+        </div>
+        <div data-setting-field-id="inbound-gitlab-secret">
+          <ProviderSecretRow
+            title="GitLab webhook token"
+            help="The secret token of the webhook, under Settings → Webhooks of the GitLab project."
+            set={inbound?.config?.gitlabSecretSet ?? false}
+            lastDelivery={formatLastDelivery(inbound?.lastGitlabDeliveryUnix)}
+            value={gitlabSecret}
+            onChange={setGitlabSecret}
+            onSave={() =>
+              handleSaveSecret('gitlabSecret', gitlabSecret, 'GitLab token', () => setGitlabSecret(''))
+            }
+            saving={saving}
+          />
+        </div>
+        <div data-setting-field-id="inbound-bitbucket-secret">
+          <ProviderSecretRow
+            title="Bitbucket webhook secret"
+            help="The secret of the webhook, under Repository settings → Webhooks on Bitbucket."
+            set={inbound?.config?.bitbucketSecretSet ?? false}
+            lastDelivery={formatLastDelivery(inbound?.lastBitbucketDeliveryUnix)}
+            value={bitbucketSecret}
+            onChange={setBitbucketSecret}
+            onSave={() =>
+              handleSaveSecret('bitbucketSecret', bitbucketSecret, 'Bitbucket secret', () => setBitbucketSecret(''))
             }
             saving={saving}
           />

@@ -261,7 +261,7 @@ difference.
 
 Watchfire is also an **MCP server**: any MCP-capable coding agent can use it
 as a *factory for other agents*. The outer agent plans and reviews;
-Watchfire manufactures the code in sandboxed, git-worktree-isolated runs
+Watchfire manufactures the code in git-worktree-isolated runs
 and merges the results.
 
 The server is **local-only by construction** — its only transport is stdio,
@@ -305,7 +305,7 @@ The server exposes Watchfire's project, task, run, and inspect surfaces as
 18 MCP tools. The canonical loop for an outer agent:
 
 1. `create_task` — file a task with a prompt + acceptance criteria
-2. `run_task` — launch a sandboxed agent on it in an isolated worktree
+2. `run_task` — launch an agent on it in an isolated worktree
 3. `wait_for_task` — block until the run completes (on `timed_out: true`, call it again)
 4. `get_task` — check `success` / `failure_reason` — `done` means the agent
    stopped, not that it succeeded

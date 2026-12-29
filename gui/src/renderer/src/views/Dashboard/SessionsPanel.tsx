@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react'
+import { useFresh } from '../../hooks/useFresh'
 import { ChevronRight, Layers } from 'lucide-react'
 import type { Session } from '../../generated/watchfire_pb'
 import { useSessionsStore } from '../../stores/sessions-store'
@@ -40,13 +41,7 @@ export function SessionsPanel() {
   const fetchAll = useSessionsStore((s) => s.fetchAll)
   const projects = useProjectsStore((s) => s.projects)
 
-  // Same 5 s cadence the dashboard polls agent statuses on.
-  useEffect(() => {
-    if (!supported) return
-    void fetchAll()
-    const interval = setInterval(() => void fetchAll(), 5000)
-    return () => clearInterval(interval)
-  }, [supported, fetchAll])
+  useFresh(fetchAll, { topics: ['sessions', 'tasks'], every: 5000 }, supported)
 
   const agents = useAgentsStore((s) => s.agents)
   const ensureAgentsLoaded = useAgentsStore((s) => s.ensureLoaded)
@@ -93,7 +88,7 @@ export function SessionsPanel() {
                       : 'bg-fire-500/20 text-fire-400'
                   )}
                 >
-                  {sessionStateLabel(s.state)}
+                  {sessionStateLabel(s.state, s.activity)}
                 </span>
                 {s.taskNumber > 0 && (
                   <span className="shrink-0 text-[11px] text-[var(--wf-text-muted)] font-mono">

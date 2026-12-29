@@ -50,8 +50,9 @@ func newTaskFlusher() echo.TaskFlusher {
 		ResolveOrigin: func(ctx context.Context, projectPath string) (string, error) {
 			return gitOriginCommand(ctx, projectPath)
 		},
-		LoadTask: config.LoadTask,
-		SaveTask: config.SaveTask,
+		LoadTask:  config.LoadTask,
+		LoadTasks: config.LoadAllTasks,
+		SaveTask:  config.SaveTask,
 	})
 }
 
@@ -62,16 +63,13 @@ type taskFlusherDeps struct {
 	LoadProjects  func() (*models.ProjectsIndex, error)
 	ResolveOrigin func(ctx context.Context, projectPath string) (string, error)
 	LoadTask      func(projectPath string, taskNumber int) (*models.Task, error)
+	LoadTasks     func(projectPath string) ([]*models.Task, error)
 	SaveTask      func(projectPath string, task *models.Task) error
 }
 
 // makeTaskFlusher wires the deps into a closure.
 func makeTaskFlusher(deps taskFlusherDeps) echo.TaskFlusher {
 	return func(ctx context.Context, req echo.TaskFlushRequest) (echo.TaskFlushResult, error) {
-		taskNumber, ok := echo.ParseTaskBranch(req.SourceBranch)
-		if !ok {
-			return echo.TaskFlushResult{Outcome: echo.TaskFlushNoMatch}, nil
-		}
 		if req.RepoURL == "" {
 			return echo.TaskFlushResult{Outcome: echo.TaskFlushNoMatch}, nil
 		}
@@ -100,6 +98,24 @@ func makeTaskFlusher(deps taskFlusherDeps) echo.TaskFlusher {
 		}
 		if matched == nil {
 			log.Printf("INFO: echo: no project matched repo URL %s for branch %s", req.RepoURL, req.SourceBranch)
+			return echo.TaskFlushResult{Outcome: echo.TaskFlushNoMatch}, nil
+		}
+
+		// Since v11 a task records its branch, whose name is up to the project.
+		taskNumber, ok := echo.ParseTaskBranch(req.SourceBranch)
+		if !ok && deps.LoadTasks != nil {
+			tasks, err := deps.LoadTasks(matched.Path)
+			if err != nil {
+				return echo.TaskFlushResult{}, fmt.Errorf("load tasks of %s: %w", matched.Name, err)
+			}
+			branch := strings.TrimPrefix(strings.TrimSpace(req.SourceBranch), "refs/heads/")
+			for _, t := range tasks {
+				if branch != "" && t.Branch == branch {
+					taskNumber, ok = t.TaskNumber, true
+				}
+			}
+		}
+		if !ok {
 			return echo.TaskFlushResult{Outcome: echo.TaskFlushNoMatch}, nil
 		}
 

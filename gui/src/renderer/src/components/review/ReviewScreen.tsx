@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useFresh } from '../../hooks/useFresh'
 import { Check, GitMerge, Loader2, MoreHorizontal, RotateCcw, Undo2 } from 'lucide-react'
 import type { Review } from '../../generated/watchfire_pb'
 import { getReviewClient } from '../../lib/grpc-client'
@@ -86,11 +87,11 @@ export function ReviewScreen({ projectId, taskNumber, projectName, onOpenProject
   }, [projectId, taskNumber])
 
   const running = review?.app?.state === 'running'
-  useEffect(() => {
-    void load()
-    const timer = setInterval(() => void load(), running ? 1500 : 4000)
-    return () => clearInterval(timer)
-  }, [load, running])
+  // The output of a running app, and the commits of an agent at work, are not
+  // reported as changes.
+  const every = running ? 1500 : 4000
+  useFresh(load, { topics: ['tasks', 'sessions', 'project'], projectId, every, everyLive: running ? 1500 : 10_000 })
+  useEffect(() => void load(), [load])
 
   const onComment = useCallback((c: Parameters<typeof setComment>[1]) => setComment(key, c), [key, setComment])
 

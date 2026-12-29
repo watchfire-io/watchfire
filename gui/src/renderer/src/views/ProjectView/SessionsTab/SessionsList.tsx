@@ -33,6 +33,7 @@ import {
   isSelectedSessionRow,
   sessionRowActions,
   sessionRowKey,
+  notableState,
   sessionStateLabel,
   sessionTitle,
   sessionWorkspace,
@@ -47,12 +48,13 @@ interface Props {
   projectId: string
 }
 
-function stateDot(state: string): { color: string; pulsing: boolean } {
+function stateDot(state: string, activity = ''): { color: string; pulsing: boolean } {
   switch (state) {
     case 'needs_input':
       return { color: 'var(--wf-warning)', pulsing: true }
     case 'running':
-      return { color: 'var(--color-fire-500)', pulsing: true }
+      // Its turn is over: nothing is happening until the user writes.
+      return { color: 'var(--color-fire-500)', pulsing: activity !== 'waiting' }
     default:
       return { color: 'var(--wf-success)', pulsing: false }
   }
@@ -147,7 +149,7 @@ export function SessionsList({ projectId }: Props) {
   const renderRow = (s: Session) => {
     const key = sessionRowKey(s)
     const actions = sessionRowActions(s)
-    const dot = stateDot(s.state)
+    const dot = stateDot(s.state, s.activity)
     const selected = !historyId && isSelectedSessionRow(s, attachedId, finishTarget)
     const busy = busyKey === key
     const onMain = sessionWorkspace(s) === WORKSPACE_MAIN
@@ -156,7 +158,7 @@ export function SessionsList({ projectId }: Props) {
       s.taskNumber > 0 ? followUpLabel(tasks?.find((t) => t.taskNumber === s.taskNumber)) : ''
     const detail = s.isRunning
       ? [
-          s.state === 'needs_input' ? sessionStateLabel(s.state) : '',
+          notableState(s),
           s.agent ? agentLabel(s.agent) : '',
           s.slot > 0 ? `slot ${s.slot}` : ''
         ]
@@ -190,8 +192,8 @@ export function SessionsList({ projectId }: Props) {
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
-            title={sessionStateLabel(s.state)}
-            aria-label={sessionStateLabel(s.state)}
+            title={sessionStateLabel(s.state, s.activity)}
+            aria-label={sessionStateLabel(s.state, s.activity)}
             className={cn('w-2 h-2 rounded-full shrink-0', dot.pulsing && 'animate-pulse')}
             style={{ backgroundColor: dot.color }}
           />

@@ -11,6 +11,7 @@ import { initAutoUpdater } from './auto-updater'
 import { destroyAll as destroyAllPtys } from './pty-manager'
 import { createHomeWindow, restoreOpenProjectWindows, broadcast } from './windows'
 import { buildAppMenu } from './menu'
+import { followDaemonChanges, stopFollowingDaemon } from './live-changes'
 
 const DAEMON_YAML = join(homedir(), '.watchfire', 'daemon.yaml')
 
@@ -27,6 +28,7 @@ function startDaemonWatcher(): void {
       // Fan out to every open window — each renderer drives its own daemon
       // connection and needs to learn the daemon is up.
       broadcast('daemon-ready')
+      followDaemonChanges()
 
       daemonWatcherInterval = setInterval(async () => {
         try {
@@ -39,6 +41,7 @@ function startDaemonWatcher(): void {
             // daemon.yaml removed → graceful shutdown, quit the app
             console.log('Daemon shut down gracefully, quitting GUI...')
             broadcast('daemon-shutdown')
+            stopFollowingDaemon()
             setTimeout(() => app.quit(), 3000)
           } else {
             // daemon.yaml still exists with stale PID → crash, restart

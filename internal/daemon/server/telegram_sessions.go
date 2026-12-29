@@ -57,6 +57,7 @@ func (s *agentSessionSource) ActiveSession(projectID string) (*telegram.WatchedS
 			}
 			return su.Lines
 		},
+		Transcript: proc.TranscriptPath,
 		IssueType: func() string {
 			if iss := proc.GetIssue(); iss != nil {
 				return string(iss.Type)

@@ -77,6 +77,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { category: 'integrations', fieldId: 'inbound-rate-limit', label: 'Inbound rate limit', keywords: ['rate limit', 'throttle', 'token bucket', 'ip', 'per minute', '429'] },
   { category: 'integrations', fieldId: 'inbound-enabled', label: 'Enable inbound', keywords: ['echo', 'webhook', 'receiver'] },
   { category: 'integrations', fieldId: 'inbound-github-secret', label: 'GitHub webhook secret', keywords: ['github', 'hmac', 'secret'] },
+  { category: 'integrations', fieldId: 'inbound-gitlab-secret', label: 'GitLab webhook token', keywords: ['gitlab', 'token', 'secret', 'webhook'] },
+  { category: 'integrations', fieldId: 'inbound-bitbucket-secret', label: 'Bitbucket webhook secret', keywords: ['bitbucket', 'secret', 'webhook'] },
   { category: 'integrations', fieldId: 'inbound-slack-secret', label: 'Slack signing secret', keywords: ['slack', 'signing', 'secret'] },
   { category: 'integrations', fieldId: 'inbound-discord-public-key', label: 'Discord public key', keywords: ['discord', 'ed25519', 'key'] },
   { category: 'integrations', fieldId: 'inbound-discord-app-id', label: 'Discord application ID', keywords: ['discord', 'app id'] },

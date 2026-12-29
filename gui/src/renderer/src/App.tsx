@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useState } from 'react'
+import { useFresh } from './hooks/useFresh'
 import { useAutoReconnect } from './hooks/useAutoReconnect'
 import { useAppStore } from './stores/app-store'
 import { useFocusStore } from './stores/focus-store'
@@ -133,12 +134,7 @@ export default function App() {
   // v12 — the Inbox, read once here for every view and badge in this window.
   const refreshInbox = useInboxStore((s) => s.refresh)
   const apiLevel = useDaemonStore((s) => s.apiLevel)
-  useEffect(() => {
-    if (!connected || apiLevel === null) return
-    void refreshInbox()
-    const interval = setInterval(() => void refreshInbox(), 5000)
-    return () => clearInterval(interval)
-  }, [connected, apiLevel, refreshInbox])
+  useFresh(refreshInbox, { topics: ['tasks', 'sessions', 'project'], every: 5000 }, connected && apiLevel !== null)
 
   // Open the tray-driven focus stream when the daemon connects so a click
   // in the menu bar can route the GUI to a specific project / tab. The
