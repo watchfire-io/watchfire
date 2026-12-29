@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, CheckCheck, GitPullRequest, Home, MessageCircleQuestion, X } from 'lucide-react'
+import { AlertTriangle, Check, CheckCheck, GitPullRequest, Inbox, MessageCircleQuestion } from 'lucide-react'
 import type { InboxItem, Task } from '../../generated/watchfire_pb'
 import { ReviewScreen } from '../../components/review/ReviewScreen'
 import { Button } from '../../components/ui/Button'
@@ -8,7 +8,7 @@ import { dialogOpen } from '../../hooks/useDialog'
 import { usePanelResize } from '../../hooks/usePanelResize'
 import { daemonErrorText } from '../../lib/finish-actions'
 import { relativeTime, timestampToMs } from '../../lib/relative-time'
-import { inboxKey, inboxKindLabel, HOME_ROW, nextRow, sentence, stepSelection, whileAwayText } from '../../lib/review'
+import { inboxKey, inboxKindLabel, HOME_ROW, nextRow, sentence, stepSelection } from '../../lib/review'
 import { cn, formatTaskNumber } from '../../lib/utils'
 import { useAppStore } from '../../stores/app-store'
 import { useChecksSupported, useDaemonStore } from '../../stores/daemon-store'
@@ -16,13 +16,12 @@ import { useInboxStore } from '../../stores/inbox-store'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useTasksStore } from '../../stores/tasks-store'
 import { FirstRun } from './FirstRun'
-import { Home as HomePage } from '../Home/Home'
+import { AwayNote } from './AwayNote'
 import { InboxHome } from './InboxHome'
+import { InboxPage } from './InboxPage'
 
 const NO_TASKS: Task[] = []
 const REVIEWED_PAGE = 30
-const AWAY_KEY = 'wf-inbox-left-at'
-const AWAY_MS = 10 * 60 * 1000
 
 // The last request handled; module scope, so coming back does not replay it.
 let lastFocusId = 0
@@ -63,8 +62,8 @@ const taskRow = (projectId: string, t: Task): Row => ({
 
 /**
  * v12 — what waits for the user on the left, the picked result on the right.
- * Without a project this is Home: until a result is picked, the whole page is
- * about all projects.
+ * Without a project it covers all of them, and until a result is picked the
+ * list has the whole page.
  */
 export function InboxView({ projectId }: Props) {
   const items = useInboxStore((s) => s.items)
@@ -80,9 +79,9 @@ export function InboxView({ projectId }: Props) {
   const projectTasks = useTasksStore((s) => (projectId ? (s.tasks[projectId] ?? NO_TASKS) : NO_TASKS))
   const requestFocus = useAppStore((s) => s.requestFocus)
   const focusRequest = useAppStore((s) => s.focusRequest)
-  const homeRequest = useAppStore((s) => s.homeRequest)
+  const inboxRequest = useAppStore((s) => s.inboxRequest)
   const { toast } = useToast()
-  // A project opens on what waits; Home opens on the overview.
+  // A project opens on what waits; the Inbox of all projects on its list.
   const [selected, setSelected] = useState(projectId ? '' : HOME_ROW)
   const [reviewedLimit, setReviewedLimit] = useState(REVIEWED_PAGE)
   const { width, handleDragStart } = usePanelResize({
@@ -145,10 +144,10 @@ export function InboxView({ projectId }: Props) {
     setSelected(key)
   }, [])
 
-  // Home in the sidebar leads back from an open result.
+  // Inbox in the sidebar leads back from an open result.
   useEffect(() => {
     if (!projectId) pick(HOME_ROW)
-  }, [homeRequest, projectId, pick])
+  }, [inboxRequest, projectId, pick])
 
   const listRef = useRef<HTMLDivElement | null>(null)
   /** From the page to a result: the list is new, so focus has to follow. */
@@ -218,15 +217,15 @@ export function InboxView({ projectId }: Props) {
     const rowOf = (r: Row) => <InboxRow key={r.key} row={r} showProject wide onPick={() => (r.item?.kind === 'agent' ? openSession(r) : open(r.key))} />
     return (
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-        <AwayNote items={items} />
-        <HomePage
+        <AwayNote />
+        <InboxPage
           needsYou={needsYou.map(rowOf)}
           toReview={toReview.map(rowOf)}
           onEarlier={reviewed.length > 0 ? () => open(reviewed[0].key) : undefined}
           onReviewAll={() => void reviewAll()}
           standing={standing}
           busy={busy}
-          inboxNote={
+          note={
             daemonKnown && !supported
               ? 'What waits for you cannot be shown: the Watchfire daemon that is running is older than this app. Quit it from the menu bar and open the app again.'
               : loaded
@@ -257,7 +256,7 @@ export function InboxView({ projectId }: Props) {
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-      {!projectId && <AwayNote items={items} />}
+      {!projectId && <AwayNote />}
       <div className="flex-1 flex overflow-hidden min-h-0">
         <div ref={listRef} style={{ width }} className="shrink-0 max-w-[42%] overflow-y-auto border-r border-[var(--wf-border)] px-2 py-3 space-y-4">
           <button
@@ -270,8 +269,8 @@ export function InboxView({ projectId }: Props) {
               selected === HOME_ROW ? 'bg-fire-500/10 border-fire-500/30' : 'hover:bg-[var(--wf-bg-elevated)]'
             )}
           >
-            <Home size={14} aria-hidden="true" className="shrink-0 text-[var(--wf-text-muted)]" />
-            {projectId ? 'Overview' : 'Home'}
+            <Inbox size={14} aria-hidden="true" className="shrink-0 text-[var(--wf-text-muted)]" />
+            {projectId ? 'Overview' : 'Inbox'}
           </button>
           {needsYou.length > 0 && (
             <ListGroup title="Needs you" count={needsYou.length}>
@@ -353,7 +352,7 @@ interface InboxRowProps {
   row: Row
   selected?: boolean
   showProject: boolean
-  /** On Home, inside a box of its own. */
+  /** On the Inbox page, inside a box of its own. */
   wide?: boolean
   onPick: () => void
 }
@@ -430,56 +429,6 @@ function Centered({ title, children }: { title: string; children?: React.ReactNo
         <h2 className="font-heading text-lg font-semibold">{title}</h2>
         {children && <p className="mt-1 text-sm text-[var(--wf-text-muted)]">{children}</p>}
       </div>
-    </div>
-  )
-}
-
-function readAway(): number {
-  try {
-    return Number(localStorage.getItem(AWAY_KEY)) || 0
-  } catch {
-    return 0
-  }
-}
-
-/** What finished while nobody was looking at Watchfire. */
-function AwayNote({ items }: { items: InboxItem[] }) {
-  const [since, setSince] = useState(() => {
-    const left = readAway()
-    return left > 0 && Date.now() - left > AWAY_MS ? left : 0
-  })
-  useEffect(() => {
-    const leave = (): void => {
-      try {
-        localStorage.setItem(AWAY_KEY, String(Date.now()))
-      } catch {
-        /* storage unavailable — ignore */
-      }
-    }
-    const back = (): void => {
-      const left = readAway()
-      if (left > 0 && Date.now() - left > AWAY_MS) setSince(left)
-    }
-    window.addEventListener('blur', leave)
-    window.addEventListener('pagehide', leave)
-    window.addEventListener('focus', back)
-    return () => {
-      leave()
-      window.removeEventListener('blur', leave)
-      window.removeEventListener('pagehide', leave)
-      window.removeEventListener('focus', back)
-    }
-  }, [])
-  const text = since > 0 ? whileAwayText(items, since) : ''
-  if (text === '') return null
-  return (
-    <div role="status" className="flex items-center gap-3 mx-4 mb-3 px-4 py-2.5 rounded-[var(--wf-radius-md)] bg-fire-500/10 text-sm">
-      <span className="flex-1">
-        While you were away, since {new Date(since).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}: {text}.
-      </span>
-      <button type="button" aria-label="Hide" onClick={() => setSince(0)} className="text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)]">
-        <X size={14} />
-      </button>
     </div>
   )
 }

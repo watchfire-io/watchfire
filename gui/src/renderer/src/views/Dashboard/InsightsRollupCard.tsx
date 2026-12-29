@@ -1,8 +1,8 @@
-// The numbers across all projects, on Home: sessions, lines, tokens and time
-// at a glance, with a chart and the breakdowns behind a button.
+// The numbers across all projects: sessions, lines, tokens, time and the
+// calendar grid on Home; with bars, commits, projects and agents on Insights.
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ChevronDown } from 'lucide-react'
+import { AlertTriangle, ArrowRight } from 'lucide-react'
 import { ExportPill } from '../../components/ExportPill'
 import { useAppStore } from '../../stores/app-store'
 import {
@@ -47,12 +47,6 @@ import type { GlobalInsights } from '../../generated/watchfire_pb'
 const BAR_HEIGHT_PX = 64
 const MAX_DAY_CELLS = 30
 
-// MAX_TOP_PILLS caps the two leaderboard pill rows. As of v9.2 the daemon
-// returns *every* active project in `top_projects` — the dashboard list rows
-// need the full set to look up per-project churn — so truncating to a
-// single-row leaderboard is this renderer's job.
-const MAX_TOP_PILLS = 5
-
 const AGENT_PALETTE = [
   '#f97316', // orange — primary accent
   '#3b82f6',
@@ -80,18 +74,20 @@ interface InsightsRollupCardProps {
   error: Error | null
   window: InsightsWindow
   onWindowChange: (next: InsightsWindow) => void
+  /** Everything, as on the Insights page. */
+  full?: boolean
 }
 
-// Home owns the query, which the project rows share.
 export function InsightsRollupCard({
   insights,
   loading,
   error,
   window,
-  onWindowChange
+  onWindowChange,
+  full = false
 }: InsightsRollupCardProps) {
+  const setView = useAppStore((s) => s.setView)
   const state = classifyRollup(insights, loading)
-  const [more, setMore] = useState(readMore)
 
   // Chart controls (v10 Torch): bucket granularity + tasks-vs-lines compare.
   // Persisted like the window preset so the dashboard reopens as configured.
@@ -107,19 +103,33 @@ export function InsightsRollupCard({
   }
 
   return (
-    <section aria-label="Insights">
+    <section aria-label={full ? 'Insights' : 'Activity'}>
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-2">
-        <h3 className="text-sm font-semibold">Insights</h3>
+        {full ? (
+          <h2 className="font-heading text-2xl font-semibold leading-tight">Insights</h2>
+        ) : (
+          <h3 className="text-sm font-semibold">Activity</h3>
+        )}
         <div className="flex-1" />
         <div className="flex items-center gap-1.5 shrink-0">
-          {more && (
+          {full && (
             <>
               <CompareToggle on={compareLines} onChange={updateCompare} />
               <GranularitySelector value={granularity} onChange={updateGranularity} />
             </>
           )}
           <WindowSelector value={window} onChange={onWindowChange} />
-          <ExportPill scope={{ kind: 'global' }} label="Export" />
+          {full ? (
+            <ExportPill scope={{ kind: 'global' }} label="Export" />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setView('insights')}
+              className="inline-flex items-center gap-1 pl-2 text-xs text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)]"
+            >
+              All insights <ArrowRight size={12} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
       <div className="rounded-[var(--wf-radius-lg)] border border-[var(--wf-border)] bg-[var(--wf-bg-secondary)] p-4">
@@ -136,11 +146,7 @@ export function InsightsRollupCard({
             insights={insights as GlobalInsights}
             granularity={granularity}
             compareLines={compareLines}
-            more={more}
-            onMore={(on) => {
-              setMore(on)
-              saveMore(on)
-            }}
+            full={full}
           />
         )}
       </div>
@@ -273,34 +279,14 @@ function RollupSkeleton() {
   )
 }
 
-const MORE_KEY = 'wf-home-insights-more'
-
-function readMore(): boolean {
-  try {
-    return localStorage.getItem(MORE_KEY) === 'true'
-  } catch {
-    return false
-  }
-}
-
-function saveMore(on: boolean): void {
-  try {
-    localStorage.setItem(MORE_KEY, String(on))
-  } catch {
-    /* storage unavailable — ignore */
-  }
-}
-
 interface RollupBodyProps {
   insights: GlobalInsights
   granularity: InsightsGranularity
   compareLines: boolean
-  /** The chart and the breakdowns are open. */
-  more: boolean
-  onMore: (on: boolean) => void
+  full: boolean
 }
 
-function RollupBody({ insights, granularity, compareLines, more, onMore }: RollupBodyProps) {
+function RollupBody({ insights, granularity, compareLines, full }: RollupBodyProps) {
   const selectProject = useAppStore((s) => s.selectProject)
 
   const durationLabel = useMemo(() => formatDuration(insights.sessionsDurationMs), [insights])
@@ -338,18 +324,19 @@ function RollupBody({ insights, granularity, compareLines, more, onMore }: Rollu
         <KpiCell label="Agent time" value={durationLabel} />
       </div>
 
-      {more && (
+      {/* Always shown, whatever the saved chart controls say. */}
+      <div className="rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] p-2">
+        <div className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)] mb-1.5">
+          Sessions per day
+        </div>
+        <SessionsHeatmap buckets={insights.tasksByDay} windowStart={insights.windowStart} />
+      </div>
+
+      {full && (
         <>
-          {/* Per-day view is a calendar grid. Weeks, months and the "vs lines"
-              compare keep the bars: those need a shared axis, not a calendar. */}
-          {granularity === 'day' && !compareLines ? (
-            <div className="rounded-[var(--wf-radius-sm)] bg-[var(--wf-bg-elevated)] p-2">
-              <div className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)] mb-1.5">
-                Sessions per day
-              </div>
-              <SessionsHeatmap buckets={insights.tasksByDay} windowStart={insights.windowStart} />
-            </div>
-          ) : (
+          {/* The grid already is the plain per-day view. Weeks, months and the
+              "vs lines" compare add bars, which share an axis. */}
+          {(granularity !== 'day' || compareLines) && (
             <DayStackedBar
               buckets={insights.tasksByDay}
               granularity={granularity}
@@ -359,28 +346,11 @@ function RollupBody({ insights, granularity, compareLines, more, onMore }: Rollu
 
           <ShippedKpis insights={insights} />
 
-          <TopProjectsPills
-            projects={insights.topProjects}
-            onPick={(projectId) => selectProject(projectId)}
-          />
-
-          <TopProjectsByChurn
-            projects={insights.topProjects}
-            onPick={(projectId) => selectProject(projectId)}
-          />
+          <ProjectsTable projects={insights.topProjects} onPick={selectProject} />
 
           <AgentStackedBar agents={insights.agentBreakdown} />
         </>
       )}
-      <button
-        type="button"
-        aria-expanded={more}
-        onClick={() => onMore(!more)}
-        className="inline-flex items-center gap-1 text-xs text-[var(--wf-text-muted)] hover:text-[var(--wf-text-primary)]"
-      >
-        <ChevronDown size={12} aria-hidden="true" className={cn('transition-transform', more && 'rotate-180')} />
-        {more ? 'Show less' : 'Chart, commits, top projects and agents'}
-      </button>
     </div>
   )
 }
@@ -694,114 +664,67 @@ function TooltipRow({ label, detail }: { label: string; detail?: string }) {
   )
 }
 
-interface TopProjectsPillsProps {
-  projects: GlobalInsights['topProjects']
-  onPick: (projectId: string) => void
-}
+type Column = { label: string; value: ReactNode }
 
-function TopProjectsPills({ projects, onPick }: TopProjectsPillsProps) {
-  if (projects.length === 0) {
-    return null
-  }
-  const shown = projects.slice(0, MAX_TOP_PILLS)
-  const more = projects.length - shown.length
+/** A name and its numbers per row. */
+function NumbersTable({ title, rows }: { title: string; rows: { key: string; name: ReactNode; columns: Column[] }[] }) {
   return (
-    <div className="flex flex-wrap gap-1.5" aria-label="Top projects">
-      <span className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)] self-center pr-1">
-        Top
-      </span>
-      {shown.map((p) => (
-        <button
-          key={p.projectId}
-          type="button"
-          onClick={() => onPick(p.projectId)}
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-[var(--wf-bg-elevated)] hover:bg-[var(--wf-bg-tertiary,var(--wf-bg-elevated))] text-[var(--wf-text-secondary)] hover:text-[var(--wf-text-primary)] transition-colors"
-        >
-          <span
-            aria-hidden="true"
-            className="inline-block w-2 h-2 rounded-full"
-            style={{ backgroundColor: p.projectColor || 'var(--wf-fire)' }}
-          />
-          <span className="font-medium">{p.projectName}</span>
-          <span
-            className="text-[var(--wf-text-muted)] tabular-nums"
-            title={
-              `${p.sessions} session${p.sessions === 1 ? '' : 's'}` +
-              (Number(p.tokens) > 0 ? ` · ${formatTokens(p.tokens)} tokens` : '') +
-              ` · ${p.count} task${p.count === 1 ? '' : 's'} done`
-            }
-          >
-            {p.sessions}
-          </span>
-        </button>
-      ))}
-      {more > 0 && <MorePill count={more} />}
+    <div className="overflow-x-auto">
+      <table aria-label={title} className="w-full text-xs tabular-nums">
+        <thead>
+          <tr className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)]">
+            <th scope="col" className="py-1.5 pr-3 text-left font-normal">{title}</th>
+            {rows[0].columns.map((c) => (
+              <th key={c.label} scope="col" className="py-1.5 pl-3 text-right font-normal whitespace-nowrap">{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="border-t border-[var(--wf-border)] text-[var(--wf-text-secondary)]">
+              <th scope="row" className="py-1.5 pr-3 text-left font-medium text-[var(--wf-text-primary)]">{r.name}</th>
+              {r.columns.map((c) => (
+                <td key={c.label} className="py-1.5 pl-3 text-right whitespace-nowrap">{c.value}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }
 
-// MorePill keeps the leaderboard honest about truncation now that the daemon
-// returns every active project (v9.2) — silently showing five of twelve read
-// as "these are all my projects".
-function MorePill({ count }: { count: number }) {
-  return (
-    <span
-      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] text-[var(--wf-text-muted)]"
-      title={`${count} more project${count === 1 ? '' : 's'} active in this window`}
-    >
-      +{count} more
-    </span>
-  )
+function Swatch({ color }: { color: string }) {
+  return <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
 }
 
-interface TopProjectsByChurnProps {
-  projects: GlobalInsights['topProjects']
-  onPick: (projectId: string) => void
-}
+const linesOrDash = (added: number, removed: number): string =>
+  added > 0 || removed > 0 ? formatLinesPair(added, removed) : '—'
 
-// TopProjectsByChurn — v8.0 Inferno. Re-ranks the surfaced top projects by
-// net lines shipped so the fleet view answers "who shipped the most code?",
-// not only "who closed the most tasks?". Hidden when no project carried code
-// metrics in the window.
-function TopProjectsByChurn({ projects, onPick }: TopProjectsByChurnProps) {
-  const ranked = useMemo(() => {
-    return projects
-      .filter((p) => Number(p.linesAdded) > 0 || Number(p.linesRemoved) > 0)
-      .slice()
-      .sort((a, b) => Number(b.netLines) - Number(a.netLines))
-  }, [projects])
-
-  if (ranked.length === 0) return null
-
-  const shown = ranked.slice(0, MAX_TOP_PILLS)
-  const more = ranked.length - shown.length
-
+/** Every project that was active in the period, most sessions first. */
+function ProjectsTable({ projects, onPick }: { projects: GlobalInsights['topProjects']; onPick: (projectId: string) => void }) {
+  if (projects.length === 0) return null
   return (
-    <div className="flex flex-wrap gap-1.5" aria-label="Top projects by churn">
-      <span className="text-[10px] uppercase tracking-wide text-[var(--wf-text-muted)] self-center pr-1">
-        Churn
-      </span>
-      {shown.map((p) => (
-        <button
-          key={p.projectId}
-          type="button"
-          onClick={() => onPick(p.projectId)}
-          title={`+${Number(p.linesAdded)} / −${Number(p.linesRemoved)} · ${Number(p.commits)} commits`}
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] bg-[var(--wf-bg-elevated)] hover:bg-[var(--wf-bg-tertiary,var(--wf-bg-elevated))] text-[var(--wf-text-secondary)] hover:text-[var(--wf-text-primary)] transition-colors"
-        >
-          <span
-            aria-hidden="true"
-            className="inline-block w-2 h-2 rounded-full"
-            style={{ backgroundColor: p.projectColor || 'var(--wf-fire)' }}
-          />
-          <span className="font-medium">{p.projectName}</span>
-          <span className="text-[var(--wf-text-muted)] tabular-nums">
-            {formatSignedLines(p.netLines)}
-          </span>
-        </button>
-      ))}
-      {more > 0 && <MorePill count={more} />}
-    </div>
+    <NumbersTable
+      title="Projects"
+      rows={projects.map((p) => ({
+        key: p.projectId,
+        name: (
+          <button type="button" onClick={() => onPick(p.projectId)} className="inline-flex items-center gap-2 hover:text-[var(--wf-fire)]">
+            <Swatch color={p.projectColor || 'var(--wf-fire)'} />
+            {p.projectName}
+          </button>
+        ),
+        columns: [
+          { label: 'Sessions', value: formatInt(p.sessions) },
+          { label: 'Tokens', value: Number(p.tokens) > 0 ? formatTokens(p.tokens) : '—' },
+          { label: 'Lines', value: linesOrDash(p.linesAdded, p.linesRemoved) },
+          { label: 'Commits', value: formatInt(p.commits) },
+          { label: 'Merges', value: formatInt(p.merges) },
+          { label: 'Tasks done', value: formatInt(p.count) }
+        ]
+      }))}
+    />
   )
 }
 
@@ -815,18 +738,12 @@ function AgentStackedBar({ agents }: AgentStackedBarProps) {
     () => new Map(agents.map((a) => [a.agent, a])),
     [agents]
   )
-  // Per-agent net-line lookup so the legend can compare output, not just
-  // session share. Only surfaced when some agent shipped code.
-  const netByAgent = useMemo(() => {
-    const map = new Map<string, number>()
-    let any = false
-    for (const a of agents) {
-      const net = Number(a.linesAdded) - Number(a.linesRemoved)
-      if (Number(a.linesAdded) > 0 || Number(a.linesRemoved) > 0) any = true
-      map.set(a.agent, net)
-    }
-    return any ? map : null
-  }, [agents])
+  // Tasks whose agent was not recorded are in none of the rows shown. Then
+  // what each agent shipped is unknown, and a zero would be wrong.
+  const attributed = useMemo(() => {
+    const shown = new Set(segments.map((s) => s.agent))
+    return agents.some((a) => a.count > 0) && agents.every((a) => a.count === 0 || shown.has(a.agent))
+  }, [agents, segments])
   const totalSessions = useMemo(
     () => segments.reduce((sum, s) => sum + s.count, 0),
     [segments]
@@ -912,23 +829,33 @@ function AgentStackedBar({ agents }: AgentStackedBarProps) {
           </ChartTooltip>
         )}
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-[var(--wf-text-muted)]">
-        {segments.map((seg, i) => (
-          <span key={seg.agent} className="inline-flex items-center gap-1">
-            <span
-              aria-hidden="true"
-              className="inline-block w-1.5 h-1.5 rounded-full"
-              style={{ backgroundColor: agentColor(i) }}
-            />
-            <span className="text-[var(--wf-text-secondary)] font-medium">{seg.agent}</span>
-            <span className="tabular-nums">{seg.count}</span>
-            {netByAgent && (
-              <span className="tabular-nums text-[var(--wf-text-muted)]">
-                · {formatSignedLines(netByAgent.get(seg.agent) ?? 0)}
-              </span>
-            )}
-          </span>
-        ))}
+      <div className="mt-2">
+        <NumbersTable
+          title="Agents"
+          rows={segments.map((s, i) => {
+            const a = rowByAgent.get(s.agent)
+            return {
+              key: s.agent,
+              name: (
+                <span className="inline-flex items-center gap-2">
+                  <Swatch color={agentColor(i)} />
+                  {s.agent}
+                </span>
+              ),
+              columns: [
+                { label: 'Sessions', value: formatInt(s.count) },
+                { label: 'Tokens', value: a && agentTokens(a) > 0 ? formatTokens(agentTokens(a)) : '—' },
+                ...(attributed
+                  ? [
+                      { label: 'Lines', value: a ? linesOrDash(a.linesAdded, a.linesRemoved) : '—' },
+                      { label: 'Commits', value: formatInt(a?.commits ?? 0) },
+                      { label: 'Tasks done', value: formatInt(a?.count ?? 0) }
+                    ]
+                  : [])
+              ]
+            }
+          })}
+        />
       </div>
     </div>
   )

@@ -9,7 +9,8 @@ import { useFocusStore } from './stores/focus-store'
 // subscriber from task 0049 is the call site.
 import { useNotificationsStore } from './stores/notifications-store'
 import { useDigestStore } from './stores/digest-store'
-import { useDaemonStore } from './stores/daemon-store'
+import { useDaemonStore, useSessionsSupported } from './stores/daemon-store'
+import { useSessionsStore } from './stores/sessions-store'
 import { isHomeWindow } from './lib/window-scope'
 import { MiniMonitor } from './views/MiniMonitor/MiniMonitor'
 import { Sidebar } from './components/Sidebar'
@@ -21,7 +22,10 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { DaemonOutdatedBanner } from './components/DaemonOutdatedBanner'
 import { DigestModal } from './components/digest/DigestModal'
 import { CommandPalette } from './components/CommandPalette'
+import { Home } from './views/Home/Home'
 import { InboxView } from './views/Inbox/InboxView'
+import { InsightsPage } from './views/Insights/InsightsPage'
+import { SessionsPage } from './views/Sessions/SessionsPage'
 import { useInboxStore } from './stores/inbox-store'
 import { asFocusTarget } from './lib/project-nav'
 
@@ -133,6 +137,11 @@ export default function App() {
   const refreshInbox = useInboxStore((s) => s.refresh)
   const apiLevel = useDaemonStore((s) => s.apiLevel)
   useFresh(refreshInbox, { topics: ['tasks', 'sessions', 'project'], every: 5000 }, connected && apiLevel !== null)
+
+  // Every project's sessions, for the home window's pages and sidebar.
+  const fetchSessions = useSessionsStore((s) => s.fetchAll)
+  const sessionsSupported = useSessionsSupported()
+  useFresh(fetchSessions, { topics: ['sessions', 'tasks'], every: 5000 }, connected && sessionsSupported && isHomeWindow())
 
   // Open the tray-driven focus stream when the daemon connects so a click
   // in the menu bar can route the GUI to a specific project / tab. The
@@ -260,7 +269,10 @@ export default function App() {
               view === 'settings' ? <GlobalSettings /> : <ProjectView />
             ) : (
               <>
-                {view === 'home' && <InboxView />}
+                {view === 'home' && <Home />}
+                {view === 'inbox' && <InboxView />}
+                {view === 'sessions' && <SessionsPage />}
+                {view === 'insights' && <InsightsPage />}
                 {view === 'add-project' && <AddProjectWizard />}
                 {view === 'project' && <ProjectView />}
                 {view === 'settings' && <GlobalSettings />}

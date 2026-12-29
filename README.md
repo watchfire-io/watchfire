@@ -81,7 +81,7 @@ watchfire inbox                    # what waits for you, in every project
 watchfire review 12 --diff         # look at a task's work; undo it, or ask for changes
 ```
 
-The app opens on the **Inbox**, and the terminal interface shows it with `v`. A review shows the checks and the diff; comment on lines and send the comments back to an agent.
+The **Inbox** lists all of it: a page in the app, `v` in the terminal interface. A review shows the checks and the diff; comment on lines and send the comments back to an agent.
 
 ### 🌳 Sessions in Parallel Worktrees
 
@@ -89,7 +89,7 @@ Run several agents side by side in one project, each in its own git worktree: wo
 
 ### 🚀 Scale with Confidence
 
-Run agents across multiple projects in parallel. Monitor live terminal output, review results, and merge — from TUI or GUI. The GUI's integrated terminal spawns your login shell (configurable shell picker in Settings), so `PATH` matches your native terminal.
+Run agents across multiple projects in parallel. The app opens on **Home**, with your activity and every project, and **Sessions** shows each running agent with its live screen. Monitor live terminal output, review results, and merge — from TUI or GUI. The GUI's integrated terminal spawns your login shell (configurable shell picker in Settings), so `PATH` matches your native terminal.
 
 ### 📱 Supervise from Anywhere
 
@@ -141,7 +141,7 @@ Sessions that have ended are listed under **History** in the Work tab, one row p
 
 **See what the agents did**
 
-The **Insights** page and each project's **Review → Insights** lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
+The **Insights** page and each project's **Review → Insights** lead with sessions run, lines changed, tokens spent and agent time, with a calendar grid of sessions per day. The page over all projects adds a table of every project and agent; Home shows the main numbers and the grid. Tokens are read from Claude Code transcripts, so the figure is a floor when some sessions have no token data.
 
 **Choose how work finishes**
 

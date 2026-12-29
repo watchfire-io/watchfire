@@ -3,6 +3,7 @@ import { getAgentClient } from '../lib/grpc-client'
 
 const THROTTLE_MS = 250
 const MAX_LINE_CHARS = 500
+const TAIL_LINES = 12
 
 interface PreviewState {
   previews: Record<string, string>
@@ -37,30 +38,33 @@ interface SubscriptionEntry {
 
 const subscriptions = new Map<string, SubscriptionEntry>()
 
-function lastNonBlank(lines: string[]): string {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i] ?? ''
-    if (line.trim().length === 0) continue
-    const trimmed = line.trim()
-    return trimmed.length > MAX_LINE_CHARS ? trimmed.slice(0, MAX_LINE_CHARS) : trimmed
-  }
-  return ''
+/** The end of the screen, without the blank lines below it. */
+function screenTail(lines: string[]): string {
+  let end = lines.length
+  while (end > 0 && (lines[end - 1] ?? '').trim() === '') end--
+  return lines
+    .slice(Math.max(0, end - TAIL_LINES), end)
+    .map((l) => l.trimEnd().slice(0, MAX_LINE_CHARS))
+    .join('\n')
 }
 
-function flushEmit(projectId: string): void {
-  const entry = subscriptions.get(projectId)
+/** One stream per running agent; '' is the project's primary agent. */
+export const previewKey = (projectId: string, sessionId = ''): string => `${projectId}/${sessionId}`
+
+function flushEmit(key: string): void {
+  const entry = subscriptions.get(key)
   if (!entry) return
   entry.pendingTimer = null
   entry.lastEmitAt = Date.now()
   const pending = entry.pendingValue
   entry.pendingValue = null
   if (pending !== null) {
-    useAgentPreviewStore.getState().setPreview(projectId, pending)
+    useAgentPreviewStore.getState().setPreview(key, pending)
   }
 }
 
-function scheduleEmit(projectId: string, value: string): void {
-  const entry = subscriptions.get(projectId)
+function scheduleEmit(key: string, value: string): void {
+  const entry = subscriptions.get(key)
   if (!entry) return
   const now = Date.now()
   const elapsed = now - entry.lastEmitAt
@@ -71,15 +75,16 @@ function scheduleEmit(projectId: string, value: string): void {
       clearTimeout(entry.pendingTimer)
       entry.pendingTimer = null
     }
-    useAgentPreviewStore.getState().setPreview(projectId, value)
+    useAgentPreviewStore.getState().setPreview(key, value)
     return
   }
   entry.pendingValue = value
   if (entry.pendingTimer) return
-  entry.pendingTimer = setTimeout(() => flushEmit(projectId), THROTTLE_MS - elapsed)
+  entry.pendingTimer = setTimeout(() => flushEmit(key), THROTTLE_MS - elapsed)
 }
 
-function openStream(projectId: string): SubscriptionEntry {
+function openStream(projectId: string, sessionId: string): SubscriptionEntry {
+  const key = previewKey(projectId, sessionId)
   const abort = new AbortController()
   const entry: SubscriptionEntry = {
     abort,
@@ -88,26 +93,28 @@ function openStream(projectId: string): SubscriptionEntry {
     pendingValue: null,
     pendingTimer: null
   }
-  subscriptions.set(projectId, entry)
+  subscriptions.set(key, entry)
 
   void (async () => {
     const client = getAgentClient()
     try {
       for await (const buf of client.subscribeScreen(
-        { projectId },
+        { projectId, sessionId },
         { signal: abort.signal }
       )) {
-        scheduleEmit(projectId, lastNonBlank(buf.lines))
+        scheduleEmit(key, screenTail(buf.lines))
       }
     } catch (err: unknown) {
-      if (err instanceof Error && err.name !== 'AbortError') {
+      if (!abort.signal.aborted) {
         console.error('Agent preview subscription error:', err)
       }
     } finally {
-      const e = subscriptions.get(projectId)
-      if (e?.pendingTimer) clearTimeout(e.pendingTimer)
-      subscriptions.delete(projectId)
-      useAgentPreviewStore.getState().clearPreview(projectId)
+      if (entry.pendingTimer) clearTimeout(entry.pendingTimer)
+      // A later subscriber may have opened a stream of its own meanwhile.
+      if (subscriptions.get(key) === entry) {
+        subscriptions.delete(key)
+        useAgentPreviewStore.getState().clearPreview(key)
+      }
     }
   })()
 
@@ -115,24 +122,27 @@ function openStream(projectId: string): SubscriptionEntry {
 }
 
 /**
- * Acquires a shared, ref-counted subscription to the agent's screen buffer for `projectId`.
+ * Acquires a shared, ref-counted subscription to the agent's screen buffer.
  * The first caller opens the underlying gRPC stream; subsequent callers reuse it. Returns
  * a release function — the stream is aborted only when the last consumer releases.
  *
- * Updates to `useAgentPreviewStore.previews[projectId]` are throttled to <= 4 Hz.
+ * Updates to `useAgentPreviewStore.previews` are throttled to <= 4 Hz.
  */
-export function acquireAgentPreview(projectId: string): () => void {
-  let entry = subscriptions.get(projectId)
-  if (!entry) entry = openStream(projectId)
+export function acquireAgentPreview(projectId: string, sessionId = ''): () => void {
+  const key = previewKey(projectId, sessionId)
+  const entry = subscriptions.get(key) ?? openStream(projectId, sessionId)
   entry.refCount++
 
   let released = false
   return () => {
     if (released) return
     released = true
-    const e = subscriptions.get(projectId)
-    if (!e) return
-    e.refCount--
-    if (e.refCount <= 0) e.abort.abort()
+    entry.refCount--
+    if (entry.refCount > 0) return
+    entry.abort.abort()
+    if (subscriptions.get(key) === entry) {
+      subscriptions.delete(key)
+      useAgentPreviewStore.getState().clearPreview(key)
+    }
   }
 }

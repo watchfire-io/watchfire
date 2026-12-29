@@ -70,7 +70,10 @@ function Palette({ onClose }: { onClose: () => void }) {
     }
     if (home) {
       out.push(
-        { id: 'home', group: 'Go to', label: 'Home', keywords: 'inbox projects insights dashboard numbers tokens', run: () => setView('home') },
+        { id: 'home', group: 'Go to', label: 'Home', keywords: 'projects dashboard activity', run: () => setView('home') },
+        { id: 'inbox', group: 'Go to', label: 'Inbox', keywords: 'review results needs attention next', run: () => setView('inbox') },
+        { id: 'sessions', group: 'Go to', label: 'Sessions', keywords: 'agents running working', run: () => setView('sessions') },
+        { id: 'insights', group: 'Go to', label: 'Insights', keywords: 'numbers tokens lines export', run: () => setView('insights') },
         { id: 'add', group: 'Go to', label: 'Add a project', keywords: 'new folder', run: () => setView('add-project') }
       )
     } else {

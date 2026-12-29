@@ -67,12 +67,13 @@ export function visibleSessions<T extends SessionLike>(sessions: T[] | undefined
 }
 
 /**
- * Rows for the dashboard Sessions panel: only sessions with an agent running
- * (running / needs you). Finished work waiting for a finish choice is listed
- * by the Needs attention panel instead — never in both.
+ * Every running agent, plain chats included: those that need the user, then
+ * those at work, then those whose turn is over.
  */
-export function runningVisibleSessions<T extends SessionLike>(sessions: T[] | undefined): T[] {
-  return visibleSessions(sessions).filter((s) => s.isRunning)
+export function runningByAttention<T extends SessionLike>(sessions: T[] | undefined): T[] {
+  const rows = sortSessions((sessions ?? []).filter((s) => s.isRunning))
+  const over = (s: T): boolean => s.state !== 'needs_input' && s.activity === 'waiting'
+  return [...rows.filter((s) => !over(s)), ...rows.filter(over)]
 }
 
 // ---------------------------------------------------------------------------

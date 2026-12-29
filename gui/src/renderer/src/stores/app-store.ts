@@ -18,7 +18,7 @@ function safeSetItem(key: string, value: string): void {
   }
 }
 
-export type AppView = 'home' | 'project' | 'add-project' | 'settings'
+export type AppView = 'home' | 'inbox' | 'sessions' | 'insights' | 'project' | 'add-project' | 'settings'
 export type { FocusRequestTarget }
 
 export interface FocusRequest {
@@ -50,8 +50,8 @@ interface AppState {
   theme: 'system' | 'light' | 'dark'
   sidebarCollapsed: boolean
   focusRequest: FocusRequest | null
-  /** Counts the times Home was asked for: from an open result it leads back. */
-  homeRequest: number
+  /** Counts the times the Inbox was asked for: from an open result it leads back. */
+  inboxRequest: number
 
   setView: (view: AppView) => void
   selectProject: (projectId: string) => void
@@ -77,9 +77,9 @@ export const useAppStore = create<AppState>((set) => ({
   theme: 'system',
   sidebarCollapsed: safeGetItem('wf-sidebar-collapsed') === 'true',
   focusRequest: null,
-  homeRequest: 0,
+  inboxRequest: 0,
 
-  setView: (view) => set((s) => ({ view, homeRequest: view === 'home' ? s.homeRequest + 1 : s.homeRequest })),
+  setView: (view) => set((s) => ({ view, inboxRequest: view === 'inbox' ? s.inboxRequest + 1 : s.inboxRequest })),
 
   selectProject: (projectId) =>
     set({ view: 'project', selectedProjectId: projectId }),

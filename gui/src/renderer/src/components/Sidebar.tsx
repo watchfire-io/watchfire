@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Home, Search, Plus, Settings, PanelLeftClose, PanelLeft, Wifi, WifiOff, Trash2, Bell, ExternalLink, PictureInPicture2 } from 'lucide-react'
+import { Home, Search, Inbox, Bot, BarChart3, Plus, Settings, PanelLeftClose, PanelLeft, Wifi, WifiOff, Trash2, Bell, ExternalLink, PictureInPicture2 } from 'lucide-react'
 import { useDigestStore } from '../stores/digest-store'
 import { useNotificationsStore, type NotificationRecord } from '../stores/notifications-store'
 import { DndContext, closestCenter, type DragEndEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -10,6 +10,8 @@ import { useProjectsStore } from '../stores/projects-store'
 import { StatusDot } from './StatusDot'
 import { isAgentWorking } from '../lib/agent-utils'
 import { useInboxStore } from '../stores/inbox-store'
+import { useSessionsStore } from '../stores/sessions-store'
+import { useSessionsSupported } from '../stores/daemon-store'
 import { CountBadge } from './ui/Tabs'
 import { cn } from '../lib/utils'
 import { Modal } from './ui/Modal'
@@ -32,6 +34,9 @@ export function Sidebar() {
   const inbox = useInboxStore((s) => s.items)
   const needsYou = inbox.filter((it) => it.needsYou).length
   const waiting = needsYou || inbox.length
+
+  const sessionsSupported = useSessionsSupported()
+  const running = useSessionsStore((s) => s.all.filter((x) => x.isRunning).length)
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; projectId: string; projectName: string } | null>(null)
   const [confirmRemove, setConfirmRemove] = useState<{ projectId: string; projectName: string } | null>(null)
@@ -119,6 +124,13 @@ export function Sidebar() {
           label="Home"
           active={view === 'home'}
           collapsed={collapsed}
+          onClick={() => setView('home')}
+        />
+        <SidebarItem
+          icon={<Inbox size={16} />}
+          label="Inbox"
+          active={view === 'inbox'}
+          collapsed={collapsed}
           badge={
             <CountBadge
               count={waiting}
@@ -126,7 +138,22 @@ export function Sidebar() {
               title={needsYou > 0 ? `${needsYou} need you` : `${inbox.length} to review`}
             />
           }
-          onClick={() => setView('home')}
+          onClick={() => setView('inbox')}
+        />
+        <SidebarItem
+          icon={<Bot size={16} />}
+          label="Sessions"
+          active={view === 'sessions'}
+          collapsed={collapsed}
+          badge={<CountBadge count={sessionsSupported ? running : 0} title={`${running} running`} />}
+          onClick={() => setView('sessions')}
+        />
+        <SidebarItem
+          icon={<BarChart3 size={16} />}
+          label="Insights"
+          active={view === 'insights'}
+          collapsed={collapsed}
+          onClick={() => setView('insights')}
         />
 
         {/* Project list */}

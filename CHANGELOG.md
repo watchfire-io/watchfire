@@ -9,8 +9,8 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 ### Added
 
 - **Checks.** Give a project commands that finished work must pass, such as `npm test` or `make lint`. Watchfire brings the task's branch up to date with its target, runs the checks in the task's worktree, and merges exactly the commit that passed. If the target moved meanwhile, it checks again. Set them with `watchfire checks`, in the project's Settings in the app, or take the suggestions read from the repository's build files.
-- **Home.** The app opens on one page about all projects: what waits for you, what is at work, what you could do next, your numbers, and every project. It replaces the dashboard.
-- **Inbox.** What waits for you in every project: agents that ask something, work that did not pass or could not be merged, and results you have not looked at. In the app it is at the top of Home; in the terminal interface press `v`; on the command line, `watchfire inbox`.
+- **Home, Inbox, Sessions and Insights.** Four pages about all projects. Home shows your activity, the main numbers and every project; Sessions shows every running agent with its live screen; Insights has all the numbers, per project and per agent. They replace the dashboard.
+- **Inbox.** What waits for you in every project: agents that ask something, work that did not pass or could not be merged, and results you have not looked at. In the app it is a page of its own, with what you could do next; in the terminal interface press `v`; on the command line, `watchfire inbox`.
 - **Review.** One page about a task's work: how its checks did and a highlighted diff. Mark it reviewed, undo its merge with a new commit, retry, merge anyway or discard. Comment on lines and send the comments to an agent: unmerged work continues on its branch, an open pull request gets a follow-up session, merged work gets a new task. Also in the terminal interface (`d` on a done task) and as `watchfire review`.
 - **Run the app on a task's work.** Give the project a run command and start it from a review, on a port of its own. Your app has to listen on the port in `PORT`.
 - **Go to… (Cmd+K).** Finds projects, tasks and actions from any window of the app.
@@ -25,7 +25,6 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 - **Agents that stop halfway are reminded.** When an agent in an automated run ends its turn without finishing the task, Watchfire asks it to go on, twice at most. After that the task waits for you, its work is kept but not merged, and the run continues with the next one.
 - **Codex conversations can be resumed**, have a readable history, and count in the token figures.
 - **`scripts/try.sh`.** Tries a checkout in a throwaway home folder with a demo project and a pretend agent, without touching the Watchfire you use.
-
 - **Drop images on a terminal.** Drag a picture or any file onto an agent's terminal in the app, or paste a copied image into it, and the agent gets it as in its own terminal. It works for sandboxed agents too, which cannot read your Desktop. In the terminal interface, pastes now reach the agent as pastes, so dropped images work there as well.
 
 ### Changed
@@ -33,7 +32,7 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 - **The sandbox is off by default.** You choose for each project when you add it, or for all of them in Settings. **If you already use Watchfire, nothing changes by itself**: your settings file says the sandbox is on, and it stays on until you turn it off in Settings → Agents or with `watchfire sandbox --global off`.
 - **Adding a project takes two steps**: the project, and whether to use a sandbox. The description can be written later, by you or by an agent. `watchfire init` asks fewer questions too.
 - **Settings are regrouped.** Six pages instead of nine in the app's Settings, and a project's settings are split into General, Checks and Finished work.
-- **A project in the app has four tabs: Work, Review, Plan and Settings.** They replace eight. Definition is in Plan, Insights in Review, and Secrets, Worktrees and Trash in Settings. Insights over all projects are on Home.
+- **A project in the app has four tabs: Work, Review, Plan and Settings.** They replace eight. Definition is in Plan, Insights in Review, and Secrets, Worktrees and Trash in Settings. Insights over all projects have a page of their own.
 - **The app can be used from the keyboard and with a screen reader** in more places: dialogs keep and return the focus, tabs and buttons have names, and the focused element is visible.
 - **The app updates at once** when something changes, also from the command line or an agent, instead of asking the daemon every few seconds.
 - **You decide whether to trust a folder.** When Claude Code or Codex asks this about a new folder, the session waits for your answer.

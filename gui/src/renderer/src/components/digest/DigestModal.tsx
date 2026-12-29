@@ -4,11 +4,11 @@
 //   - clicking the tray's `📊 Weekly digest · last Mon` row (FOCUS_TARGET_DIGEST),
 //   - clicking a "Digests" entry in the in-app notification center.
 // Includes an Export pill (re-uses the v6.0 task 0059 useExportReport hook,
-// scope=global, format=MARKDOWN) and a "Go to Home" button that
-// closes the modal and leads to Home.
+// scope=global, format=MARKDOWN) and a "Go to Insights" button that
+// closes the modal and leads to Insights.
 
 import { useEffect } from 'react'
-import { Download, LayoutDashboard } from 'lucide-react'
+import { Download, BarChart3 } from 'lucide-react'
 import { useDigestStore } from '../../stores/digest-store'
 import { useAppStore } from '../../stores/app-store'
 import { useExportReport } from '../../hooks/useExportReport'
@@ -60,8 +60,8 @@ export function DigestModal(): React.ReactNode {
     }
   }
 
-  const goHome = (): void => {
-    setView('home')
+  const goToInsights = (): void => {
+    setView('insights')
     close()
   }
 
@@ -78,9 +78,9 @@ export function DigestModal(): React.ReactNode {
             <Download size={14} />
             {exporting ? 'Exporting…' : 'Export Markdown'}
           </Button>
-          <Button variant="secondary" size="sm" onClick={goHome}>
-            <LayoutDashboard size={14} />
-            Go to Home
+          <Button variant="secondary" size="sm" onClick={goToInsights}>
+            <BarChart3 size={14} />
+            Go to Insights
           </Button>
           <Button variant="primary" size="sm" onClick={close}>
             Close

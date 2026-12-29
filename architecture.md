@@ -379,7 +379,7 @@ Every session capability is available from all three clients; the logic lives in
 | Capability | CLI | TUI | GUI |
 |------------|-----|-----|-----|
 | Start a session by hand | `session new` (`--main` for the project checkout) | `n` (prompt overlay; worktree only) | "New session" in the Sessions tab: new worktree (with a "Start from" branch), existing worktree (resume a stopped session) or main checkout |
-| List sessions | `session list` | "Sessions (N)" group above the task groups | The project's Sessions tab (Interactive / Automated groups); cross-project panel on the dashboard |
+| List sessions | `session list` | "Sessions (N)" group above the task groups | The project's Sessions tab (Interactive / Automated groups); the Sessions page for all projects |
 | From MCP / Telegram | — | — | MCP: `list_sessions`, `start_session`, `stop_session`. Telegram: `/sessions`, `/session [main\|worktree] <prompt>`, `/session stop <slot>` (finishing stays on the three clients) |
 | Follow a session's terminal | `session attach` (Ctrl+] detaches) | `Enter` on a session row; `Esc` back to the primary agent; `[` `]` / `Ctrl+p` `Ctrl+n` switch | Click a row in the Sessions tab (the project's chat is the first row) |
 | Stop / resume | `session stop` / `session resume` | `S` / `s` on a session row | Row actions |
@@ -1272,14 +1272,14 @@ type WindowScope = { kind: 'home' } | { kind: 'project'; projectId: string } | {
 
 #### Home Window
 
-A sidebar (Go to…, Home, the project list, Settings) and one page about all projects, **Home** (`views/Home/`), where the app opens. From top to bottom:
+A sidebar (Go to…, four pages, the project list, Settings). The app opens on Home. Each page answers one question about all projects:
 
-- **Inbox** — *Needs you* first, then results to review, five at a time. An agent's question opens its session. A result opens beside the whole list (`views/Inbox/InboxView.tsx`): *Needs you*, *To review* and *Earlier* on the left, the review on the right. Escape, or Home in the sidebar, leads back. `j`/`k` move, `e` marks reviewed. After an absence a line says what happened meanwhile.
-- **At work now** and **Next** — running sessions with whose turn it is, and the next useful step for each project (run its ready tasks, write one, set up checks).
-- **Insights** (`Dashboard/InsightsRollupCard.tsx`) — sessions, lines, tokens and time over a chosen period; the chart, commits, top projects and agents open below. The period also applies to what each project row says it shipped.
-- **Projects** (`Dashboard/ProjectsSection.tsx`) — rows or cards for all projects: status dot, task counts, current task, live PTY preview, timers, wildfire phase, sorted by activity, with filters. A modifier-click opens the project's window.
+- **Home** (`views/Home/`) — how things are going. A line with what waits, what is at work and what was done today; the main numbers (sessions, lines, tokens, time) over a chosen period with the calendar grid of sessions per day; and **Projects** (`Dashboard/ProjectsSection.tsx`), rows or cards with status dot, task counts, current task, live PTY preview, timers, wildfire phase, sorted by activity, with filters. The period also applies to what each project row says it shipped. A modifier-click opens the project's window.
+- **Inbox** (`views/Inbox/`) — what asks for attention: *Needs you*, *To review*, and *Next*, the next useful step for each project (run its ready tasks, write one, set up checks). An agent's question opens its session. A result opens beside the whole list (`InboxView.tsx`): *Needs you*, *To review* and *Earlier* on the left, the review on the right. Escape, or Inbox in the sidebar, leads back. `j`/`k` move, `e` marks reviewed. The badge counts what needs the user, or else what is to review.
+- **Sessions** (`views/Sessions/SessionsPage.tsx`) — every running agent, plain chats included: project, task, agent, branch, whose turn it is, for how long, and the end of its live screen (`SubscribeScreen`, one shared stream per agent in `stores/agent-preview-store.ts`). Those that need the user come first. A click opens the session.
+- **Insights** (`views/Insights/InsightsPage.tsx`) — everything Home shows of the numbers, plus weekly, monthly and "vs lines" bars, commits, and tables of all projects and agents, with export. Both pages render `Dashboard/InsightsRollupCard.tsx` and share the chosen period.
 
-`stores/inbox-store.ts` feeds every needs-attention mark in the app (`useAttention`). The Review tab of a project uses the same list and result, with an overview of that project (`InboxHome.tsx`). Without projects Home is the first-run page.
+After an absence a line on Home or the Inbox says what happened meanwhile. `stores/inbox-store.ts` feeds every needs-attention mark in the app (`useAttention`). The Review tab of a project uses the same list and result, with an overview of that project (`InboxHome.tsx`). Without projects Home is the first-run page.
 
 **Review** (`components/review/`): `ReviewScreen` is the same in the Inbox and in a project's Review tab. The diff is highlighted (`lib/highlight.ts`) and goes side by side when there is room; a line number opens a comment on that line. Unsent comments are kept per task (`stores/review-draft-store.ts`).
 
@@ -1370,7 +1370,7 @@ Files dropped on a terminal, and images pasted into it, are inserted as a paste 
 
 **Included:**
 - Multi-window model: home window (dashboard / mission control) + independent per-project windows + optional mini-monitor (window registry, per-window PTY routing, `window-state.json` + session restore, single-instance lock)
-- Home window: Inbox, Insights and Projects on one page + tray click-through
+- Home window: Home, Inbox, Sessions and Insights pages + tray click-through
 - Add Project wizard
 - Chat-primary Project View (Chat/Branches/Logs left; Tasks/Definition/Insights/Secrets/Trash/Settings right; integrated terminal footer)
 - Wildfire mode in the GUI (control + confirm modal + Execute/Refine/Generate phase indicator)
