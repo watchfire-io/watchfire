@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
-import type { InboxItem } from '../generated/watchfire_pb'
+import type { InboxItem, InboxProject } from '../generated/watchfire_pb'
 import { getReviewClient } from '../lib/grpc-client'
 import { checksSupported } from './daemon-store'
 
@@ -8,6 +8,10 @@ import { checksSupported } from './daemon-store'
 // by App; everything that shows a part of it reads it from here.
 interface InboxState {
   items: InboxItem[]
+  /** Dealt with in the last days, newest first. */
+  recent: InboxItem[]
+  /** Where every project stands. */
+  projects: InboxProject[]
   loaded: boolean
   error: string
   refresh: () => Promise<void>
@@ -18,6 +22,8 @@ let latest = 0
 
 export const useInboxStore = create<InboxState>((set, get) => ({
   items: [],
+  recent: [],
+  projects: [],
   loaded: false,
   error: '',
 
@@ -27,7 +33,7 @@ export const useInboxStore = create<InboxState>((set, get) => ({
     try {
       const inbox = await getReviewClient().listInbox({})
       // An answer from before a change would bring back what it removed.
-      if (mine === latest) set({ items: inbox.items, loaded: true, error: '' })
+      if (mine === latest) set({ items: inbox.items, recent: inbox.recent, projects: inbox.projects, loaded: true, error: '' })
     } catch (err) {
       if (mine === latest) set({ error: String(err) })
     }

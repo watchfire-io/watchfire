@@ -312,7 +312,7 @@ export function ProjectView() {
           {page === 'insights' && <InsightsTab projectId={projectId} />}
           {page === 'tasks' && <TasksTab projectId={projectId} />}
           {page === 'definition' && <DefinitionTab projectId={projectId} project={project} />}
-          {page === 'general' && <SettingsTab projectId={projectId} project={project} />}
+          {(page === 'general' || page === 'checks' || page === 'finish') && <SettingsTab page={page} projectId={projectId} project={project} />}
           {page === 'secrets' && <SecretsTab projectId={projectId} project={project} />}
           {page === 'worktrees' && <WorktreesTab projectId={projectId} />}
           {page === 'trash' && <TrashTab projectId={projectId} />}

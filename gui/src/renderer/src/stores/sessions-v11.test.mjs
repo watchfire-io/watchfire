@@ -87,7 +87,7 @@ describe('old-daemon gate', () => {
     assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /showLanesControl\(lanesWorkflow, sessionsSupported\)/)
     assert.match(read('views', 'ProjectView', 'ModesControl.tsx'), /mode !== 'start-all' \|\| !lanesShown/)
     assert.match(read('views', 'ProjectView', 'TasksTab', 'TaskModal.tsx'), /showTaskFinishSelect\(/)
-    assert.match(read('views', 'AddProject', 'StepGitConfig.tsx'), /\{sessionsSupported && \(/)
+    assert.match(read('views', 'AddProject', 'StepProjectInfo.tsx'), /\{sessionsSupported && \(/)
     assert.match(read('views', 'Dashboard', 'SessionsPanel.tsx'), /supported \? runningVisibleSessions\(all\) : \[\]/)
   })
 })

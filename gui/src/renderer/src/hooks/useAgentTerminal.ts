@@ -3,6 +3,9 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { useAgentStore } from '../stores/agent-store'
 import { useSessionsStore } from '../stores/sessions-store'
+import { useProjectsStore } from '../stores/projects-store'
+import { useToast } from '../components/ui/Toast'
+import { acceptFiles } from '../lib/terminal-files'
 import { terminalTheme, terminalFontFamily } from '../lib/terminal-theme'
 
 interface UseAgentTerminalOptions {
@@ -42,6 +45,11 @@ export function useAgentTerminal({ projectId, containerRef, active = false, sess
   // through a ref rather than closing over a stale value.
   const sessionIdRef = useRef<string>(sessionId)
   sessionIdRef.current = sessionId
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const { toast } = useToast()
+  const toastRef = useRef(toast)
+  toastRef.current = toast
   const prevReconnectKeyRef = useRef<number>(0)
   const prevStartedAtKeyRef = useRef<string>('')
 
@@ -101,6 +109,13 @@ export function useAgentTerminal({ projectId, containerRef, active = false, sess
       sendInput(projectId, encoder.encode(data), sessionIdRef.current)
     })
 
+    const stopFiles = acceptFiles(container, term, {
+      enabled: () => activeRef.current,
+      agentProjectDir: () =>
+        useProjectsStore.getState().projects.find((p) => p.projectId === projectId)?.path ?? '',
+      onError: (message) => toastRef.current(message, 'error')
+    })
+
     // Handle resize. Bail out when the fitted rows/cols haven't actually
     // changed since the last sent resize (#0100) — scrollbar visibility
     // and tiny container nudges otherwise spam the daemon with no-op
@@ -128,6 +143,7 @@ export function useAgentTerminal({ projectId, containerRef, active = false, sess
       if (unsubDelayRef.current) clearTimeout(unsubDelayRef.current)
       unsubDelayRef.current = null
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current)
+      stopFiles()
       observer.disconnect()
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current)
       lastResizeDimsRef.current = null

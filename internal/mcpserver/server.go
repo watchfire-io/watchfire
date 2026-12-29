@@ -205,11 +205,11 @@ func jsonResult(v any) (*mcp.CallToolResult, any, error) {
 	}, nil, nil
 }
 
-const serverInstructions = `Watchfire is a local orchestrator that runs coding agents (Claude Code, Codex, Gemini CLI, opencode, Copilot CLI) on tasks inside sandboxed, git-worktree-isolated sessions, then merges the results into the project's default branch. This server is a thin facade over the Watchfire daemon on this machine.
+const serverInstructions = `Watchfire is a local orchestrator that runs coding agents (Claude Code, Codex, Gemini CLI, opencode, Copilot CLI) on tasks inside git-worktree-isolated sessions, then merges the results into the project's default branch. This server is a thin facade over the Watchfire daemon on this machine.
 
 THE FACTORY LOOP — you plan and review; Watchfire manufactures the code:
   1. create_task   — file the work with a prompt and acceptance criteria.
-  2. run_task      — start a sandboxed agent on it in an isolated worktree.
+  2. run_task      — start an agent on it in an isolated worktree.
   3. wait_for_task — block until the run finishes. On timed_out: true, call it again.
   4. get_task      — read the outcome. "done" only means the agent stopped;
                      check the success flag and failure_reason.

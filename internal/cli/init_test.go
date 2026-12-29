@@ -9,9 +9,8 @@ import (
 )
 
 // TestRunInitRejectsSandboxDeniedCwd — `watchfire init` inside a
-// sandbox-denied root (#17) fails fast with the actionable message, before
-// any prompt is shown (the check precedes all stdin reads, so this runs
-// without interactive input).
+// sandbox-denied root (#17) fails with the actionable message when the
+// project is to be sandboxed. Every prompt gets its default here.
 func TestRunInitRejectsSandboxDeniedCwd(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("privacy-root deny list is darwin-only")
@@ -22,6 +21,12 @@ func TestRunInitRejectsSandboxDeniedCwd(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 
+	if err := os.MkdirAll(filepath.Join(home, ".watchfire"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".watchfire", "settings.yaml"), []byte("version: 1\ndefaults:\n  default_agent: claude-code\n  default_sandbox: auto\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	denied := filepath.Join(home, "Desktop", "proj")
 	if err := os.MkdirAll(denied, 0o755); err != nil {
 		t.Fatal(err)

@@ -106,7 +106,6 @@ func (c *agentRunController) startUnchecked(ctx context.Context, projectID, mode
 		ProjectId:  projectID,
 		Mode:       mode,
 		TaskNumber: int32(taskNumber), //nolint:gosec // task numbers are small
-		Sandbox:    "auto",
 	})
 	if err != nil {
 		return telegram.RunStart{}, err

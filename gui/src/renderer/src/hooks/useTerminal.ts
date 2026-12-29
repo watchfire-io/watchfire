@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { useTerminalStore } from '../stores/terminal-store'
+import { useToast } from '../components/ui/Toast'
+import { acceptFiles } from '../lib/terminal-files'
 import { terminalTheme, terminalFontFamily } from '../lib/terminal-theme'
 
 interface UseTerminalOptions {
@@ -14,6 +16,10 @@ export function useTerminal({ sessionId, containerRef, visible }: UseTerminalOpt
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const { toast } = useToast()
+  const toastRef = useRef(toast)
+  toastRef.current = toast
 
   // Initialize terminal
   useEffect(() => {
@@ -40,6 +46,12 @@ export function useTerminal({ sessionId, containerRef, visible }: UseTerminalOpt
       window.watchfire.ptyWrite(sessionId, data)
     })
 
+    const stopFiles = acceptFiles(containerRef.current, term, {
+      enabled: () => true,
+      agentProjectDir: () => null,
+      onError: (message) => toastRef.current(message, 'error')
+    })
+
     // Handle resize
     const observer = new ResizeObserver(() => {
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current)
@@ -64,6 +76,7 @@ export function useTerminal({ sessionId, containerRef, visible }: UseTerminalOpt
     })
 
     return () => {
+      stopFiles()
       observer.disconnect()
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current)
       const s = useTerminalStore.getState()

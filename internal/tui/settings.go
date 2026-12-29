@@ -289,7 +289,6 @@ func (s *SettingsForm) rebuildRows() {
 	rows = append(rows,
 		SettingsField{Section: sectionAutomation, Label: "Auto-merge", Key: "auto_merge", BoolValue: p.AutoMerge, Type: fieldToggle},
 		SettingsField{Section: sectionAutomation, Label: "Auto-delete branch", Key: "auto_delete_branch", BoolValue: p.AutoDeleteBranch, Type: fieldToggle},
-		SettingsField{Section: sectionAutomation, Label: "Auto-start tasks", Key: "auto_start_tasks", BoolValue: p.AutoStartTasks, Type: fieldToggle},
 	)
 
 	// ── Workflow (v11) ───────────────────────────────────────────

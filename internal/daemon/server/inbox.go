@@ -13,6 +13,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/watchfire-io/watchfire/internal/config"
+	"github.com/watchfire-io/watchfire/internal/daemon/agent"
+	"github.com/watchfire-io/watchfire/internal/daemon/task"
 	"github.com/watchfire-io/watchfire/internal/models"
 	pb "github.com/watchfire-io/watchfire/proto"
 )
@@ -28,6 +30,7 @@ const (
 	InboxFinish       = "finish"
 	InboxPullRequest  = "pull_request"
 	InboxReview       = "review"
+	InboxRecent       = "recent" // dealt with, listed for reference
 )
 
 // inboxState is ~/.watchfire/inbox.yaml. Results from before Since are not
@@ -164,15 +167,27 @@ func firstLine(s string) string {
 	return s
 }
 
-// inboxItems lists what waits for the user in one project.
-func (s *reviewService) inboxItems(projectID, projectPath string, since time.Time) []*pb.InboxItem {
+const (
+	recentFor = 7 * 24 * time.Hour
+	maxRecent = 20
+)
+
+// projectInbox is one project's part of the Inbox.
+type projectInbox struct {
+	items, recent []*pb.InboxItem
+	project       *pb.InboxProject
+}
+
+// inbox lists what waits for the user in one project, what was dealt with
+// lately, and where the project stands. nil when it cannot be read.
+func (s *reviewService) inbox(projectID, projectPath string, since, now time.Time) *projectInbox {
 	proj, _ := config.LoadProject(projectPath)
 	if proj == nil {
 		return nil
 	}
 	item := func(kind string) *pb.InboxItem {
 		return &pb.InboxItem{
-			Kind: kind, NeedsYou: kind != InboxReview,
+			Kind: kind, NeedsYou: kind != InboxReview && kind != InboxRecent,
 			ProjectId: projectID, ProjectName: proj.Name, ProjectColor: proj.Color,
 		}
 	}
@@ -182,33 +197,57 @@ func (s *reviewService) inboxItems(projectID, projectPath string, since time.Tim
 		byNumber[t.TaskNumber] = t
 	}
 
-	var out []*pb.InboxItem //nolint:prealloc // most projects have nothing waiting
+	out := &projectInbox{project: &pb.InboxProject{
+		ProjectId: projectID, Name: proj.Name, Color: proj.Color, Tasks: int32(len(tasks)),
+		HasChecks: proj.Required(), HasDefinition: strings.TrimSpace(proj.Definition) != "",
+	}}
 	busy := map[int]bool{}
 	for _, ra := range s.sessions.manager.ListProjectAgents(projectID) {
 		busy[ra.TaskNumber] = true
+		title := ra.TaskTitle
+		if title == "" {
+			title = modeTitle(ra.Mode)
+		}
 		issue := ra.Process.GetIssue()
 		if issue == nil {
+			// The project's chat is open whether or not anything happens in it,
+			// and work whose agent is done is listed below as being checked.
+			if ra.Mode != agent.ModeChat && !agent.IsVerifying(projectPath, ra.TaskNumber) {
+				out.project.Running = append(out.project.Running, &pb.InboxRun{
+					SessionId: ra.SessionID, Mode: string(ra.Mode), TaskNumber: int32(ra.TaskNumber),
+					Title: title, StartedAt: timestamppb.New(ra.StartedAt),
+				})
+			}
 			continue
 		}
 		it := item(InboxAgent)
-		it.SessionId, it.Title = ra.SessionID, ra.TaskTitle
-		if it.Title == "" {
-			it.Title = modeTitle(ra.Mode)
-		}
+		it.SessionId, it.Title = ra.SessionID, title
 		it.Detail = issueDetail(string(issue.Type), issue.Message, issue.CooldownUntil)
 		it.At = timestamppb.New(issue.DetectedAt)
 		if t := byNumber[ra.TaskNumber]; t != nil {
 			it.Task = modelToProtoTask(t, projectID)
 		}
-		out = append(out, it)
+		out.items = append(out.items, it)
 	}
 	for _, t := range tasks {
+		if t.TaskNumber > 0 && agent.IsVerifying(projectPath, t.TaskNumber) {
+			out.project.Running = append(out.project.Running, &pb.InboxRun{
+				Mode: string(agent.ModeTask), TaskNumber: int32(t.TaskNumber), Title: t.Title, Checking: true,
+			})
+			continue
+		}
+		if !busy[t.TaskNumber] {
+			countOpen(out.project, projectPath, t)
+		}
 		if busy[t.TaskNumber] {
 			continue
 		}
 		kind, detail := inboxKind(t, since)
 		if kind == "" {
-			continue
+			if !dealtWith(t, now) {
+				continue
+			}
+			kind = InboxRecent
 		}
 		it := item(kind)
 		it.Task, it.Title, it.Detail = modelToProtoTask(t, projectID), t.Title, firstLine(detail)
@@ -216,9 +255,34 @@ func (s *reviewService) inboxItems(projectID, projectPath string, since time.Tim
 		if m, err := config.ReadMetrics(projectPath, t.TaskNumber); err == nil && m != nil {
 			it.Additions, it.Deletions, it.Files = int32(m.LinesAdded), int32(m.LinesRemoved), int32(m.FilesChanged)
 		}
-		out = append(out, it)
+		if kind == InboxRecent {
+			out.recent = append(out.recent, it)
+		} else {
+			out.items = append(out.items, it)
+		}
 	}
 	return out
+}
+
+// countOpen adds a task nobody works on to the project's open tasks.
+func countOpen(p *pb.InboxProject, projectPath string, t *models.Task) {
+	switch t.Status {
+	case models.TaskStatusDraft:
+		p.Drafts++
+	case models.TaskStatusReady:
+		p.Ready++
+		if len(task.Blockers(projectPath, t)) > 0 {
+			p.Blocked++
+		}
+	}
+}
+
+// dealtWith reports whether a task is a result of the last days that needs
+// nothing more. One that never had an agent was marked done by hand.
+func dealtWith(t *models.Task, now time.Time) bool {
+	return t.Status == models.TaskStatusDone && t.StartedAt != nil &&
+		t.VerifyState != models.VerifyChecking && t.VerifyState != models.VerifyFixing &&
+		completedAfter(t, now.Add(-recentFor))
 }
 
 func issueDetail(kind, message string, until *time.Time) string {

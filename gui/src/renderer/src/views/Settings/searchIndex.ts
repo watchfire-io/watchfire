@@ -1,26 +1,14 @@
 import {
-  Palette,
-  Sliders,
-  Terminal,
   Bell,
-  Webhook,
-  ArrowDownLeft,
+  Bot,
+  FolderPlus,
   Plug,
-  RefreshCw,
-  Info,
+  Sliders,
+  Webhook,
   type LucideIcon
 } from 'lucide-react'
 
-export type SettingsCategoryId =
-  | 'appearance'
-  | 'defaults'
-  | 'agent-paths'
-  | 'notifications'
-  | 'integrations'
-  | 'inbound'
-  | 'mcp'
-  | 'updates'
-  | 'about'
+export type SettingsCategoryId = 'general' | 'agents' | 'new-projects' | 'notifications' | 'integrations' | 'mcp'
 
 export interface SettingsCategory {
   id: SettingsCategoryId
@@ -36,15 +24,12 @@ export interface SettingsSearchEntry {
 }
 
 export const SETTINGS_CATEGORIES: SettingsCategory[] = [
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'defaults', label: 'Defaults', icon: Sliders },
-  { id: 'agent-paths', label: 'Agent Paths', icon: Terminal },
+  { id: 'general', label: 'General', icon: Sliders },
+  { id: 'agents', label: 'Agents', icon: Bot },
+  { id: 'new-projects', label: 'New projects', icon: FolderPlus },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'integrations', label: 'Integrations', icon: Webhook },
-  { id: 'inbound', label: 'Inbound', icon: ArrowDownLeft },
-  { id: 'mcp', label: 'MCP', icon: Plug },
-  { id: 'updates', label: 'Updates', icon: RefreshCw },
-  { id: 'about', label: 'About', icon: Info }
+  { id: 'mcp', label: 'MCP server', icon: Plug }
 ]
 
 export const CATEGORY_LABELS: Record<SettingsCategoryId, string> =
@@ -58,16 +43,15 @@ export const CATEGORY_LABELS: Record<SettingsCategoryId, string> =
 // back via `data-setting-field-id="<id>"` so the layout can scroll to and
 // pulse the matched element. Keep this in sync with internal/tui/globalsettings.go.
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
-  { category: 'appearance', fieldId: 'theme', label: 'Theme', keywords: ['light', 'dark', 'system', 'mode', 'color scheme'] },
+  { category: 'general', fieldId: 'theme', label: 'Theme', keywords: ['light', 'dark', 'system', 'mode', 'color scheme'] },
 
-  { category: 'defaults', fieldId: 'default-agent', label: 'Default Agent', keywords: ['agent', 'claude', 'codex', 'opencode', 'gemini', 'copilot', 'cursor'] },
-  { category: 'defaults', fieldId: 'auto-merge', label: 'Auto-merge', keywords: ['merge', 'branch', 'task'] },
-  { category: 'defaults', fieldId: 'auto-delete-branch', label: 'Auto-delete branches', keywords: ['delete', 'cleanup', 'branch', 'worktree'] },
-  { category: 'defaults', fieldId: 'auto-start-tasks', label: 'Auto-start tasks', keywords: ['chain', 'queue', 'task'] },
-  { category: 'defaults', fieldId: 'sandbox', label: 'Sandbox agents', keywords: ['sandbox', 'seatbelt', 'landlock', 'bwrap', 'isolation', 'security'] },
-  { category: 'defaults', fieldId: 'terminal-shell', label: 'Terminal shell', keywords: ['shell', 'bash', 'zsh', 'fish', 'terminal'] },
+  { category: 'agents', fieldId: 'default-agent', label: 'Agent for new projects', keywords: ['agent', 'claude', 'codex', 'opencode', 'gemini', 'copilot', 'cursor'] },
+  { category: 'new-projects', fieldId: 'auto-merge', label: 'Merge finished work', keywords: ['auto-merge', 'merge', 'branch', 'task'] },
+  { category: 'new-projects', fieldId: 'auto-delete-branch', label: 'Delete branches once merged', keywords: ['auto-delete', 'delete', 'cleanup', 'branch', 'worktree'] },
+  { category: 'agents', fieldId: 'sandbox', label: 'Sandbox', keywords: ['sandbox', 'seatbelt', 'landlock', 'bwrap', 'isolation', 'security'] },
+  { category: 'general', fieldId: 'terminal-shell', label: 'Terminal shell', keywords: ['shell', 'bash', 'zsh', 'fish', 'terminal'] },
 
-  { category: 'agent-paths', fieldId: 'agent-paths', label: 'Agent binary paths', keywords: ['path', 'binary', 'executable', 'claude', 'codex'] },
+  { category: 'agents', fieldId: 'agent-paths', label: 'Agent program paths', keywords: ['path', 'binary', 'executable', 'claude', 'codex'] },
 
   { category: 'notifications', fieldId: 'notifications-enabled', label: 'Enable notifications', keywords: ['notify', 'alert', 'master'] },
   { category: 'notifications', fieldId: 'notifications-task-failed', label: 'Notify on task failure', keywords: ['fail', 'error', 'task'] },
@@ -88,25 +72,24 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   { category: 'integrations', fieldId: 'integrations-telegram', label: 'Telegram bot token', keywords: ['telegram', 'bot token', 'botfather', 'token'] },
   { category: 'integrations', fieldId: 'integrations-telegram', label: 'Telegram paired chats', keywords: ['telegram', 'pair', 'chat', 'revoke', 'watch', 'mute'] },
 
-  { category: 'inbound', fieldId: 'inbound-listen-addr', label: 'Inbound listen address', keywords: ['port', 'host', 'echo', 'http'] },
-  { category: 'inbound', fieldId: 'inbound-public-url', label: 'Public URL', keywords: ['ngrok', 'tunnel', 'url', 'https'] },
-  { category: 'inbound', fieldId: 'inbound-rate-limit', label: 'Inbound rate limit', keywords: ['rate limit', 'throttle', 'token bucket', 'ip', 'per minute', '429'] },
-  { category: 'inbound', fieldId: 'inbound-enabled', label: 'Enable inbound', keywords: ['echo', 'webhook', 'receiver'] },
-  { category: 'inbound', fieldId: 'inbound-github-secret', label: 'GitHub webhook secret', keywords: ['github', 'hmac', 'secret'] },
-  { category: 'inbound', fieldId: 'inbound-slack-secret', label: 'Slack signing secret', keywords: ['slack', 'signing', 'secret'] },
-  { category: 'inbound', fieldId: 'inbound-discord-public-key', label: 'Discord public key', keywords: ['discord', 'ed25519', 'key'] },
-  { category: 'inbound', fieldId: 'inbound-discord-app-id', label: 'Discord application ID', keywords: ['discord', 'app id'] },
-  { category: 'inbound', fieldId: 'inbound-discord-bot-token', label: 'Discord bot token', keywords: ['discord', 'bot', 'token'] },
+  { category: 'integrations', fieldId: 'inbound-listen-addr', label: 'Inbound listen address', keywords: ['port', 'host', 'echo', 'http'] },
+  { category: 'integrations', fieldId: 'inbound-public-url', label: 'Public URL', keywords: ['ngrok', 'tunnel', 'url', 'https'] },
+  { category: 'integrations', fieldId: 'inbound-rate-limit', label: 'Inbound rate limit', keywords: ['rate limit', 'throttle', 'token bucket', 'ip', 'per minute', '429'] },
+  { category: 'integrations', fieldId: 'inbound-enabled', label: 'Enable inbound', keywords: ['echo', 'webhook', 'receiver'] },
+  { category: 'integrations', fieldId: 'inbound-github-secret', label: 'GitHub webhook secret', keywords: ['github', 'hmac', 'secret'] },
+  { category: 'integrations', fieldId: 'inbound-slack-secret', label: 'Slack signing secret', keywords: ['slack', 'signing', 'secret'] },
+  { category: 'integrations', fieldId: 'inbound-discord-public-key', label: 'Discord public key', keywords: ['discord', 'ed25519', 'key'] },
+  { category: 'integrations', fieldId: 'inbound-discord-app-id', label: 'Discord application ID', keywords: ['discord', 'app id'] },
+  { category: 'integrations', fieldId: 'inbound-discord-bot-token', label: 'Discord bot token', keywords: ['discord', 'bot', 'token'] },
 
   { category: 'mcp', fieldId: 'mcp-clients', label: 'MCP clients', keywords: ['mcp', 'model context protocol', 'claude code', 'codex', 'gemini', 'opencode', 'copilot', 'install', 'onboarding'] },
   { category: 'mcp', fieldId: 'mcp-custom-snippet', label: 'Custom MCP snippet', keywords: ['mcp', 'snippet', 'json', 'custom', 'copy', 'stdio'] },
 
-  { category: 'updates', fieldId: 'updates-check-startup', label: 'Check on startup', keywords: ['update', 'startup', 'launch'] },
-  { category: 'updates', fieldId: 'updates-auto-download', label: 'Auto-download', keywords: ['download', 'update'] },
-  { category: 'updates', fieldId: 'updates-frequency', label: 'Update frequency', keywords: ['daily', 'weekly', 'launch'] },
-  { category: 'updates', fieldId: 'updates-check-now', label: 'Check Now', keywords: ['update', 'manual'] },
+  { category: 'general', fieldId: 'updates-auto-download', label: 'Download updates automatically', keywords: ['download', 'update'] },
+  { category: 'general', fieldId: 'updates-frequency', label: 'Look for updates', keywords: ['updates', 'daily', 'weekly', 'launch', 'startup'] },
+  { category: 'general', fieldId: 'updates-check-now', label: 'Check for updates', keywords: ['update', 'manual'] },
 
-  { category: 'about', fieldId: 'about-version', label: 'Version', keywords: ['version', 'build', 'about'] }
+  { category: 'general', fieldId: 'about-version', label: 'Version', keywords: ['version', 'build', 'about'] }
 ]
 
 // matchSearchEntries returns entries whose label or keywords contain every
@@ -137,4 +120,20 @@ export function matchCategories(
   return categories.filter((c) =>
     tokens.every((t) => c.label.toLowerCase().includes(t))
   )
+}
+
+// Names that links and saved windows from before v12 may still carry.
+const OLD_CATEGORIES: Record<string, SettingsCategoryId> = {
+  appearance: 'general',
+  updates: 'general',
+  about: 'general',
+  defaults: 'agents',
+  'agent-paths': 'agents',
+  inbound: 'integrations'
+}
+
+/** The category a `#name` in the address means, or null. */
+export function categoryForHash(hash: string): SettingsCategoryId | null {
+  const name = hash.replace(/^#/, '').trim().toLowerCase()
+  return SETTINGS_CATEGORIES.find((c) => c.id === name)?.id ?? OLD_CATEGORIES[name] ?? null
 }

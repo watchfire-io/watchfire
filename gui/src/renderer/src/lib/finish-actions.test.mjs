@@ -6,9 +6,10 @@ import assert from 'node:assert/strict'
 import {
   FINISH_ACTIONS,
   CONFIGURABLE_FINISH_VALUES,
-  LEGACY_FINISH_LABEL,
   finishActionLabel,
-  workflowFinishOptions,
+  projectFinishOptions,
+  projectFinishValue,
+  finishSettings,
   taskFinishOptions,
   normalizeTaskFinish,
   waitingFinishText,
@@ -40,8 +41,8 @@ describe('finish actions', () => {
   })
 
   test('labels', () => {
-    assert.equal(finishActionLabel(''), 'Legacy (auto-merge settings)')
-    assert.equal(finishActionLabel(undefined), LEGACY_FINISH_LABEL)
+    assert.equal(finishActionLabel(''), 'Merge it')
+    assert.equal(finishActionLabel(undefined, false), 'Leave its branch and worktree')
     assert.equal(finishActionLabel('ask'), 'Ask me')
     assert.equal(finishActionLabel('pr'), 'Open PR')
     assert.equal(finishActionLabel('keep_worktree'), 'Keep worktree')
@@ -49,22 +50,21 @@ describe('finish actions', () => {
     assert.equal(finishActionLabel('teleport'), 'teleport')
   })
 
-  test('workflow select: Legacy first, then the six configurable values', () => {
-    assert.deepEqual(workflowFinishOptions(), [
-      { value: '', label: 'Legacy (auto-merge settings)' },
-      { value: 'ask', label: 'Ask me' },
-      { value: 'pr', label: 'Open PR' },
-      { value: 'push', label: 'Push branch' },
-      { value: 'merge', label: 'Merge locally' },
-      { value: 'keep_branch', label: 'Keep branch' },
-      { value: 'keep_worktree', label: 'Keep worktree' }
-    ])
+  test('project select: two settings, one choice, and back', () => {
+    assert.equal(projectFinishValue('', true), 'auto')
+    assert.equal(projectFinishValue(undefined, false), 'none')
+    assert.equal(projectFinishValue('pr', false), 'pr')
+    assert.deepEqual(finishSettings('auto'), { finishAction: '', autoMerge: true })
+    assert.deepEqual(finishSettings('none'), { finishAction: '', autoMerge: false })
+    assert.deepEqual(finishSettings('push'), { finishAction: 'push' })
+    const values = projectFinishOptions().map((o) => o.value)
+    assert.deepEqual([...values].sort(), ['auto', 'none', ...CONFIGURABLE_FINISH_VALUES].sort())
   })
 
   test('task select names what the project default resolves to', () => {
     assert.equal(taskFinishOptions('pr')[0].label, 'Project default (Open PR)')
     assert.equal(taskFinishOptions('ask')[0].label, 'Project default (Ask me)')
-    assert.equal(taskFinishOptions('')[0].label, 'Project default (Legacy (auto-merge settings))')
+    assert.equal(taskFinishOptions('')[0].label, 'Project default (Merge it)')
     assert.equal(taskFinishOptions(undefined)[0].value, '')
     assert.deepEqual(
       taskFinishOptions('pr').slice(1).map((o) => o.value),

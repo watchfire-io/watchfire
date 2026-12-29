@@ -74,7 +74,7 @@ test('Cmd+, in the home window keeps opening global settings', () => {
 test('every page has exactly one content mount, and a project opens on its work', async () => {
   const s = await src('../ProjectView.tsx')
   for (const { page } of PROJECT_TABS.flatMap((t) => t.pages)) {
-    assert.equal(s.split(`page === '${page}' && <`).length, 2, `content mount for ${page}`)
+    assert.equal(s.split(`page === '${page}'`).length, 2, `content mount for ${page}`)
   }
   assert.match(s, /useState<ProjectPage>\('sessions'\)/)
 })

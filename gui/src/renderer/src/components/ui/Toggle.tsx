@@ -6,13 +6,17 @@ interface ToggleProps {
   label?: string
   description?: string
   disabled?: boolean
+  /** Names the switch when it has no visible label of its own. */
+  ariaLabel?: string
 }
 
-export function Toggle({ checked, onChange, label, description, disabled }: ToggleProps) {
+export function Toggle({ checked, onChange, label, description, disabled, ariaLabel }: ToggleProps) {
   return (
     <label className={cn('flex items-center gap-3 cursor-pointer', disabled && 'opacity-50 pointer-events-none')}>
       <button
+        type="button"
         role="switch"
+        aria-label={ariaLabel ?? label}
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         disabled={disabled}

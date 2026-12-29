@@ -28,18 +28,20 @@ func (m *Model) v12() bool { return m.daemonAPILevel >= apiLevelV12 }
 
 // inboxState is the list behind the Inbox and the status bar's count.
 type inboxState struct {
-	Items   []*pb.InboxItem
-	Loaded  bool
-	Err     error
-	Note    string // outcome of the last action
-	cursor  int
-	polling bool
+	Items    []*pb.InboxItem
+	Projects []*pb.InboxProject
+	Loaded   bool
+	Err      error
+	Note     string // outcome of the last action
+	cursor   int
+	polling  bool
 }
 
 // InboxLoadedMsg carries a ListInbox result.
 type InboxLoadedMsg struct {
-	Items []*pb.InboxItem
-	Err   error
+	Items    []*pb.InboxItem
+	Projects []*pb.InboxProject
+	Err      error
 }
 
 // InboxTickedMsg reports that items were marked reviewed.
@@ -62,7 +64,7 @@ func loadInboxCmd(conn *grpc.ClientConn) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		resp, err := pb.NewReviewServiceClient(conn).ListInbox(ctx, &pb.ListInboxRequest{})
-		return InboxLoadedMsg{Items: resp.GetItems(), Err: err}
+		return InboxLoadedMsg{Items: resp.GetItems(), Projects: resp.GetProjects(), Err: err}
 	}
 }
 
@@ -233,7 +235,7 @@ func renderInbox(s inboxState, width, height int, now time.Time) string {
 	case !s.Loaded:
 		rows = []string{dim.Render("Loading…")}
 	case len(rows) == 0:
-		rows = []string{"Nothing is waiting for you.", dim.Render("Finished work shows up here, from every project.")}
+		rows = append([]string{"Nothing is waiting for you.", dim.Render("Finished work and questions from agents show up here, from every project."), ""}, inboxProjectRows(s.Projects, inner)...)
 	}
 	rows = window(rows, selected, selected+1, max(4, height-8))
 
@@ -246,6 +248,24 @@ func renderInbox(s inboxState, width, height int, now time.Time) string {
 	content := append([]string{head, ""}, rows...)
 	content = append(content, "", footStyle.Render(ansi.Truncate(foot, inner, "…")))
 	return reviewBoxStyle.Width(width - 2).Render(strings.Join(content, "\n"))
+}
+
+// inboxProjectRows fill an empty Inbox with where each project stands.
+func inboxProjectRows(projects []*pb.InboxProject, width int) []string {
+	dim := lipgloss.NewStyle().Foreground(colorDim)
+	rows := []string{lipgloss.NewStyle().Bold(true).Render("Projects")}
+	for _, p := range projects {
+		name := ansi.Truncate(cleanText(p.Name), 22, "…")
+		line := name + strings.Repeat(" ", 24-lipgloss.Width(name)) + review.ProjectLine(p)
+		if !p.HasChecks {
+			line += dim.Render(" · nothing tests its work")
+		}
+		rows = append(rows, ansi.Truncate(line, width, "…"))
+		for _, r := range p.Running {
+			rows = append(rows, dim.Render(ansi.Truncate(strings.Repeat(" ", 24)+cleanText(r.Title), width, "…")))
+		}
+	}
+	return append(rows, "", dim.Render(ansi.Truncate("Back in the task list, ! runs all ready tasks of this project. Checks are in its Settings.", width, "…")))
 }
 
 var reviewBoxStyle = lipgloss.NewStyle().

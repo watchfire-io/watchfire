@@ -163,7 +163,7 @@ func NewSettings() *Settings {
 			AutoMerge:        true,
 			AutoDeleteBranch: true,
 			AutoStartTasks:   true,
-			DefaultSandbox:   "auto",
+			DefaultSandbox:   SandboxSettingNone,
 			DefaultAgent:     "claude-code",
 			Notifications:    DefaultNotifications(),
 		},

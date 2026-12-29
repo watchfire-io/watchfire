@@ -14,6 +14,7 @@ import {
 import { useProjectsStore } from '../../stores/projects-store'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
+import { SettingsGroup, SettingsRow } from '../ui/SettingsGroup'
 import { Select, type SelectOption } from '../ui/Select'
 import { useToast } from '../ui/Toast'
 
@@ -94,18 +95,15 @@ export function ChecksSettings({ projectId, project, agentOptions }: Props) {
   }
 
   return (
-    <div className="pt-4 border-t border-[var(--wf-border)] space-y-4">
-      <div>
-        <h4 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider">
-          Checks
-        </h4>
-        <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
-          Commands finished work must pass before it is merged. When one fails, the agent gets the
-          output and up to three attempts to fix it; then the task waits for you.
-        </p>
-      </div>
-
-      <div className="space-y-2">
+    <div className="space-y-8">
+      <SettingsGroup
+        title="Checks"
+        description="Commands finished work must pass before it is merged. When one fails, the agent gets the output and up to three attempts to fix it; then the task waits for you."
+      >
+      <div className="px-4 py-3 space-y-2">
+        {form.checks.length === 0 && (
+          <p className="text-sm text-[var(--wf-text-secondary)]">None yet: finished work is merged as it is.</p>
+        )}
         {form.checks.map((c, i) => (
           <div key={i} className="flex items-center gap-2">
             <Input
@@ -146,13 +144,13 @@ export function ChecksSettings({ projectId, project, agentOptions }: Props) {
             <Plus size={12} /> Add check
           </Button>
           <Button variant="ghost" size="sm" onClick={() => void suggest()}>
-            Suggest from repository
+            Find them in the repository
           </Button>
         </div>
       </div>
 
       {setup !== '' && (
-        <div className="flex items-center gap-2 text-xs text-[var(--wf-text-secondary)]">
+        <div className="px-4 py-3 flex items-center gap-2 text-xs text-[var(--wf-text-secondary)]">
           <span className="min-w-0">
             Also sets the setup command to <code className="font-mono">{setup}</code>, so that new
             worktrees have their dependencies.
@@ -162,55 +160,53 @@ export function ChecksSettings({ projectId, project, agentOptions }: Props) {
           </Button>
         </div>
       )}
+        <SettingsRow label="Minutes per check" htmlFor="checks-timeout" description="A check that takes longer has failed.">
+          <Input
+            id="checks-timeout"
+            type="number"
+            min={1}
+            step={1}
+            className="w-20"
+            value={form.timeoutMinutes || ''}
+            placeholder={String(DEFAULT_CHECK_TIMEOUT)}
+            onChange={(e) => patch({ timeoutMinutes: Number(e.target.value) || 0 })}
+          />
+        </SettingsRow>
+      </SettingsGroup>
 
-      <div>
-        <Select
-          label="Reviewer"
-          id="checks-reviewer"
-          value={form.reviewer}
-          options={[{ value: '', label: 'Off' }, ...agentOptions]}
-          onChange={(v) => patch({ reviewer: v })}
-        />
-        <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
-          An agent that reads the diff once the checks pass and can ask for changes. If it cannot
-          answer, the work is not held back.
-        </p>
-      </div>
-
-      <div>
-        <Input
-          label="Minutes per check"
-          id="checks-timeout"
-          type="number"
-          min={1}
-          step={1}
-          className="w-24"
-          value={form.timeoutMinutes || ''}
-          placeholder={String(DEFAULT_CHECK_TIMEOUT)}
-          onChange={(e) => patch({ timeoutMinutes: Number(e.target.value) || 0 })}
-        />
-      </div>
-
-      <div>
-        <Input
+      <SettingsGroup title="Review">
+        <SettingsRow
+          label="Reviewing agent"
+          htmlFor="checks-reviewer"
+          description="Reads the changes once the checks pass and can ask for a fix. If it cannot answer, the work is not held back."
+        >
+          <Select
+            id="checks-reviewer"
+            value={form.reviewer}
+            options={[{ value: '', label: 'Off' }, ...agentOptions]}
+            onChange={(v) => patch({ reviewer: v })}
+          />
+        </SettingsRow>
+        <SettingsRow
           label="Run command"
-          id="checks-run-command"
-          className="font-mono"
-          value={form.runCommand}
-          placeholder="npm run dev"
-          onChange={(e) => patch({ runCommand: e.target.value })}
-        />
-        <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
-          Starts the app, so that you can try finished work from its review. The port to listen on is
-          in PORT.
-        </p>
-      </div>
+          htmlFor="checks-run-command"
+          description="Starts your app, so that you can try finished work from its review. It has to listen on the port in PORT."
+        >
+          <Input
+            id="checks-run-command"
+            className="w-72 font-mono"
+            value={form.runCommand}
+            placeholder="npm run dev"
+            onChange={(e) => patch({ runCommand: e.target.value })}
+          />
+        </SettingsRow>
+      </SettingsGroup>
 
       {error !== '' && <p className="text-xs text-[var(--wf-error)]">{error}</p>}
       {dirty && (
-        <div className="flex items-center gap-2">
+        <div className="sticky bottom-0 -mx-6 px-6 py-3 flex items-center gap-2 bg-[var(--wf-bg-primary)] border-t border-[var(--wf-border)]">
           <Button size="sm" disabled={busy} onClick={() => void save()}>
-            Save checks
+            Save
           </Button>
           <Button
             variant="ghost"

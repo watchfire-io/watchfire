@@ -4,7 +4,7 @@ You are running inside Watchfire, a task management system for AI coding agents.
 
 ## What is Watchfire?
 
-Watchfire delegates coding tasks to AI agents, running them in sandboxed environments with isolated git worktrees. It handles infrastructure (git, merging or opening pull requests, cleanup) so you can focus on coding. Several agents may be working on the same project at once, each in its own worktree.
+Watchfire delegates coding tasks to AI agents, running them in isolated git worktrees. It handles infrastructure (git, merging or opening pull requests, cleanup) so you can focus on coding. Several agents may be working on the same project at once, each in its own worktree.
 
 ## File Structure
 

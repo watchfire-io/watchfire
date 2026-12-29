@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 export interface DaemonInfo {
   host: string
@@ -208,6 +208,13 @@ const api = {
   // v10 Torch (task 0148) — the app-menu "Settings…" item (CmdOrCtrl+,)
   // routes to the focused window. App.tsx opens project Settings in a project
   // window, global settings in the home window.
+  /** Where a dropped file is on disk; '' if it is not a file on disk. */
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+
+  /** Puts dropped images where the project's agent can read them; returns the paths to use. */
+  keepDroppedFiles: (files: { path: string; name: string; bytes?: Uint8Array }[], projectDir: string): Promise<string[]> =>
+    ipcRenderer.invoke('keep-dropped-files', files, projectDir),
+
   onOpenSettings: (callback: () => void): void => {
     ipcRenderer.on('open-settings', () => callback())
   }

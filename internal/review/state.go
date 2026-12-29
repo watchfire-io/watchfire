@@ -195,6 +195,40 @@ func ItemText(it *pb.InboxItem) string {
 	return "Finished"
 }
 
+// ProjectLine says where a project stands, e.g. "1 at work, 3 ready to run".
+func ProjectLine(p *pb.InboxProject) string {
+	working, checking := 0, 0
+	for _, r := range p.GetRunning() {
+		if r.Checking {
+			checking++
+		} else {
+			working++
+		}
+	}
+	var parts []string
+	add := func(n int, text string) {
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, text))
+		}
+	}
+	add(working, "at work")
+	add(checking, "being checked")
+	add(int(p.GetReady()-p.GetBlocked()), "ready to run")
+	add(int(p.GetBlocked()), "waiting for another task")
+	if p.GetDrafts() == 1 {
+		parts = append(parts, "1 draft")
+	} else {
+		add(int(p.GetDrafts()), "drafts")
+	}
+	switch {
+	case len(parts) > 0:
+		return strings.Join(parts, ", ")
+	case p.GetTasks() == 0:
+		return "no tasks yet"
+	}
+	return "all tasks done"
+}
+
 // CanTick reports whether an Inbox item goes away by marking it reviewed.
 func CanTick(it *pb.InboxItem) bool {
 	return it.GetTask() != nil && (it.GetKind() == "review" || it.GetKind() == "task_failed")

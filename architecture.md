@@ -138,13 +138,14 @@ The `Backend` interface methods:
 | Aspect | Behavior |
 |--------|----------|
 | **Sandbox** | Cross-platform: macOS Seatbelt, Linux Landlock/bubblewrap |
-| **Backend selection** | `auto` (default): platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
+| **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on |
+| **Backend selection** | `auto`: platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
 | **macOS backend** | `sandbox-exec -f <profile>` (Seatbelt) |
 | **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed |
 | **Profile storage** | Generated at runtime from `SandboxPolicy` struct |
 | **Agent permissions** | Agent runs in "yolo mode" — full permissions within sandbox |
 | **Claude Code flag** | `--dangerously-skip-permissions` |
-| **Security model** | Agent has free reign inside sandbox; sandbox limits blast radius |
+| **Security model** | With the sandbox, the agent has free rein inside it and the sandbox limits the blast radius. Without it, the agent runs with the user's permissions; its prompt then says so (`prompts.Unsandboxed`) and asks it to stay in its worktree |
 | **Write-allowed paths** | Base policy: project dir, temp dirs, package manager caches (`~/.npm`, `~/.yarn`, `~/.pnpm-store`, `~/.cache`), dev tool caches (`~/.cargo`, `~/go`, `~/.rustup`). macOS also: `~/Library/Caches/*`, `~/Library/Application Support`. Backend-contributed extras (e.g. `~/.claude` for Claude Code, per-session `CODEX_HOME` for Codex) are merged in via `Backend.SandboxExtras()` — they are **not** hardcoded in the sandbox layer |
 | **Denied paths (read+write)** | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.npmrc`. macOS also: `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Music`, `~/Movies`, `~/Pictures`. `.env` files, `.git/hooks` (Seatbelt only — regex patterns) |
 | **Settings** | Global: `settings.yaml` → `defaults.default_sandbox`. Per-project: `project.yaml` → `sandbox`. CLI: `--sandbox <backend>` / `--no-sandbox` per run, `watchfire sandbox` for the stored settings. See "Sandbox on/off: global default + project override (v11.1)" |
@@ -161,15 +162,16 @@ The sandbox can be turned off — globally, or for one project — without passi
 | | | `on` | Always sandboxed (platform backend), whatever the global says |
 | | | `none` | Never sandboxed |
 | | | `seatbelt` / `landlock` / `bwrap` | Always sandboxed with that backend |
-| Global | `settings.yaml` → `defaults.default_sandbox` | `auto` (default) | Sandboxed, platform picks the backend |
-| | | `none` | Not sandboxed |
+| Global | `settings.yaml` → `defaults.default_sandbox` | `none` (default, v12) / empty | Not sandboxed |
+| | | `auto` | Sandboxed, platform picks the backend. The default before v12, so installs from then have it stored and stay sandboxed |
 | | | backend name | Sandboxed with that backend |
 
 - **Every existing project follows the global.** Projects created before v11.1 store `sandbox: auto`, which before v11.1 meant "platform backend" and always shadowed the global default; it now means "follow the global setting". With the global left at `auto` the result is identical.
 - **Legacy spellings are normalised.** `off` (written by the TUI before v11.1, and silently treated as "sandboxed" by the daemon) means `none`; `sandbox-exec` follows the global, as it did before. `project.Manager.UpdateProject` validates the value (`models.ValidateProjectSandbox`) and stores the canonical form (`auto` / `on` / `none` / backend); `SettingsService.UpdateSettings` validates and normalises `default_sandbox` (`auto` / `none` / backend).
 - **Changes apply to the next agent start.** A running agent keeps its sandbox.
-- **Unsandboxed runs skip the path preflight** (an explicit `none` has nothing denied to it).
-- **Surfaces.** GUI: Settings → Defaults → "Sandbox agents" toggle (global); project Settings tab → "Sandbox" select (Global setting (on|off) / On / Off). TUI: global settings → Defaults → Sandbox (space/enter toggles); project settings → Sandbox cycles Global default → On → Off. CLI: `watchfire sandbox [global|on|off]` for the project, `watchfire sandbox --global [on|off]` for the default; with no argument it prints the setting and what it resolves to.
+- **Unsandboxed runs and projects skip the path preflight**: nothing is denied to them. `CreateProject` checks the folder only if the new project will be sandboxed.
+- **Every way to start an agent follows the setting.** Before v12, runs started over MCP and Telegram forced `auto`.
+- **Surfaces.** GUI: Settings → Agents → "Sandbox" (global); project Settings → General → "Sandbox" (Like the global setting / On / Off); the second step of Add a project. A choice equal to the global setting is stored as `auto`, so that it follows later changes. CLI: `watchfire init` asks too. TUI: global settings → Defaults → Sandbox (space/enter toggles); project settings → Sandbox cycles Global default → On → Off. CLI: `watchfire sandbox [global|on|off]` for the project, `watchfire sandbox --global [on|off]` for the default; with no argument it prints the setting and what it resolves to.
 - **Older daemons.** `on` is not a backend name before v11.1; an older daemon falls through to the platform sandbox for it, so writing `on` can never disable the sandbox by accident.
 
 ### PTY & Terminal Emulation
@@ -450,7 +452,7 @@ Verifications of one project run one at a time (`verifyQueues`). The project loc
 
 **Sessions.** A hand-started session whose agent ends by itself is verified and merged like a task, unless it is a follow-up on a pull request or started from another branch. Stopping a session still means "wait for me". Choosing merge, PR or push for unchecked work verifies it first (`Manager.VerifyThenFinish`): `FinishSession` returns with `verify_state: checking`, and a repair runs in a session of its own.
 
-**Agents cannot change what they must pass.** An automated run snapshots the checks when it starts and restores them afterwards, unless they were changed through Watchfire, which records a digest under `~/.watchfire/approved-checks/`, outside the agent's sandbox.
+**Agents cannot change what they must pass.** An automated run snapshots the checks when it starts and restores them afterwards, unless they were changed through Watchfire, which records a digest under `~/.watchfire/approved-checks/`, outside the agent's sandbox. In a project without a sandbox this guards against accidents, not against an agent that sets out to change the digest.
 
 **Dependencies.** `depends_on` on a task keeps Run All and wildfire from starting it until those tasks have landed (`Task.Landed`). A parked task blocks only what depends on it. Starting one task by hand ignores it.
 
@@ -461,6 +463,8 @@ Results are stored as `<n>.checks.yaml` next to the task. `config.SuggestChecks`
 `ReviewService` answers two questions for every client: what waits for the user, and what became of one task's work.
 
 **Inbox** (`internal/daemon/server/inbox.go`). `ListInbox` returns, for one or all projects, first what needs the user — agents with an open question, work that failed its checks or could not be merged, failed tasks, work waiting for a finish choice, pull requests that need attention — then results nobody has reviewed. It is computed from the tasks and running agents; only two things are stored: `reviewed_at` on a task, and `~/.watchfire/inbox.yaml` with the time the Inbox was first asked for, so that work from before v12 does not flood it.
+
+The answer also has `recent` (dealt with in the last 7 days, at most 20) and `projects`: for each one the runs at work, the ready, blocked and draft counts, and whether it has checks and a definition. From these the clients say something useful when nothing waits: what is running, and what could be done next. `ProjectLine` in `internal/review` and `projectLine` in `gui/src/renderer/src/lib/inbox-home.ts` word it alike.
 
 **Review.** `GetReview` gives the task, its last checks, the merge commit, why an undo or running the app is not possible, and the app's state. `GetTaskDiff` gives the changes. What a task's state is called and which actions it offers is decided in the clients by one rule set, kept in step in two places: `internal/review` (TUI, CLI) and `gui/src/renderer/src/lib/review.ts`.
 
@@ -642,12 +646,8 @@ Session and PR commands refuse to run against a daemon older than API level 11 a
 3. Create initial project.yaml (generated UUID, name from folder)
 4. Append .watchfire/ to .gitignore (create if missing)
 5. Commit .gitignore change
-6. Prompt: "Project definition (optional):" → user enters text
-7. Prompt: "Project settings:"
-   - Auto-merge after task completion? (y/n)
-   - Auto-delete worktrees after merge? (y/n)
-   - Auto-start agent when task set to ready? (y/n)
-   - Default branch? (default: main)
+6. Prompt: agent, if settings name none
+7. Prompt: "Run agents in a sandbox?" (default: the global setting)
 8. Save project.yaml
 9. Register project in ~/.watchfire/projects.yaml
 ```
@@ -929,7 +929,6 @@ The Settings tab shows an inline form for project configuration.
 | **Color** | Text input (hex) | `project.color` |
 | **Auto-merge** | Toggle (on/off) | `project.auto_merge` |
 | **Auto-delete branch** | Toggle (on/off) | `project.auto_delete_branch` |
-| **Auto-start tasks** | Toggle (on/off) | `project.auto_start_tasks` |
 
 **Navigation:** `j/k` moves between fields. `Enter` or `Space` edits text fields or toggles booleans. Changes saved immediately via `UpdateProject` RPC. Brief "Saved" indicator shown in status bar on success.
 
@@ -1234,7 +1233,7 @@ type WindowScope = { kind: 'home' } | { kind: 'project'; projectId: string } | {
 
 A sidebar (Go to…, Inbox, Projects, Insights, the project list, Settings) and one page:
 
-- **Inbox** (`views/Inbox/`) — where the app opens. *Needs you* and *To review* across projects on the left, the selected item on the right: a review, or the way to an agent's terminal. `stores/inbox-store.ts` polls it every 5 s and feeds every needs-attention mark in the app (`useAttention`). `j`/`k` move, `e` marks reviewed. After an absence a line says what happened meanwhile. Without projects it is the first-run page.
+- **Inbox** (`views/Inbox/`) — where the app opens. *Needs you* and *To review* across projects on the left, *Earlier* below them, and the selected item on the right: a review, or the way to an agent's terminal. The first row, **Overview** (`InboxHome.tsx`), shows what is at work, the next useful step for each project (run its ready tasks, write one, set up checks) and where every project stands; it is what opens when nothing waits, and explains the Inbox until the first result arrives. The Review tab of a project uses the same page. `stores/inbox-store.ts` polls it every 5 s and feeds every needs-attention mark in the app (`useAttention`). `j`/`k` move, `e` marks reviewed. After an absence a line says what happened meanwhile. Without projects it is the first-run page.
 - **Projects** (`views/Dashboard/`) — cards or rows for all projects: status dot, task counts, current task, live PTY preview, timers, wildfire phase, sorted by activity. A plain or modifier-click opens the project's window.
 - **Insights** (`views/Insights/`) — numbers over all projects.
 
@@ -1242,24 +1241,13 @@ A sidebar (Go to…, Inbox, Projects, Insights, the project list, Settings) and 
 
 **Go to…** (Cmd+K, `components/CommandPalette.tsx`) finds pages, projects, tasks and actions in any window. Dialogs trap focus and give it back (`hooks/useDialog.ts`).
 
-#### Add Project Wizard (3 steps)
+#### Add Project Wizard (2 steps)
 
-**Step 1 — Project Info:**
-- Project name
-- Path (folder picker)
-- Git status (detected)
-- Branch (detected)
+**1 — Project:** folder (the picker opens by itself), name, agent, and "I share this repository with others" (`init --work-repo`). A folder that already has `.watchfire/` is added at once, with the settings it has.
 
-**Step 2 — Git Configuration:**
-- Target branch
-- Automation toggles:
-  - Auto-merge on completion (local only)
-  - Delete branch after merge (local only)
-  - Auto-start tasks
+**2 — Sandbox:** on or off, preselected from the global setting.
 
-**Step 3 — Project Definition:**
-- Rich markdown editor for project context (the shared `MarkdownEditor`, see below)
-- Skip option
+Merge and delete-branch come from the settings for new projects. The definition is written later, by hand or by an agent, from *Get started*.
 
 #### Project View (per-project window)
 
@@ -1270,9 +1258,9 @@ Each project window is one project's cockpit: four tabs, each full-width (`lib/p
 | **Work** | Where a project opens: the agents at work, the queue, ended sessions and the selected terminal — see below. The badge counts sessions, amber when one needs the user |
 | **Review** | **Results** — this project's part of the Inbox plus what was reviewed earlier, with the Review screen. **Insights** — sessions, lines, tokens, time, a calendar grid, per-agent numbers, export |
 | **Plan** | **Tasks** — by status, search, quick add, issue import; a done task opens its review. **Definition** — markdown editor. A project without work shows *Get started* (`GetStarted.tsx`) above them |
-| **Settings** | **General** — agent, sandbox, automation, checks, run command, reviewer, workflow. **Secrets**, **Worktrees** (every worktree Watchfire made: merge, remove, prune), **Trash** |
+| **Settings** | **General** — name, color, agent, sandbox, parallel tasks, mute, remove. **Checks** — checks, reviewer, run command. **Finished work** — what happens to it (one choice, stored as `finish_action` and `auto_merge`), pull requests, branches and worktrees. **Secrets**, **Worktrees** (every worktree Watchfire made: merge, remove, prune), **Trash** |
 
-Cmd+, opens Settings. Focus requests from notifications, the tray and other windows name a target (`review`, `task`, `tasks`, `new-task`, `definition`, `insights`, `settings`, `main`) that `pageForTarget` turns into a page.
+Cmd+, opens Settings. The rows and groups of both settings areas are `components/ui/SettingsGroup.tsx`. Focus requests from notifications, the tray and other windows name a target (`review`, `task`, `tasks`, `new-task`, `definition`, `insights`, `settings`, `checks`, `main`) that `pageForTarget` turns into a page.
 
 **Work tab** (`views/ProjectView/SessionsTab/`). A session is an agent at work in the project. There are two types:
 
@@ -1311,10 +1299,18 @@ An always-on-top, floating mini-window that gives a glanceable, ambient view of 
 
 | Section | Content |
 |---------|---------|
-| **Defaults** | Default branch, automation toggles for new projects |
-| **Appearance** | Theme (System/Light/Dark) |
-| **Claude CLI** | Path detection, custom path, install instructions |
-| **Updates** | Check frequency, auto-download toggle |
+| **General** | Theme, terminal shell, updates, version |
+| **Agents** | Agent for new projects, sandbox, program paths |
+| **New projects** | Merge finished work, delete branches once merged |
+| **Notifications** | What to notify about, weekly digest, sounds, quiet hours |
+| **Integrations** | Telegram, GitHub, Slack, Discord and webhooks (outgoing), and commands coming in from Slack, Discord and GitHub |
+| **MCP server** | Install Watchfire in other coding agents |
+
+The search finds single settings (`searchIndex.ts`); a test checks that every entry leads to a row. `#names` from before v12 still open the right page.
+
+#### Files in terminals (v12)
+
+Files dropped on a terminal, and images pasted into it, are inserted as a paste of their escaped path (`lib/terminal-files.ts`) — the way agents recognise an image. For an agent's terminal, an image from outside the project is first copied to `~/.watchfire/dropped/` (`gui/src/main/dropped-files.ts`; removed after a week), because a sandboxed agent cannot read the Desktop and the file behind a dragged screenshot soon disappears. The TUI does the same with the paste its terminal sends for a drop (`internal/tui/paste.go`), and forwards every paste with its bracketed-paste marks.
 
 ### Task Status Display
 
@@ -1809,7 +1805,7 @@ draft → ready → done (success: true)
 | Status | Meaning |
 |--------|---------|
 | `draft` | Created, not ready for agent |
-| `ready` | Agent can pick up (triggers auto-start if enabled) OR agent currently working |
+| `ready` | Agent can pick up OR agent currently working |
 | `done` | Completed. Check `success` flag for outcome |
 
 **User reference:** `watchfire task 1` (uses task_number, not task_id)
@@ -1828,7 +1824,7 @@ default_agent: "claude-code"
 sandbox: "auto"                         # v11.1: "auto" (follow global) | "on" | "none" | "seatbelt" | "landlock" | "bwrap"
 auto_merge: true
 auto_delete_branch: true
-auto_start_tasks: true
+auto_start_tasks: true                  # stored for older versions; nothing reads it, and no client shows it since v12
 definition: |
   # Project Name
 
@@ -1887,7 +1883,7 @@ defaults:
   auto_merge: true
   auto_delete_branch: true
   auto_start_tasks: true
-  default_sandbox: "auto"             # v11.1: "auto" (sandboxed) | "none" | backend name; projects set to "auto" follow this
+  default_sandbox: "none"             # "none" (default since v12) | "auto" (sandboxed) | backend name; projects set to "auto" follow this
   default_agent: "claude-code"
 
 updates:
@@ -2402,12 +2398,10 @@ message Event {
 **Interactive prompts (client displays, daemon executes):**
 ```
 3. Prompt: "Project name:" (default: folder name)
-4. Prompt: "Project definition (optional):"
-5. Prompt: "Project settings:"
-   └─ Auto-merge after task completion? (y/n) [default: y]
-   └─ Auto-delete worktrees after merge? (y/n) [default: y]
-   └─ Auto-start agent when task set to ready? (y/n) [default: y]
-   └─ Default branch? [default: main]
+4. Prompt: agent, if settings name none
+5. Prompt: "Run agents in a sandbox?" [default: the global setting]
+   (merge and delete-branch come from settings; the definition is written later,
+   by hand or with `watchfire generate`)
 
 6. Client calls daemon CreateProject RPC with all inputs
 ```
@@ -2601,14 +2595,14 @@ Each phase is a separate agent process. The daemon manages all transitions.
 
 **Entry:** Dashboard "Add Project" button or sidebar
 
-**Step 1 — Project Info:**
+**Step 1 — Project:**
 ```
 1. Folder picker opens ("New Folder" option available)
 2. User selects/creates folder
 3. If existing project (.watchfire/ exists):
    └─ Import project, register, navigate to Project View
    └─ Skip wizard
-4. Display: Project name, path, git status, branch
+4. Name and agent are filled in; user can change them
 5. Click "Next"
 ```
 

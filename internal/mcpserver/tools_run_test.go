@@ -109,8 +109,8 @@ func TestRunTaskHappyPath(t *testing.T) {
 	if got.Rows != 0 || got.Cols != 0 {
 		t.Errorf("rows/cols must be 0 (daemon defaults), got %d/%d", got.Rows, got.Cols)
 	}
-	if got.Sandbox != "auto" {
-		t.Errorf("sandbox = %q, want auto", got.Sandbox)
+	if got.Sandbox != "" {
+		t.Errorf("sandbox override = %q, want none: the project decides", got.Sandbox)
 	}
 
 	res := out.(runStarted)
@@ -150,7 +150,7 @@ func TestRunAllAndWildfireModes(t *testing.T) {
 			if got.Mode != tc.wantMode {
 				t.Errorf("mode = %q, want %q", got.Mode, tc.wantMode)
 			}
-			if got.TaskNumber != 0 || got.Sandbox != "auto" {
+			if got.TaskNumber != 0 || got.Sandbox != "" {
 				t.Errorf("unexpected request: %+v", got)
 			}
 			if res := out.(runStarted); !res.Started {

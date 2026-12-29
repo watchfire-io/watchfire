@@ -654,6 +654,9 @@ func (m *Model) handleTerminalKey(msg tea.KeyMsg) tea.Cmd {
 	// Forward all other input to the agent the terminal follows — the
 	// primary agent, or the attached session (v11).
 	if m.terminalTargetRunning() && m.conn != nil {
+		if msg.Paste {
+			return pasteCmd(m.conn, m.projectID, m.attachedSessionID, m.project.GetPath(), string(msg.Runes))
+		}
 		var data []byte
 		switch msg.Type {
 		case tea.KeyEnter:

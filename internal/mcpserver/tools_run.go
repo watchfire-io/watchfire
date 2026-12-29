@@ -19,7 +19,7 @@ const (
 var runTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupRun, Name: "run_task", Title: "Run task",
-		Description: "Start a sandboxed coding agent on one task (status \"draft\" or \"ready\"; already-done tasks are rejected). The agent works in an isolated git worktree; when it marks the task done the daemon stops it and merges the branch into the project's default branch. Watchfire runs at most one agent per project: if one is already running this errors immediately, naming its mode and task — it never queues or replaces the run (use stop_agent or wait_for_task first). Returns immediately with the started agent status; the run itself takes minutes, so call wait_for_task next to block until it completes.",
+		Description: "Start a coding agent on one task (status \"draft\" or \"ready\"; already-done tasks are rejected). The agent works in an isolated git worktree; when it marks the task done the daemon stops it and merges the branch into the project's default branch. Watchfire runs at most one agent per project: if one is already running this errors immediately, naming its mode and task — it never queues or replaces the run (use stop_agent or wait_for_task first). Returns immediately with the started agent status; the run itself takes minutes, so call wait_for_task next to block until it completes.",
 	}, handleRunTask),
 	newTool(toolSpec{
 		Group: groupRun, Name: "run_all", Title: "Run all ready tasks",
@@ -33,7 +33,7 @@ var runTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupRun, Name: "stop_agent", Title: "Stop agent",
 		Destructive: true, Idempotent: true,
-		Description: "Stop the agent running in a project (SIGTERM to the sandboxed process; the daemon cleans up). Also breaks run_all / wildfire chaining — no next task is started. In-progress work stays in the task's worktree, uncommitted or unmerged rather than lost. Safe to call when nothing is running: returns stopped: false instead of an error.",
+		Description: "Stop the agent running in a project (SIGTERM to its process; the daemon cleans up). Also breaks run_all / wildfire chaining — no next task is started. In-progress work stays in the task's worktree, uncommitted or unmerged rather than lost. Safe to call when nothing is running: returns stopped: false instead of an error.",
 	}, handleStopAgent),
 	// Registry group "inspect", not "run": get_agent_status is pure
 	// observation, so --read-only serving must keep it. The group field
@@ -329,14 +329,13 @@ func (s *server) requireNoRunningAgent(ctx context.Context, projectID string) er
 }
 
 // startAgentRequest builds the common StartAgent request: rows/cols 0 (daemon
-// default PTY size) and sandbox "auto" (project setting decides).
+// default PTY size) and no sandbox override (the project setting decides).
 func startAgentRequest(projectID, mode string, taskNumber int32) *pb.StartAgentRequest {
 	return &pb.StartAgentRequest{
 		Meta:       &pb.RequestMeta{Origin: "mcp"},
 		ProjectId:  projectID,
 		Mode:       mode,
 		TaskNumber: taskNumber,
-		Sandbox:    "auto",
 	}
 }
 

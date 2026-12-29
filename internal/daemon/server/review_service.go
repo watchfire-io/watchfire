@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -31,14 +32,21 @@ func (s *reviewService) ListInbox(_ context.Context, req *pb.ListInboxRequest) (
 	if req.ProjectId != "" && index.FindProject(req.ProjectId) == nil {
 		return nil, fmt.Errorf("project not found: %s", req.ProjectId)
 	}
-	since := inboxSince()
+	since, now := inboxSince(), time.Now()
 	out := &pb.Inbox{}
 	for _, entry := range index.Projects {
-		if req.ProjectId == "" || entry.ProjectID == req.ProjectId {
-			out.Items = append(out.Items, s.inboxItems(entry.ProjectID, entry.Path, since)...)
+		if req.ProjectId != "" && entry.ProjectID != req.ProjectId {
+			continue
+		}
+		if p := s.inbox(entry.ProjectID, entry.Path, since, now); p != nil {
+			out.Items = append(out.Items, p.items...)
+			out.Recent = append(out.Recent, p.recent...)
+			out.Projects = append(out.Projects, p.project)
 		}
 	}
 	sortInbox(out.Items)
+	sortInbox(out.Recent)
+	out.Recent = out.Recent[:min(len(out.Recent), maxRecent)]
 	return out, nil
 }
 

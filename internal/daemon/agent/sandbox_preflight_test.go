@@ -124,6 +124,7 @@ func TestStartAgentSandboxPreflight(t *testing.T) {
 		ProjectName: "legacy",
 		ProjectPath: projPath,
 		Mode:        ModeChat,
+		Sandbox:     SandboxAuto,
 	})
 	if err == nil {
 		t.Fatal("StartAgent under ~/Desktop succeeded, want preflight refusal")

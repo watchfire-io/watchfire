@@ -9,6 +9,8 @@ export type ProjectPage =
   | 'tasks'
   | 'definition'
   | 'general'
+  | 'checks'
+  | 'finish'
   | 'secrets'
   | 'worktrees'
   | 'trash'
@@ -36,6 +38,8 @@ export const PROJECT_TABS: { tab: ProjectTab; label: string; pages: { page: Proj
     label: 'Settings',
     pages: [
       { page: 'general', label: 'General' },
+      { page: 'checks', label: 'Checks' },
+      { page: 'finish', label: 'Finished work' },
       { page: 'secrets', label: 'Secrets' },
       { page: 'worktrees', label: 'Worktrees' },
       { page: 'trash', label: 'Trash' }
@@ -57,6 +61,7 @@ export type FocusRequestTarget =
   | 'definition'
   | 'insights'
   | 'settings'
+  | 'checks'
 
 const FOCUS_TARGETS: FocusRequestTarget[] = [
   'main',
@@ -66,7 +71,8 @@ const FOCUS_TARGETS: FocusRequestTarget[] = [
   'new-task',
   'definition',
   'insights',
-  'settings'
+  'settings',
+  'checks'
 ]
 
 /** A target that arrived as text from another window. */
@@ -89,6 +95,8 @@ export function pageForTarget(target: string): ProjectPage {
       return 'insights'
     case 'settings':
       return 'general'
+    case 'checks':
+      return 'checks'
     default:
       return 'sessions'
   }

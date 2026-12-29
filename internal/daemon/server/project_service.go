@@ -51,6 +51,8 @@ func (s *projectService) CreateProject(_ context.Context, req *pb.CreateProjectR
 		Path:             req.Path,
 		Name:             req.Name,
 		Definition:       req.Definition,
+		DefaultAgent:     req.DefaultAgent,
+		Sandbox:          req.Sandbox,
 		AutoMerge:        req.AutoMerge,
 		AutoDeleteBranch: req.AutoDeleteBranch,
 		AutoStartTasks:   req.AutoStartTasks,

@@ -5,6 +5,7 @@ import { getProjectClient } from '../../lib/grpc-client'
 import { daemonErrorText } from '../../lib/finish-actions'
 import { buildWorkflowUpdate } from '../../lib/workflow'
 import { useProjectsStore } from '../../stores/projects-store'
+import { useAgentStore } from '../../stores/agent-store'
 import { useChecksSupported } from '../../stores/daemon-store'
 import { Button } from '../../components/ui/Button'
 import type { CheckSuggestion } from '../../generated/watchfire_pb'
@@ -23,6 +24,7 @@ const hiddenKey = (id: string): string => `wf-get-started-hidden:${id}`
 export function GetStarted({ project, tasks, loaded, onGo }: Props) {
   const supported = useChecksSupported()
   const fetchProjects = useProjectsStore((s) => s.fetchProjects)
+  const startAgent = useAgentStore((s) => s.startAgent)
   const [hidden, setHidden] = useState(() => localStorage.getItem(hiddenKey(project.projectId)) === 'true')
   const [found, setFound] = useState<CheckSuggestion | null>(null)
   const [error, setError] = useState('')
@@ -56,13 +58,24 @@ export function GetStarted({ project, tasks, loaded, onGo }: Props) {
       await fetchProjects()
     })
 
+  const describe = (): Promise<void> =>
+    guard(async () => {
+      await startAgent(project.projectId, 'generate-definition')
+      onGo('main')
+    })
+
   const suggested = found?.checks?.checks ?? []
   const steps = [
     {
       done: project.definition.trim() !== '',
       title: 'Describe the project',
       text: 'Every agent reads it before it starts.',
-      action: <Button size="sm" variant="secondary" onClick={() => onGo('definition')}>Write it</Button>
+      action: (
+        <span className="flex gap-2">
+          <Button size="sm" disabled={busy} onClick={() => void describe()}>Let an agent write it</Button>
+          <Button size="sm" variant="secondary" onClick={() => onGo('definition')}>Write it</Button>
+        </span>
+      )
     },
     {
       done: (project.checks?.checks.length ?? 0) > 0,
@@ -72,14 +85,14 @@ export function GetStarted({ project, tasks, loaded, onGo }: Props) {
           ? 'Commands such as your tests. Without any, finished work is merged as it is.'
           : suggested.length > 0
             ? `Found: ${suggested.map((c) => c.command).join(', ')}`
-            : 'No commands were found. You can enter your own in Settings.',
+            : 'No commands were found. You can enter your own.',
       action:
         suggested.length > 0 ? (
           <Button size="sm" disabled={busy} onClick={() => void use()}>Use these</Button>
         ) : found === null ? (
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void find()}>Find them</Button>
         ) : (
-          <Button size="sm" variant="secondary" onClick={() => onGo('settings')}>Open Settings</Button>
+          <Button size="sm" variant="secondary" onClick={() => onGo('checks')}>Enter them</Button>
         )
     },
     {

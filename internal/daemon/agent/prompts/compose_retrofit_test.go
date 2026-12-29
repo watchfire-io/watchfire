@@ -60,3 +60,15 @@ func TestNewRetrofitTaskTruncatesLongPrompts(t *testing.T) {
 		t.Errorf("nil success should read as %q, got %q", "completed", rt.Outcome)
 	}
 }
+
+func TestUnsandboxedPromptSaysSo(t *testing.T) {
+	proj := &models.Project{Definition: "Keep it small."}
+	in := ComposePrompt(proj)
+	out := Unsandboxed(in)
+	if strings.Contains(out, sandboxHeading) || !strings.Contains(out, "## No Sandbox") {
+		t.Fatal("the sandbox section was not replaced")
+	}
+	if !strings.HasSuffix(out, "## Project Instructions\n\nKeep it small.") || !strings.Contains(out, "## Project Memory") {
+		t.Fatal("the rest of the prompt changed")
+	}
+}

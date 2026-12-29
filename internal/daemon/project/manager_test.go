@@ -222,7 +222,7 @@ func TestCreateProjectRejectsSandboxDeniedPath(t *testing.T) {
 
 	for _, dir := range []string{"Desktop", "Documents", "Downloads"} {
 		denied := filepath.Join(home, dir, "proj")
-		if _, err := NewManager().CreateProject(CreateOptions{Path: denied, Name: "proj"}); err == nil {
+		if _, err := NewManager().CreateProject(CreateOptions{Path: denied, Name: "proj", Sandbox: "on"}); err == nil {
 			t.Fatalf("CreateProject under ~/%s succeeded, want rejection", dir)
 		} else {
 			if !strings.Contains(err.Error(), "~/"+dir) || !strings.Contains(err.Error(), "sandbox blocks") {
@@ -244,6 +244,7 @@ func TestCreateProjectRejectsSandboxDeniedPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := models.NewProject("denied-import-id", "existing", imported)
+	p.Sandbox = "on"
 	if err := config.SaveProject(imported, p); err != nil {
 		t.Fatal(err)
 	}

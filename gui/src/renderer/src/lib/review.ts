@@ -40,6 +40,19 @@ export function nextSelection(before: string[], after: string[], key: string): s
   return after[0] ?? ''
 }
 
+// The row that shows where everything stands rather than one result.
+export const HOME_ROW = 'home'
+
+/**
+ * The row to show when the lists change: one that is still there stays; one
+ * that was dealt with gives way to the next that waits, or to the overview.
+ */
+export function nextRow(waitingBefore: string[], waiting: string[], all: string[], key: string): string {
+  if (key !== '' && all.includes(key) && !(waitingBefore.includes(key) && !waiting.includes(key))) return key
+  if (key === '' || waitingBefore.includes(key)) return nextSelection(waitingBefore, waiting, key) || HOME_ROW
+  return HOME_ROW
+}
+
 /** Moves the selection through the rows, stopping at either end. */
 export function stepSelection(keys: string[], key: string, delta: number): string {
   if (keys.length === 0) return ''

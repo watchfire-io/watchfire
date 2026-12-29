@@ -57,3 +57,17 @@ func TestStateOf(t *testing.T) {
 		t.Errorf("Sentence = %q", got)
 	}
 }
+
+func TestProjectLine(t *testing.T) {
+	for want, p := range map[string]*pb.InboxProject{
+		"no tasks yet":   {},
+		"all tasks done": {Tasks: 3},
+		"1 at work, 1 being checked, 2 ready to run, 1 waiting for another task, 1 draft": {
+			Tasks: 9, Ready: 3, Blocked: 1, Drafts: 1, Running: []*pb.InboxRun{{}, {Checking: true}},
+		},
+	} {
+		if got := ProjectLine(p); got != want {
+			t.Errorf("ProjectLine = %q, want %q", got, want)
+		}
+	}
+}

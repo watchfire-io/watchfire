@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { changesHint, inboxKey, nextSelection, reviewState, stepSelection, whileAwayText } from './review.ts'
+import { changesHint, inboxKey, nextRow, nextSelection, reviewState, stepSelection, whileAwayText } from './review.ts'
 
 const task = (over = {}) => ({
   status: 'done', success: true, failureReason: '', mergeFailureReason: '', finishState: '', finishedWith: '',
@@ -75,4 +75,18 @@ describe('the Inbox list', () => {
     assert.equal(whileAwayText(items, 200_000), '')
     assert.equal(whileAwayText(items.slice(2, 3), 0), '1 item needs you')
   })
+})
+
+test('nextRow: on to the next that waits, then to the overview', () => {
+  const all = ['home', 'a', 'b', 'old']
+  assert.equal(nextRow([], ['a', 'b'], all, ''), 'a')
+  assert.equal(nextRow([], [], ['home', 'old'], ''), 'home')
+  assert.equal(nextRow(['a', 'b'], ['a', 'b'], all, 'b'), 'b')
+  // Dealt with: it is still listed, under Earlier, but the next one is shown.
+  assert.equal(nextRow(['a', 'b'], ['b'], all, 'a'), 'b')
+  assert.equal(nextRow(['a'], [], ['home', 'a'], 'a'), 'home')
+  // Someone reading the overview or an old result is left there.
+  assert.equal(nextRow(['a'], ['a', 'b'], all, 'home'), 'home')
+  assert.equal(nextRow(['a'], ['b'], all, 'old'), 'old')
+  assert.equal(nextRow(['a'], ['a'], ['home', 'a'], 'gone'), 'home')
 })

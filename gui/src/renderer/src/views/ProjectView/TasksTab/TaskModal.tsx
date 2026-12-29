@@ -191,7 +191,7 @@ export function TaskModal({ open, onClose, projectId, task }: Props) {
           <Select
             label="When done"
             value={finish}
-            options={taskFinishOptions(project?.workflow?.finishAction)}
+            options={taskFinishOptions(project?.workflow?.finishAction, project?.autoMerge ?? true)}
             onChange={setFinish}
           />
         )}

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join, delimiter } from 'path'
 import { homedir } from 'os'
 import { spawn } from 'child_process'
+import { keepDropped, type DroppedFile } from './dropped-files'
 import { getDaemonInfo, ensureDaemon } from './daemon'
 import { installCLI, needsInstall } from './cli-installer'
 import * as ptyManager from './pty-manager'
@@ -154,6 +155,9 @@ export function setupIpc(): void {
   ipcMain.handle('pty-resize', (_ev, id: string, cols: number, rows: number) => ptyManager.resizePty(id, cols, rows))
   ipcMain.handle('pty-destroy', (_ev, id: string) => ptyManager.destroyPty(id))
   ipcMain.handle('pty-destroy-all', () => ptyManager.destroyAll())
+  ipcMain.handle('keep-dropped-files', (_ev, files: DroppedFile[], projectDir: string) =>
+    keepDropped(files, projectDir, join(homedir(), '.watchfire', 'dropped'))
+  )
   ipcMain.handle('get-daemon-info', () => {
     return getDaemonInfo()
   })

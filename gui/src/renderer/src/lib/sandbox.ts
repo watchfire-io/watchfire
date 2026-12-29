@@ -1,7 +1,7 @@
 // v11.1 — sandbox settings. Mirrors internal/models/sandbox.go.
 //
-// Global (settings.defaults.defaultSandbox): "auto" = agents run sandboxed
-// (default), "none" = they don't. A backend name ("seatbelt", "landlock",
+// Global (settings.defaults.defaultSandbox): "none" or unset = agents
+// run without a sandbox (the default since v12), "auto" = sandboxed. A backend name ("seatbelt", "landlock",
 // "bwrap") also means sandboxed.
 //
 // Project (project.sandbox): "auto" / "" = follow the global setting,
@@ -13,7 +13,7 @@ export type ProjectSandboxChoice = 'auto' | 'on' | 'none'
 /** Whether the global default runs agents sandboxed. */
 export function globalSandboxOn(value: string | undefined): boolean {
   const v = (value ?? '').trim().toLowerCase()
-  return !(v === 'none' || v === 'off' || v === 'false' || v === 'disabled')
+  return v !== '' && !(v === 'none' || v === 'off' || v === 'false' || v === 'disabled')
 }
 
 /** Value to store for the global toggle. */
@@ -52,8 +52,17 @@ export function effectiveSandboxOn(projectValue: string | undefined, globalValue
 /** Options for the project-level select. */
 export function projectSandboxOptions(globalValue: string | undefined): { value: ProjectSandboxChoice; label: string }[] {
   return [
-    { value: 'auto', label: `Global setting (${globalSandboxOn(globalValue) ? 'on' : 'off'})` },
-    { value: 'on', label: 'On — always sandboxed' },
-    { value: 'none', label: 'Off — no sandbox' }
+    { value: 'auto', label: `Like the global setting (${globalSandboxOn(globalValue) ? 'on' : 'off'})` },
+    { value: 'on', label: 'On' },
+    { value: 'none', label: 'Off' }
   ]
 }
+
+/** What to store for a project whose user picked on or off: a choice equal to the global setting follows it. */
+export function projectSandboxValue(on: boolean, globalValue: string | undefined): ProjectSandboxChoice {
+  if (on === globalSandboxOn(globalValue)) return 'auto'
+  return on ? 'on' : 'none'
+}
+
+export const SANDBOX_HELP =
+  'Keeps agents out of your credentials and personal folders, and lets them write only to the project and to caches. Without it they run with your permissions.'

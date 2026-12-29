@@ -189,3 +189,34 @@ func TestE2EParkedTaskIsInTheInboxAndRuns(t *testing.T) {
 		t.Errorf("after stop: %+v, %v", app, err)
 	}
 }
+
+func TestE2EInboxSaysWhereProjectsStand(t *testing.T) {
+	t.Setenv("FAKE_AGENT_TASK_SECONDS", "0")
+	e := newE2E(t)
+	id, _ := e.project("standing", nil, false)
+	list := func() *pb.Inbox {
+		got, err := e.review.ListInbox(e.ctx(), &pb.ListInboxRequest{})
+		if err != nil || len(got.Projects) != 1 {
+			t.Fatalf("inbox = %+v, %v", got, err)
+		}
+		return got
+	}
+	if p := list().Projects[0]; p.Tasks != 0 || p.HasChecks {
+		t.Fatalf("new project = %+v", p)
+	}
+	n := e.readyTask(id, "one")
+	if p := list().Projects[0]; p.Tasks != 1 || p.Ready != 1 || p.Blocked != 0 {
+		t.Fatalf("with a ready task = %+v", p)
+	}
+	e.runTask(id, n)
+	e.waitFor("the result in the inbox", 20*time.Second, func() bool { return e.inboxHas(id, InboxReview, n) })
+	if got := list(); len(got.Recent) != 0 || got.Projects[0].Ready != 0 {
+		t.Fatalf("a result was listed twice: %+v", got)
+	}
+	if _, err := e.review.SetReviewed(e.ctx(), &pb.SetReviewedRequest{ProjectId: id, TaskNumbers: []int32{n}, Reviewed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(); len(got.Items) != 0 || len(got.Recent) != 1 || got.Recent[0].NeedsYou {
+		t.Fatalf("reviewed result = %+v", got)
+	}
+}

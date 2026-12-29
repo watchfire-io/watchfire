@@ -39,7 +39,7 @@ cd "$repo/gui" && exec npx electron-vite dev -- --user-data-dir="$home/app"
 A
 chmod +x "$home/bin/"*
 
-printf 'version: 1\nagents:\n  claude-code:\n    path: %s\ndefaults:\n  default_agent: claude-code\n' "$home/bin/pretend-agent" > "$home/.watchfire/settings.yaml"
+printf 'version: 1\nagents:\n  claude-code:\n    path: %s\ndefaults:\n  default_agent: claude-code\n  default_sandbox: none\n  auto_merge: true\n  auto_delete_branch: true\n' "$home/bin/pretend-agent" > "$home/.watchfire/settings.yaml"
 printf 'version: 1\nprojects:\n  - project_id: try-demo\n    name: demo\n    path: %s\n    position: 1\n' "$demo" > "$home/.watchfire/projects.yaml"
 printf 'version: 1\nproject_id: try-demo\nname: demo\nstatus: active\ndefault_agent: claude-code\nsandbox: auto\nauto_merge: true\nauto_delete_branch: true\nauto_start_tasks: true\nnext_task_number: 5\nrun_command: sh serve.sh\n' > "$demo/.watchfire/project.yaml"
 task() { printf "version: 1\ntask_id: trydemo$1\ntask_number: $1\ntitle: '$2'\nprompt: Pretend work.\nstatus: ready\nposition: $1\n${3:-}" > "$demo/.watchfire/tasks/000$1.yaml"; }

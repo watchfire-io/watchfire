@@ -280,7 +280,7 @@ func (g *GlobalSettingsForm) Load(s *pb.Settings) {
 	}
 	g.defaultIndex = 0
 	g.terminalShell = ""
-	g.sandboxOn = true
+	g.sandboxOn = false
 	if s != nil && s.Defaults != nil {
 		g.sandboxOn = models.SandboxEnabled(models.ResolveSandbox("", "", s.Defaults.DefaultSandbox))
 		for i, o := range g.defaultOptions {
@@ -1226,9 +1226,9 @@ func (g *GlobalSettingsForm) renderDefaultsRows() []string {
 	}
 	// Global sandbox default (v11.1).
 	slabel := labelStyle.Render("Sandbox:")
-	sval := "On — projects set to Global default run sandboxed"
+	sval := "On — projects that follow this setting run sandboxed"
 	if !g.sandboxOn {
-		sval = "Off — projects set to Global default run unsandboxed"
+		sval = "Off — agents run with your permissions unless a project turns it on"
 	}
 	sline := "  " + slabel + " " + settingsValueStyle.Render(sval)
 	if g.cursor == g.sandboxCursor() && g.pane == paneFields && !g.searchOpen {

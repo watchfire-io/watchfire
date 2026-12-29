@@ -39,6 +39,8 @@ type CreateOptions struct {
 	// of appending to and committing .gitignore, so init leaves no trace in
 	// a repository the user does not own.
 	GitExclude bool
+	// v12 — Sandbox is the project's own setting; "" follows the global one.
+	Sandbox string
 	// v11 — optional workflow settings applied at creation.
 	Workflow *Workflow
 }
@@ -206,6 +208,25 @@ func (m *Manager) GetProject(projectID string) (ProjectWithEntry, error) {
 	}, nil
 }
 
+// createsSandboxed reports whether the project's agents will be sandboxed. An
+// imported project keeps the setting it has.
+func createsSandboxed(opts CreateOptions) (bool, error) {
+	value := opts.Sandbox
+	if err := models.ValidateProjectSandbox(value); err != nil {
+		return false, err
+	}
+	if config.ProjectExists(opts.Path) {
+		if p, err := config.LoadProject(opts.Path); err == nil && p != nil {
+			value = p.Sandbox
+		}
+	}
+	global := ""
+	if settings, err := config.LoadSettings(); err == nil && settings != nil {
+		global = settings.Defaults.DefaultSandbox
+	}
+	return models.SandboxEnabled(models.ResolveSandbox("", value, global)), nil
+}
+
 // CreateProject initializes a new project, or imports an existing one if
 // the folder already contains a .watchfire/ directory.
 func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
@@ -213,7 +234,12 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 	// (e.g. ~/Desktop) with the actionable message — agents could never run
 	// there. Covers both the gRPC CreateProject path (GUI wizard) and the
 	// in-process `watchfire init` path, for new projects and imports alike.
-	if home, homeErr := os.UserHomeDir(); homeErr == nil {
+	// Only a sandboxed project is affected.
+	sandboxed, err := createsSandboxed(opts)
+	if err != nil {
+		return ProjectWithEntry{}, err
+	}
+	if home, homeErr := os.UserHomeDir(); homeErr == nil && sandboxed {
 		if denial := agent.CheckProjectPath(home, opts.Path); denial != nil {
 			return ProjectWithEntry{}, denial
 		}
@@ -252,6 +278,7 @@ func (m *Manager) CreateProject(opts CreateOptions) (ProjectWithEntry, error) {
 	if opts.DefaultAgent != "" {
 		p.DefaultAgent = opts.DefaultAgent
 	}
+	p.Sandbox = models.CanonicalProjectSandbox(opts.Sandbox)
 	p.AutoMerge = opts.AutoMerge
 	p.AutoDeleteBranch = opts.AutoDeleteBranch
 	p.AutoStartTasks = opts.AutoStartTasks

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, CheckCheck, GitPullRequest, MessageCircleQuestion, X } from 'lucide-react'
+import { AlertTriangle, Check, CheckCheck, GitPullRequest, Home, MessageCircleQuestion, X } from 'lucide-react'
 import type { InboxItem, Task } from '../../generated/watchfire_pb'
 import { ReviewScreen } from '../../components/review/ReviewScreen'
 import { Button } from '../../components/ui/Button'
@@ -8,7 +8,7 @@ import { dialogOpen } from '../../hooks/useDialog'
 import { usePanelResize } from '../../hooks/usePanelResize'
 import { daemonErrorText } from '../../lib/finish-actions'
 import { relativeTime, timestampToMs } from '../../lib/relative-time'
-import { inboxKey, inboxKindLabel, nextSelection, sentence, stepSelection, whileAwayText } from '../../lib/review'
+import { inboxKey, inboxKindLabel, HOME_ROW, nextRow, sentence, stepSelection, whileAwayText } from '../../lib/review'
 import { cn, formatTaskNumber } from '../../lib/utils'
 import { useAppStore } from '../../stores/app-store'
 import { useChecksSupported, useDaemonStore } from '../../stores/daemon-store'
@@ -16,6 +16,7 @@ import { useInboxStore } from '../../stores/inbox-store'
 import { useProjectsStore } from '../../stores/projects-store'
 import { useTasksStore } from '../../stores/tasks-store'
 import { FirstRun } from './FirstRun'
+import { InboxHome } from './InboxHome'
 
 const NO_TASKS: Task[] = []
 const REVIEWED_PAGE = 30
@@ -40,6 +41,16 @@ interface Row {
   at: number | null
 }
 
+const itemRow = (it: InboxItem): Row => ({
+  key: inboxKey(it),
+  projectId: it.projectId,
+  taskNumber: it.task?.taskNumber ?? 0,
+  item: it,
+  title: it.title,
+  detail: it.detail,
+  at: timestampToMs(it.at)
+})
+
 const taskRow = (projectId: string, t: Task): Row => ({
   key: `${projectId}/${t.taskNumber}`,
   projectId,
@@ -52,6 +63,8 @@ const taskRow = (projectId: string, t: Task): Row => ({
 /** v12 — what waits for the user on the left, the picked result on the right. */
 export function InboxView({ projectId }: Props) {
   const items = useInboxStore((s) => s.items)
+  const recent = useInboxStore((s) => s.recent)
+  const standing = useInboxStore((s) => s.projects)
   const loaded = useInboxStore((s) => s.loaded)
   const inboxError = useInboxStore((s) => s.error)
   const setReviewed = useInboxStore((s) => s.setReviewed)
@@ -76,26 +89,19 @@ export function InboxView({ projectId }: Props) {
   const { needsYou, toReview } = useMemo(() => {
     const rows = items
       .filter((it) => !projectId || it.projectId === projectId)
-      .map((it): Row => ({
-        key: inboxKey(it),
-        projectId: it.projectId,
-        taskNumber: it.task?.taskNumber ?? 0,
-        item: it,
-        title: it.title,
-        detail: it.detail,
-        at: timestampToMs(it.at)
-      }))
+      .map(itemRow)
     return { needsYou: rows.filter((r) => r.item?.needsYou), toReview: rows.filter((r) => !r.item?.needsYou) }
   }, [items, projectId])
 
   const reviewed = useMemo(() => {
-    if (!projectId) return []
+    const keys = new Set([...needsYou, ...toReview].map((r) => r.key))
+    if (!projectId) return recent.map(itemRow).filter((r) => !keys.has(r.key))
     const waiting = new Set([...needsYou, ...toReview].map((r) => r.taskNumber))
     return projectTasks
       .filter((t) => t.status === 'done' && !t.deletedAt && !waiting.has(t.taskNumber))
       .map((t) => taskRow(projectId, t))
       .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
-  }, [projectId, projectTasks, needsYou, toReview])
+  }, [projectId, projectTasks, recent, needsYou, toReview])
 
   const rows = useMemo(() => [...needsYou, ...toReview, ...reviewed.slice(0, reviewedLimit)], [needsYou, toReview, reviewed, reviewedLimit])
 
@@ -114,14 +120,17 @@ export function InboxView({ projectId }: Props) {
     setSelected(key)
   }, [focusRequest, projectId])
 
-  // Keep something selected; when the picked row is dealt with, go to the next.
-  const keys = useMemo(() => rows.map((r) => r.key), [rows])
+  // The overview is a row of its own above the results.
+  const waiting = useMemo(() => [...needsYou, ...toReview].map((r) => r.key), [needsYou, toReview])
+  const keys = useMemo(() => [HOME_ROW, ...rows.map((r) => r.key)], [rows])
   const before = useRef<string[]>([])
   useEffect(() => {
     const previous = before.current
-    before.current = keys
-    setSelected((cur) => (cur !== '' && cur === pinnedKey.current ? cur : nextSelection(previous, keys, cur)))
-  }, [keys])
+    before.current = waiting
+    // Until the Inbox has been read there is nothing to choose from.
+    if (!loaded) return
+    setSelected((cur) => (cur !== '' && cur === pinnedKey.current ? cur : nextRow(previous, waiting, keys, cur)))
+  }, [keys, waiting, loaded])
 
   const pick = useCallback((key: string) => {
     pinnedKey.current = ''
@@ -179,15 +188,21 @@ export function InboxView({ projectId }: Props) {
   const current = rows.find((r) => r.key === selected) ?? (pinned?.key === selected ? pinned : undefined)
   const nameOf = (id: string): string => projects.find((p) => p.projectId === id)?.name ?? ''
 
+  const home = (
+    <InboxHome
+      projects={projectId ? standing.filter((p) => p.projectId === projectId) : standing}
+      needsYou={needsYou.length}
+      toReview={toReview.length}
+      busy={new Set(needsYou.filter((r) => r.item?.kind === 'agent').map((r) => r.projectId))}
+      isNew={rows.length === 0}
+      single={projectId !== undefined}
+    />
+  )
   if (rows.length === 0 && !current) {
     return (
       <div className="flex-1 flex flex-col overflow-hidden">
         {!projectId && <AwayNote items={items} />}
-        <Centered title="Nothing waits for you">
-          {projectId
-            ? 'Finished tasks of this project show up here to be reviewed.'
-            : 'Finished tasks, failed checks and agents with a question show up here.'}
-        </Centered>
+        {home}
       </div>
     )
   }
@@ -201,6 +216,19 @@ export function InboxView({ projectId }: Props) {
       {!projectId && <AwayNote items={items} />}
       <div className="flex-1 flex overflow-hidden min-h-0">
         <div ref={listRef} style={{ width }} className="shrink-0 max-w-[42%] overflow-y-auto border-r border-[var(--wf-border)] px-2 py-3 space-y-4">
+          <button
+            type="button"
+            data-row={HOME_ROW}
+            aria-current={selected === HOME_ROW ? 'true' : undefined}
+            onClick={() => pick(HOME_ROW)}
+            className={cn(
+              'w-full flex items-center gap-2 px-3 py-2 text-left text-sm rounded-[var(--wf-radius-md)] border border-transparent transition-colors',
+              selected === HOME_ROW ? 'bg-fire-500/10 border-fire-500/30' : 'hover:bg-[var(--wf-bg-elevated)]'
+            )}
+          >
+            <Home size={14} aria-hidden="true" className="shrink-0 text-[var(--wf-text-muted)]" />
+            Overview
+          </button>
           {needsYou.length > 0 && (
             <ListGroup title="Needs you" count={needsYou.length}>
               {needsYou.map(renderRow)}
@@ -258,7 +286,7 @@ export function InboxView({ projectId }: Props) {
             onEditTask={() => requestFocus({ projectId: current.projectId, target: 'tasks', taskNumber: current.taskNumber })}
           />
         ) : (
-          <div className="flex-1" />
+          home
         )}
       </div>
     </div>
@@ -281,7 +309,7 @@ function ListGroup({ title, count, action, children }: { title: string; count: n
 
 function InboxRow({ row, selected, showProject, onPick }: { row: Row; selected: boolean; showProject: boolean; onPick: () => void }) {
   const it = row.item
-  const Icon = !it || it.kind === 'review' ? Check : it.kind === 'agent' ? MessageCircleQuestion : it.kind === 'finish' || it.kind === 'pull_request' ? GitPullRequest : AlertTriangle
+  const Icon = !it || it.kind === 'review' || it.kind === 'recent' ? Check : it.kind === 'agent' ? MessageCircleQuestion : it.kind === 'finish' || it.kind === 'pull_request' ? GitPullRequest : AlertTriangle
   const bad = it && ['checks_failed', 'merge_failed', 'task_failed'].includes(it.kind)
   return (
     <button
@@ -300,10 +328,10 @@ function InboxRow({ row, selected, showProject, onPick }: { row: Row; selected: 
           aria-hidden="true"
           className={cn(
             'shrink-0 mt-[3px]',
-            bad ? 'text-[var(--wf-error)]' : it?.needsYou ? 'text-[var(--wf-warning)]' : it ? 'text-[var(--wf-success)]' : 'text-[var(--wf-text-muted)]'
+            bad ? 'text-[var(--wf-error)]' : it?.needsYou ? 'text-[var(--wf-warning)]' : it && it.kind !== 'recent' ? 'text-[var(--wf-success)]' : 'text-[var(--wf-text-muted)]'
           )}
         />
-        <span className={cn('flex-1 min-w-0 text-sm line-clamp-2', !it && 'text-[var(--wf-text-secondary)]')}>{row.title}</span>
+        <span className={cn('flex-1 min-w-0 text-sm line-clamp-2', (!it || it.kind === 'recent') && 'text-[var(--wf-text-secondary)]')}>{row.title}</span>
         {row.at !== null && (
           <span className="shrink-0 mt-0.5 text-[11px] text-[var(--wf-text-muted)] tabular-nums">{relativeTime(row.at).replace(' ago', '')}</span>
         )}

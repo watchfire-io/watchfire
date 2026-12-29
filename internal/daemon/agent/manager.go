@@ -457,6 +457,10 @@ func (m *Manager) SetNotifyBus(b *notify.Bus) {
 // StartAgent starts an agent for the given project.
 // If an agent is already running for this project, it is stopped first.
 func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
+	if opts.Sandbox == "" {
+		proj, _ := config.LoadProject(opts.ProjectPath)
+		opts.Sandbox = projectSandbox(proj)
+	}
 	// Sandbox preflight (#17): refuse to start inside a denied root (e.g.
 	// ~/Desktop) with the actionable message, BEFORE any PTY is spawned —
 	// otherwise the agent dies opaquely inside the sandbox. The refusal is
@@ -711,6 +715,10 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 		}
 	}
 
+	if !models.SandboxEnabled(opts.Sandbox) {
+		composedPrompt = prompts.Unsandboxed(composedPrompt)
+	}
+
 	// Build command via the resolved backend.
 	sessionName := buildSessionName(opts.ProjectName, opts.Mode, opts.WildfirePhase, opts.TaskNumber, opts.TaskTitle)
 	// Sessions in the main checkout have no task to tell them apart, and
@@ -763,9 +771,6 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 
 	// Spawn sandboxed command — sandbox scoped to project root (covers worktrees + task files)
 	sandbox := opts.Sandbox
-	if sandbox == "" {
-		sandbox = SandboxAuto
-	}
 	// v11 — a worktree outside the project directory (worktree_root) is not
 	// covered by the project-root write grant; add it explicitly.
 	extras := be.SandboxExtras()

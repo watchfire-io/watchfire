@@ -15,7 +15,7 @@ import (
 var taskTools = []toolDef{
 	newTool(toolSpec{
 		Group: groupTask, Name: "create_task", Title: "Create task",
-		Description: "Create a task in a Watchfire project through the daemon's validated write path. A task is a unit of work a sandboxed coding agent executes in an isolated git worktree, merged into the project's default branch on success. Creating a task never starts it: status \"draft\" (the default) files it for review, status \"ready\" additionally queues it for run_all and lets an already-running run_all or wildfire chain into it. To run it now, call run_task with the returned task_number. \"agent\" overrides the project's default backend for this task and must be a registered backend name. Returns the created task including its assigned task_number.",
+		Description: "Create a task in a Watchfire project through the daemon's validated write path. A task is a unit of work a coding agent executes in an isolated git worktree, merged into the project's default branch on success. Creating a task never starts it: status \"draft\" (the default) files it for review, status \"ready\" additionally queues it for run_all and lets an already-running run_all or wildfire chain into it. To run it now, call run_task with the returned task_number. \"agent\" overrides the project's default backend for this task and must be a registered backend name. Returns the created task including its assigned task_number.",
 	}, handleCreateTask,
 		enumProperty("status", "draft", "ready"),
 		defaultProperty("status", `"draft"`)),

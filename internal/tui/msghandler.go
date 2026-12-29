@@ -425,6 +425,7 @@ func (m *Model) handleMessage(msg tea.Msg) (bool, tea.Cmd) {
 			m.inbox.Err = msg.Err
 		} else {
 			m.inbox.set(msg.Items)
+			m.inbox.Projects = msg.Projects
 		}
 		return true, nil
 

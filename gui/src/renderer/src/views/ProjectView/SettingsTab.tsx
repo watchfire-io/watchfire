@@ -3,6 +3,8 @@ import type { AgentInfo, Project } from '../../generated/watchfire_pb'
 import { getProjectClient, getSettingsClient } from '../../lib/grpc-client'
 import { Input } from '../../components/ui/Input'
 import { Select, type SelectOption } from '../../components/ui/Select'
+import { Button } from '../../components/ui/Button'
+import { SettingsGroup, SettingsRow } from '../../components/ui/SettingsGroup'
 import { Toggle } from '../../components/ui/Toggle'
 import { Modal } from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
@@ -12,8 +14,8 @@ import { useAgentStore } from '../../stores/agent-store'
 import { ChecksSettings } from '../../components/checks/ChecksSettings'
 import { useChecksSupported, useSessionsSupported } from '../../stores/daemon-store'
 import { useSettingsStore } from '../../stores/settings-store'
-import { projectSandboxChoice, projectSandboxOptions } from '../../lib/sandbox'
-import { daemonErrorText, workflowFinishOptions } from '../../lib/finish-actions'
+import { SANDBOX_HELP, projectSandboxChoice, projectSandboxOptions } from '../../lib/sandbox'
+import { FINISH_AUTO_MERGE, daemonErrorText, finishSettings, projectFinishOptions, projectFinishValue } from '../../lib/finish-actions'
 import {
   BRANCH_TEMPLATE_HINT,
   MAX_LANES,
@@ -24,16 +26,25 @@ import {
 } from '../../lib/workflow'
 
 const PROJECT_COLORS = [
-  '#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6',
-  '#06b6d4', '#3b82f6', '#8b5cf6', '#a855f7', '#ec4899',
+  { value: '#ef4444', name: 'Red' },
+  { value: '#f97316', name: 'Orange' },
+  { value: '#eab308', name: 'Yellow' },
+  { value: '#22c55e', name: 'Green' },
+  { value: '#14b8a6', name: 'Teal' },
+  { value: '#06b6d4', name: 'Cyan' },
+  { value: '#3b82f6', name: 'Blue' },
+  { value: '#8b5cf6', name: 'Violet' },
+  { value: '#a855f7', name: 'Purple' },
+  { value: '#ec4899', name: 'Pink' }
 ]
 
 interface Props {
+  page: 'general' | 'checks' | 'finish'
   projectId: string
   project: Project
 }
 
-export function SettingsTab({ projectId, project }: Props) {
+export function SettingsTab({ page, projectId, project }: Props) {
   const { toast } = useToast()
   const removeProject = useProjectsStore((s) => s.removeProject)
   const setView = useAppStore((s) => s.setView)
@@ -42,7 +53,6 @@ export function SettingsTab({ projectId, project }: Props) {
   const [color, setColor] = useState(project.color || '#e07040')
   const [autoMerge, setAutoMerge] = useState(project.autoMerge)
   const [autoDelete, setAutoDelete] = useState(project.autoDeleteBranch)
-  const [autoStart, setAutoStart] = useState(project.autoStartTasks)
   const [muted, setMuted] = useState(project.notifications?.muted ?? false)
   const [defaultAgent, setDefaultAgent] = useState(project.defaultAgent)
   const [sandbox, setSandbox] = useState(projectSandboxChoice(project.sandbox))
@@ -88,7 +98,6 @@ export function SettingsTab({ projectId, project }: Props) {
     setColor(project.color || '#e07040')
     setAutoMerge(project.autoMerge)
     setAutoDelete(project.autoDeleteBranch)
-    setAutoStart(project.autoStartTasks)
     setMuted(project.notifications?.muted ?? false)
     setDefaultAgent(project.defaultAgent)
     setSandbox(projectSandboxChoice(project.sandbox))
@@ -177,277 +186,202 @@ export function SettingsTab({ projectId, project }: Props) {
     }
   }
 
-  // v11 — a non-empty finish action takes over from the two auto-merge
-  // toggles. Never true against a pre-v11 daemon (the block is then empty).
-  const mergeOverridden = sessionsSupported && workflow.finishAction.trim() !== ''
+  const finish = projectFinishValue(sessionsSupported ? workflow.finishAction : '', autoMerge)
+  const setFinish = (value: string): void => {
+    const next = finishSettings(value)
+    if (next.autoMerge !== undefined) {
+      setAutoMerge(next.autoMerge)
+      void save({ autoMerge: next.autoMerge })
+    }
+    if (sessionsSupported && next.finishAction !== workflow.finishAction) changeWorkflow({ finishAction: next.finishAction }, true)
+  }
+  // Before v11 a daemon only knows its merge switch.
+  const finishOptions = projectFinishOptions().filter((o) => sessionsSupported || o.value === 'auto' || o.value === 'none')
+  const pullRequests =
+    ['pr', 'ask', 'push'].includes(finish) || workflow.prDraft || workflow.prBaseRepo !== '' || workflow.prBaseBranch !== '' || workflow.pushRemote !== ''
+
+  const changeAgent = async (v: string): Promise<void> => {
+    const prev = selectedAgent
+    setDefaultAgent(v)
+    await save({ defaultAgent: v })
+    // A chat with the old agent is stopped, and starts again with the new
+    // one. Tasks go on: stopping them halfway would lose work.
+    if (v !== prev && agentStatus?.isRunning && agentStatus.mode === 'chat') {
+      try {
+        await stopAgent(projectId)
+      } catch {
+        toast('The chat could not be restarted with the new agent', 'error')
+      }
+    }
+  }
+
+  const workflowText = (
+    key: 'baseRef' | 'branchTemplate' | 'pushRemote' | 'prBaseRepo' | 'prBaseBranch' | 'worktreeRoot' | 'setupCommand',
+    label: string,
+    placeholder: string,
+    description?: string
+  ) => (
+    <SettingsRow label={label} htmlFor={`workflow-${key}`} description={description}>
+      <Input
+        id={`workflow-${key}`}
+        className="w-72"
+        value={workflow[key]}
+        placeholder={placeholder}
+        onChange={(e) => changeWorkflow({ [key]: e.target.value })}
+      />
+    </SettingsRow>
+  )
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 max-w-lg space-y-6">
-      <h3 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider">
-        Project Settings
-      </h3>
+    <div className="flex-1 overflow-y-auto p-6">
+      <div className="max-w-2xl space-y-8">
+        {page === 'general' && (
+          <>
+            <SettingsGroup title="Project">
+              <SettingsRow label="Name" htmlFor="project-name">
+                <Input
+                  id="project-name"
+                  className="w-72"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    debouncedSave({ name: e.target.value })
+                  }}
+                />
+              </SettingsRow>
+              <SettingsRow label="Color">
+                <div role="radiogroup" aria-label="Color" className="flex items-center gap-2">
+                  {PROJECT_COLORS.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={color === c.value}
+                      aria-label={c.name}
+                      title={c.name}
+                      onClick={() => {
+                        setColor(c.value)
+                        void save({ color: c.value })
+                      }}
+                      className="w-5 h-5 rounded-full"
+                      style={{
+                        backgroundColor: c.value,
+                        boxShadow: color === c.value ? `0 0 0 2px var(--wf-bg-secondary), 0 0 0 4px ${c.value}` : 'none'
+                      }}
+                    />
+                  ))}
+                </div>
+              </SettingsRow>
+              <SettingsRow label="Folder">
+                <span className="font-mono text-xs text-[var(--wf-text-secondary)] break-all">{project.path}</span>
+              </SettingsRow>
+            </SettingsGroup>
 
-      <Input
-        label="Project Name"
-        value={name}
-        onChange={(e) => { setName(e.target.value); debouncedSave({ name: e.target.value }) }}
-      />
+            <SettingsGroup title="Agents">
+              <SettingsRow label="Agent" htmlFor="project-agent" description="Runs this project's tasks, unless a task names another one.">
+                <Select
+                  id="project-agent"
+                  disabled={!agentsLoaded || agentOptions.length === 0}
+                  value={selectedAgent}
+                  options={agentOptions.length > 0 ? agentOptions : [{ value: selectedAgent, label: defaultAgent || 'Loading' }]}
+                  onChange={(v) => void changeAgent(v)}
+                />
+              </SettingsRow>
+              <SettingsRow label="Sandbox" htmlFor="project-sandbox" description={`${SANDBOX_HELP} Agents that are running keep what they started with.`}>
+                <Select
+                  id="project-sandbox"
+                  value={sandbox}
+                  options={projectSandboxOptions(globalSandbox)}
+                  onChange={(v) => {
+                    setSandbox(v as typeof sandbox)
+                    void save({ sandbox: v })
+                  }}
+                />
+              </SettingsRow>
+              {sessionsSupported && (
+                <SettingsRow label="Tasks at the same time" htmlFor="workflow-max-parallel" description="How many agents Run All starts side by side.">
+                  <Input
+                    id="workflow-max-parallel"
+                    type="number"
+                    min={1}
+                    max={MAX_LANES}
+                    step={1}
+                    className="w-20"
+                    value={clampLanes(workflow.maxParallel || 1)}
+                    onChange={(e) => changeWorkflow({ maxParallel: clampLanes(e.target.value) })}
+                  />
+                </SettingsRow>
+              )}
+              <SettingsRow label="Mute notifications" description="No notifications about this project.">
+                <Toggle
+                  ariaLabel="Mute notifications"
+                  checked={muted}
+                  onChange={(v) => {
+                    setMuted(v)
+                    void save({ notificationsMuted: v })
+                  }}
+                />
+              </SettingsRow>
+            </SettingsGroup>
 
-      <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-[var(--wf-text-secondary)]">Color</label>
-        <div className="flex items-center gap-2 flex-wrap">
-          {PROJECT_COLORS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => { setColor(c); save({ color: c }) }}
-              className="w-7 h-7 rounded-full cursor-pointer transition-transform hover:scale-110 focus:outline-none"
-              style={{
-                backgroundColor: c,
-                boxShadow: color === c ? `0 0 0 2px var(--wf-bg), 0 0 0 4px ${c}` : 'none',
-              }}
-            />
+            <SettingsGroup>
+              <SettingsRow label="Remove from Watchfire" description="Your files, branches and tasks stay in the folder. You can add it again.">
+                <Button variant="danger" size="sm" onClick={() => setShowRemoveConfirm(true)}>
+                  Remove
+                </Button>
+              </SettingsRow>
+            </SettingsGroup>
+          </>
+        )}
+
+        {page === 'checks' &&
+          (checksSupported ? (
+            <ChecksSettings key={projectId} projectId={projectId} project={project} agentOptions={agentOptions} />
+          ) : (
+            <p className="text-sm text-[var(--wf-text-muted)]">Restart Watchfire to use checks: the daemon that is running is older than this app.</p>
           ))}
-        </div>
-      </div>
 
-      {!agentsLoaded ? (
-        <Select
-          label="Agent"
-          disabled
-          value={selectedAgent || 'loading'}
-          options={[{ value: selectedAgent || 'loading', label: defaultAgent || 'Loading…' }]}
-          onChange={() => {}}
-        />
-      ) : agentOptions.length === 0 ? (
-        <Select
-          label="Agent"
-          disabled
-          value=""
-          options={[]}
-          onChange={() => {}}
-          placeholder="No agents available"
-        />
-      ) : (
-        <Select
-          label="Agent"
-          value={selectedAgent}
-          options={agentOptions}
-          onChange={async (v) => {
-            const prev = selectedAgent
-            setDefaultAgent(v)
-            await save({ defaultAgent: v })
-            // If a chat session is running with the old backend, stop it so
-            // SessionTerminal's auto-start restarts the chat with the new backend.
-            // Task/wildfire sessions are left alone — interrupting mid-task
-            // would be destructive.
-            if (v !== prev && agentStatus?.isRunning && agentStatus.mode === 'chat') {
-              try {
-                await stopAgent(projectId)
-              } catch (err) {
-                toast('Failed to restart chat with new agent', 'error')
-              }
-            }
-          }}
-        />
-      )}
+        {page === 'finish' && (
+          <>
+            <SettingsGroup title="When a task is finished" description="With checks, this happens once the work has passed them.">
+              <SettingsRow label="Finished work" htmlFor="workflow-finish-action">
+                <Select id="workflow-finish-action" value={finish} options={finishOptions} onChange={setFinish} />
+              </SettingsRow>
+              {finish === FINISH_AUTO_MERGE && (
+                <SettingsRow label="Delete the branch once merged">
+                  <Toggle
+                    ariaLabel="Delete the branch once merged"
+                    checked={autoDelete}
+                    onChange={(v) => {
+                      setAutoDelete(v)
+                      void save({ autoDeleteBranch: v })
+                    }}
+                  />
+                </SettingsRow>
+              )}
+            </SettingsGroup>
 
-      <div>
-        <Select
-          label="Sandbox"
-          id="project-sandbox"
-          value={sandbox}
-          options={projectSandboxOptions(globalSandbox)}
-          onChange={(v) => {
-            setSandbox(v as typeof sandbox)
-            void save({ sandbox: v })
-          }}
-        />
-        <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
-          Whether this project&apos;s agents run inside the OS sandbox. The global
-          setting is in Settings → Defaults. Applies the next time an agent starts.
-        </p>
-      </div>
+            {sessionsSupported && pullRequests && (
+              <SettingsGroup title="Pull requests">
+                <SettingsRow label="Open as draft">
+                  <Toggle ariaLabel="Open as draft" checked={workflow.prDraft} onChange={(v) => changeWorkflow({ prDraft: v }, true)} />
+                </SettingsRow>
+                {workflowText('pushRemote', 'Push to', 'origin', 'The remote branches are pushed to.')}
+                {workflowText('prBaseRepo', 'Repository', "The remote's own", 'owner/name, when you work on a fork.')}
+                {workflowText('prBaseBranch', 'Into branch', 'The one work starts from')}
+              </SettingsGroup>
+            )}
 
-      <div className="space-y-4 pt-2">
-        {/* v11 — a Workflow "When done" action overrides these two. They stay
-            editable (they apply again if the workflow is reset to Legacy) but
-            read as muted, each with a note saying why. */}
-        <div>
-          <div className={mergeOverridden ? 'opacity-50' : undefined}>
-            <Toggle
-              checked={autoMerge}
-              onChange={(v) => { setAutoMerge(v); save({ autoMerge: v }) }}
-              label="Auto-merge"
-              description="Merge task branches when done"
-            />
-          </div>
-          {mergeOverridden && (
-            <p className="mt-1 ml-12 text-xs text-[var(--wf-text-muted)]">
-              Overridden by Workflow → When done
-            </p>
-          )}
-        </div>
-        <div>
-          <div className={mergeOverridden ? 'opacity-50' : undefined}>
-            <Toggle
-              checked={autoDelete}
-              onChange={(v) => { setAutoDelete(v); save({ autoDeleteBranch: v }) }}
-              label="Auto-delete branches"
-              description="Remove worktree branches after merge"
-            />
-          </div>
-          {mergeOverridden && (
-            <p className="mt-1 ml-12 text-xs text-[var(--wf-text-muted)]">
-              Overridden by Workflow → When done
-            </p>
-          )}
-        </div>
-        <Toggle
-          checked={autoStart}
-          onChange={(v) => { setAutoStart(v); save({ autoStartTasks: v }) }}
-          label="Auto-start tasks"
-          description="Chain to the next ready task automatically"
-        />
-        <Toggle
-          checked={muted}
-          onChange={(v) => { setMuted(v); save({ notificationsMuted: v }) }}
-          label="Mute notifications for this project"
-          description="Suppress task-failed and run-complete notifications globally for this project"
-        />
-      </div>
-
-      {checksSupported && (
-        <ChecksSettings key={projectId} projectId={projectId} project={project} agentOptions={agentOptions} />
-      )}
-
-      {/* v11 — Workflow. Hidden against a pre-v11 daemon. */}
-      {sessionsSupported && (
-        <div className="pt-4 border-t border-[var(--wf-border)] space-y-4">
-          <h4 className="font-heading font-semibold text-sm text-[var(--wf-text-muted)] uppercase tracking-wider">
-            Workflow
-          </h4>
-
-          <div>
-            <Select
-              label="When done"
-              id="workflow-finish-action"
-              value={workflow.finishAction}
-              options={workflowFinishOptions()}
-              onChange={(v) => changeWorkflow({ finishAction: v }, true)}
-            />
-            <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
-              What happens to a task's branch when its agent finishes. Anything
-              other than Legacy overrides the Auto-merge and Auto-delete
-              branches toggles above.
-            </p>
-          </div>
-
-          <Toggle
-            checked={workflow.prDraft}
-            onChange={(v) => changeWorkflow({ prDraft: v }, true)}
-            label="Open PRs as draft"
-            description="Pull requests opened by a finish action start as drafts"
-          />
-
-          <Input
-            label="Base ref"
-            id="workflow-base-ref"
-            value={workflow.baseRef}
-            onChange={(e) => changeWorkflow({ baseRef: e.target.value })}
-            placeholder="Current HEAD (e.g. upstream/main)"
-          />
-
-          <div>
-            <Input
-              label="Branch name template"
-              id="workflow-branch-template"
-              value={workflow.branchTemplate}
-              onChange={(e) => changeWorkflow({ branchTemplate: e.target.value })}
-              placeholder="watchfire/{number}"
-            />
-            <p className="mt-1.5 text-xs text-[var(--wf-text-muted)] font-mono">
-              {BRANCH_TEMPLATE_HINT}
-            </p>
-          </div>
-
-          <Input
-            label="Push remote"
-            id="workflow-push-remote"
-            value={workflow.pushRemote}
-            onChange={(e) => changeWorkflow({ pushRemote: e.target.value })}
-            placeholder="origin"
-          />
-
-          <Input
-            label="PR base repo"
-            id="workflow-pr-base-repo"
-            value={workflow.prBaseRepo}
-            onChange={(e) => changeWorkflow({ prBaseRepo: e.target.value })}
-            placeholder="owner/name (default: the push remote's repo)"
-          />
-
-          <Input
-            label="PR base branch"
-            id="workflow-pr-base-branch"
-            value={workflow.prBaseBranch}
-            onChange={(e) => changeWorkflow({ prBaseBranch: e.target.value })}
-            placeholder="Derived from the base ref"
-          />
-
-          <Input
-            label="Worktree root"
-            id="workflow-worktree-root"
-            value={workflow.worktreeRoot}
-            onChange={(e) => changeWorkflow({ worktreeRoot: e.target.value })}
-            placeholder="<project>/.watchfire/worktrees"
-          />
-
-          <Input
-            label="Setup command"
-            id="workflow-setup-command"
-            value={workflow.setupCommand}
-            onChange={(e) => changeWorkflow({ setupCommand: e.target.value })}
-            placeholder="Run once in each new worktree, e.g. npm ci"
-          />
-
-          <div>
-            <Input
-              label="Max parallel"
-              id="workflow-max-parallel"
-              type="number"
-              min={1}
-              max={MAX_LANES}
-              step={1}
-              value={clampLanes(workflow.maxParallel || 1)}
-              onChange={(e) => changeWorkflow({ maxParallel: clampLanes(e.target.value) })}
-              className="w-24"
-            />
-            <p className="mt-1.5 text-xs text-[var(--wf-text-muted)]">
-              Default number of Run All lanes (1 = one task at a time).
-            </p>
-          </div>
-        </div>
-      )}
-
-      <div className="pt-4 border-t border-[var(--wf-border)]">
-        <p className="text-xs text-[var(--wf-text-muted)]">
-          Project path: <span className="font-mono">{project.path}</span>
-        </p>
-      </div>
-
-      {/* Danger zone */}
-      <div className="pt-4 border-t border-[var(--wf-error)]/30">
-        <h4 className="text-sm font-semibold text-[var(--wf-error)] mb-2">Danger Zone</h4>
-        <p className="text-xs text-[var(--wf-text-muted)] mb-3">
-          Removing a project unregisters it from Watchfire. No files are deleted.
-        </p>
-        <button
-          className="px-3 py-1.5 text-sm rounded-[var(--wf-radius-md)] border border-[var(--wf-error)] text-[var(--wf-error)] hover:bg-[var(--wf-error)] hover:text-white transition-colors"
-          onClick={() => setShowRemoveConfirm(true)}
-        >
-          Remove Project
-        </button>
+            {sessionsSupported && (
+              <SettingsGroup title="Branches and worktrees" description="Every task gets a branch, checked out in a folder of its own.">
+                {workflowText('baseRef', 'Start from', 'The checked-out branch', 'A branch or commit, such as upstream/main.')}
+                {workflowText('branchTemplate', 'Branch name', 'watchfire/{number}', BRANCH_TEMPLATE_HINT)}
+                {workflowText('worktreeRoot', 'Folder for worktrees', '.watchfire/worktrees', 'Inside the project unless you name another place.')}
+                {workflowText('setupCommand', 'Setup command', 'npm ci', 'Runs once in every new worktree, for example to install dependencies.')}
+              </SettingsGroup>
+            )}
+          </>
+        )}
       </div>
 
       <Modal

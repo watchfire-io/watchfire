@@ -43,7 +43,7 @@ Open one with "watchfire review <task>" in its project.`,
 		if err != nil {
 			return rpcErr(err)
 		}
-		fmt.Print(describeInbox(resp.Items))
+		fmt.Print(describeInbox(resp))
 		return nil
 	},
 }
@@ -244,11 +244,12 @@ func withReview(task string, do func(context.Context, *sessionEnv, *pb.TaskId) e
 	return do(ctx, env, &pb.TaskId{ProjectId: env.projectID, TaskNumber: n})
 }
 
-func describeInbox(items []*pb.InboxItem) string {
-	if len(items) == 0 {
-		return "Nothing is waiting for you.\n"
-	}
+func describeInbox(inbox *pb.Inbox) string {
 	var b strings.Builder
+	items := inbox.GetItems()
+	if len(items) == 0 {
+		b.WriteString("Nothing is waiting for you.\n")
+	}
 	group := ""
 	for _, it := range items {
 		title := "To review"
@@ -269,7 +270,44 @@ func describeInbox(items []*pb.InboxItem) string {
 		fmt.Fprintf(&b, "  %-22s %s\n  %-22s %s\n", where, ansi.Strip(review.OneLine(it.Title)), "",
 			styleHint.Render(ansi.Truncate(ansi.Strip(review.ItemText(it)), 100, "…")))
 	}
+	describeProjects(&b, inbox.GetProjects())
 	return b.String()
+}
+
+// describeProjects says what goes on besides, and what to do next.
+func describeProjects(b *strings.Builder, projects []*pb.InboxProject) {
+	if len(projects) == 0 {
+		b.WriteString("Add a project first: run `watchfire init` in its folder.\n")
+		return
+	}
+	b.WriteString("\n" + styleLabel.Render("Projects") + "\n")
+	canRun, empty, unchecked := false, false, false
+	for _, p := range projects {
+		fmt.Fprintf(b, "  %-22s %s\n", ansi.Strip(p.Name), review.ProjectLine(p))
+		for _, r := range p.Running {
+			what := "Working on"
+			if r.Checking {
+				what = "Checking"
+			}
+			fmt.Fprintf(b, "  %-22s %s\n", "", styleHint.Render(ansi.Truncate(what+" "+ansi.Strip(review.OneLine(r.Title)), 100, "…")))
+		}
+		canRun = canRun || (len(p.Running) == 0 && p.Ready > p.Blocked)
+		empty = empty || p.Tasks == 0
+		unchecked = unchecked || !p.HasChecks
+	}
+	var next []string
+	if empty {
+		next = append(next, `watchfire task quick                write tasks, one per line`)
+	}
+	if canRun {
+		next = append(next, `watchfire run all                   run a project's ready tasks`)
+	}
+	if unchecked {
+		next = append(next, `watchfire checks suggest --apply    test work before it is merged`)
+	}
+	if len(next) > 0 {
+		b.WriteString("\n" + styleLabel.Render("Next, in a project's folder") + "\n  " + strings.Join(next, "\n  ") + "\n")
+	}
 }
 
 // reviewOffers says how each action is done from the command line.

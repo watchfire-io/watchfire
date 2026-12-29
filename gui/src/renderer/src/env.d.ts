@@ -109,6 +109,11 @@ interface WatchfireAPI {
   // v6.0 Ember — weekly digest reads
   readDigest(dateKey: string): Promise<string | null>
   listDigests(): Promise<string[]>
+  getPathForFile(file: File): string
+  keepDroppedFiles(
+    files: { path: string; name: string; bytes?: Uint8Array }[],
+    projectDir: string
+  ): Promise<string[]>
 
   // v10 Torch (task 0148) — app-menu "Settings…" / CmdOrCtrl+, routing
   onOpenSettings(callback: () => void): void

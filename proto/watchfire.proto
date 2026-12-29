@@ -165,6 +165,8 @@ message CreateProjectRequest {
   // user does not own.
   bool git_exclude = 9;
   ProjectWorkflow workflow = 10;                // v11 — optional workflow settings
+  string sandbox = 11;                          // v12 — "" / "auto" = follow the global setting, "on", "none"
+  string default_agent = 12;                    // v12 — "" = the daemon's choice
 }
 
 message UpdateProjectRequest {
@@ -1006,10 +1008,34 @@ message ListInboxRequest {
 
 message Inbox {
   repeated InboxItem items = 1;                 // What needs the user first, then results to review; newest first within each
+  repeated InboxItem recent = 2;                // Results of the last seven days that are dealt with, newest first, kind "recent"
+  repeated InboxProject projects = 3;           // Where each project stands, so that an empty Inbox can say what comes next
+}
+
+message InboxProject {
+  string project_id = 1;
+  string name = 2;
+  string color = 3;
+  repeated InboxRun running = 4;                // Agents at work, and work being checked
+  int32 ready = 5;                              // Tasks ready to run that nobody works on
+  int32 blocked = 6;                            // Of those, waiting for another task
+  int32 drafts = 7;
+  int32 tasks = 8;                              // Tasks not in the trash
+  bool has_checks = 9;                          // Checks or a reviewer: something looks at work before it lands
+  bool has_definition = 10;
+}
+
+message InboxRun {
+  string session_id = 1;                        // "" = the project's primary agent, or work being checked
+  string mode = 2;
+  int32 task_number = 3;
+  string title = 4;
+  google.protobuf.Timestamp started_at = 5;     // Unset for work being checked
+  bool checking = 6;                            // The agent is done; the checks run
 }
 
 message InboxItem {
-  string kind = 1;                              // "agent" | "checks_failed" | "merge_failed" | "task_failed" | "finish" | "pull_request" | "review"
+  string kind = 1;                              // "agent" | "checks_failed" | "merge_failed" | "task_failed" | "finish" | "pull_request" | "review" | "recent"
   bool needs_you = 2;                           // false for a result that only waits to be reviewed
   string project_id = 3;
   string project_name = 4;
