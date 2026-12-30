@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"log"
 	"os"
 	"os/exec"
@@ -32,7 +33,17 @@ func deniedProjectRoots(homeDir string) []DeniedRoot {
 	return roots
 }
 
-// spawnSandboxedPlatform tries Landlock → bwrap → unsandboxed.
+func platformSandboxMissing() string {
+	if landlockAvailable() {
+		return ""
+	}
+	if _, err := exec.LookPath("bwrap"); err == nil {
+		return ""
+	}
+	return "this system has none: install bubblewrap, or use a kernel with Landlock (5.13 or later)"
+}
+
+// spawnSandboxedPlatform tries Landlock, then bwrap.
 func spawnSandboxedPlatform(policy SandboxPolicy, command string, args ...string) (*exec.Cmd, string, error) {
 	// 1. Try Landlock (kernel 5.13+)
 	if landlockAvailable() {
@@ -46,9 +57,7 @@ func spawnSandboxedPlatform(policy SandboxPolicy, command string, args ...string
 		return spawnWithBwrap(bwrapPath, policy, command, args...)
 	}
 
-	// 3. Unsandboxed fallback
-	log.Println("[sandbox] WARNING: no sandbox available — install bubblewrap or use kernel 5.13+ for Landlock")
-	return spawnUnsandboxed(policy, command, args...)
+	return nil, "", errors.New(platformSandboxMissing())
 }
 
 // spawnWithBwrap creates a sandboxed exec.Cmd using bubblewrap.

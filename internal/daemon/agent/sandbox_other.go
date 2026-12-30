@@ -3,7 +3,7 @@
 package agent
 
 import (
-	"log"
+	"errors"
 	"os/exec"
 )
 
@@ -12,20 +12,20 @@ func platformDefaults(homeDir string) PlatformDefaults {
 	return PlatformDefaults{}
 }
 
-// deniedProjectRoots returns nothing on unsupported platforms — agents run
-// unsandboxed there, so no root makes a project unable to function.
+// deniedProjectRoots returns nothing on unsupported platforms — there
+// is no sandbox there, so no root makes a project unable to function.
 func deniedProjectRoots(homeDir string) []DeniedRoot {
 	return nil
 }
 
-// spawnSandboxedPlatform logs a warning and runs unsandboxed on unsupported platforms.
-func spawnSandboxedPlatform(policy SandboxPolicy, command string, args ...string) (*exec.Cmd, string, error) {
-	log.Println("[sandbox] WARNING: no sandbox available on this platform — running unsandboxed")
-	return spawnUnsandboxed(policy, command, args...)
+func platformSandboxMissing() string {
+	return "Watchfire has no sandbox for this operating system"
 }
 
-// spawnSandboxedWithBackend falls back to unsandboxed on unsupported platforms.
-func spawnSandboxedWithBackend(sandboxBackend string, policy SandboxPolicy, command string, args ...string) (*exec.Cmd, string, error) {
-	log.Printf("[sandbox] Backend %q not available on this platform — running unsandboxed", sandboxBackend)
-	return spawnUnsandboxed(policy, command, args...)
+func spawnSandboxedPlatform(SandboxPolicy, string, ...string) (*exec.Cmd, string, error) {
+	return nil, "", errors.New(platformSandboxMissing())
+}
+
+func spawnSandboxedWithBackend(_ string, policy SandboxPolicy, command string, args ...string) (*exec.Cmd, string, error) {
+	return spawnSandboxedPlatform(policy, command, args...)
 }

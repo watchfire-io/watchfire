@@ -30,6 +30,15 @@ func SaveVerifyResult(projectPath string, r *models.VerifyResult) error {
 	return SaveYAML(ChecksFile(projectPath, r.TaskNumber), r)
 }
 
+// RemoveVerifyResult forgets a task's verification result.
+func RemoveVerifyResult(projectPath string, taskNumber int) error {
+	err := os.Remove(ChecksFile(projectPath, taskNumber))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
 // LoadVerifyResult returns a task's verification result, or nil when it was
 // never verified.
 func LoadVerifyResult(projectPath string, taskNumber int) (*models.VerifyResult, error) {

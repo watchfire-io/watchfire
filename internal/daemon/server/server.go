@@ -96,7 +96,7 @@ func New(port int) (*Server, error) {
 	changes := newChangeHub()
 	grpcServer := grpc.NewServer(authServerOptions(token, changes)...)
 
-	if sandboxErr := config.EnsureSandboxDefault(); sandboxErr != nil {
+	if sandboxErr := config.EnsureSandboxDefault(agent.SandboxAvailable()); sandboxErr != nil {
 		log.Printf("[settings] could not store the sandbox setting: %v", sandboxErr)
 	}
 

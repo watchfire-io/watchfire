@@ -71,7 +71,7 @@ func TestRunCheckResults(t *testing.T) {
 	dir := t.TempDir()
 	run := func(command string) models.CheckResult {
 		return runCheck(context.Background(), dir, &models.Project{Sandbox: "none"},
-			config.Workspace{Path: dir, Branch: "b"}, 7, models.Check{Name: "c", Command: command})
+			config.Workspace{Path: dir, Branch: "b"}, 7, models.Check{Name: "c", Command: command}, nil)
 	}
 	if r := run(`echo "$CI $WATCHFIRE_TASK_NUMBER $WATCHFIRE_BRANCH"`); r.Status != models.CheckPassed || r.Output != "1 7 b" {
 		t.Errorf("got %+v", r)

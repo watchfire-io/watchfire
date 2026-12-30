@@ -162,11 +162,32 @@ func SpawnSandboxedWith(sandboxBackend, homeDir, projectDir string, extras backe
 		policy := DefaultPolicy(homeDir, projectDir, extras)
 		return spawnUnsandboxed(policy, command, args...)
 	}
+	if err := checkSandbox(sandboxBackend); err != nil {
+		return nil, "", err
+	}
 	if sandboxBackend == "" || sandboxBackend == SandboxAuto {
 		return SpawnSandboxed(homeDir, projectDir, extras, command, args...)
 	}
 	policy := DefaultPolicy(homeDir, projectDir, extras)
 	return spawnSandboxedWithBackend(sandboxBackend, policy, command, args...)
+}
+
+// sandboxMissingReason is swapped by tests.
+var sandboxMissingReason = platformSandboxMissing
+
+// SandboxAvailable reports whether this system has a sandbox for agents.
+func SandboxAvailable() bool { return sandboxMissingReason() == "" }
+
+// checkSandbox returns an error when the sandbox is on and this system has
+// none. Nothing runs unsandboxed that was meant to be sandboxed.
+func checkSandbox(sandboxBackend string) error {
+	if sandboxBackend == SandboxNone {
+		return nil
+	}
+	if why := sandboxMissingReason(); why != "" {
+		return fmt.Errorf("the sandbox is turned on, but %s. To run without it, turn it off in Settings or with `watchfire sandbox off` (`watchfire sandbox --global off` for every project)", why)
+	}
+	return nil
 }
 
 // spawnUnsandboxed creates a plain exec.Cmd with no sandboxing.

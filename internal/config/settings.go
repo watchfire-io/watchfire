@@ -37,9 +37,10 @@ func SaveSettings(settings *models.Settings) error {
 
 // EnsureSandboxDefault stores the global sandbox setting when settings.yaml
 // has none. Before v12 a missing setting meant sandboxed, now it means not:
-// someone who already has projects keeps the sandbox they had. It has to run
-// before a new user's first project is registered.
-func EnsureSandboxDefault() error {
+// someone who already has projects keeps the sandbox they had — if they had one:
+// where the system has none (available is false), agents ran without it. It has
+// to run before a new user's first project is registered.
+func EnsureSandboxDefault(available bool) error {
 	path, err := GlobalSettingsFile()
 	if err != nil {
 		return err
@@ -66,7 +67,7 @@ func EnsureSandboxDefault() error {
 		return err
 	}
 	settings.Defaults.DefaultSandbox = models.SandboxSettingNone
-	if len(index.Projects) > 0 {
+	if available && len(index.Projects) > 0 {
 		settings.Defaults.DefaultSandbox = models.SandboxSettingAuto
 	}
 	if err := EnsureGlobalDir(); err != nil {

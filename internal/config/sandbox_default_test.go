@@ -14,12 +14,14 @@ func TestEnsureSandboxDefault(t *testing.T) {
 	for _, tc := range []struct {
 		name, settings string
 		projects       bool
+		missing        bool
 		want           string
 	}{
-		{"new user", "", false, "none"},
-		{"update without a settings file", "", true, "auto"},
-		{"update with a settings file that does not say", "version: 1\ndefaults:\n  default_agent: codex\n", true, "auto"},
-		{"already chosen", "version: 1\ndefaults:\n  default_sandbox: none\n", true, "none"},
+		{"new user", "", false, false, "none"},
+		{"update without a settings file", "", true, false, "auto"},
+		{"update with a settings file that does not say", "version: 1\ndefaults:\n  default_agent: codex\n", true, false, "auto"},
+		{"already chosen", "version: 1\ndefaults:\n  default_sandbox: none\n", true, false, "none"},
+		{"update on a system without a sandbox", "", true, true, "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -39,7 +41,7 @@ func TestEnsureSandboxDefault(t *testing.T) {
 			if err := SaveProjectsIndex(index); err != nil {
 				t.Fatal(err)
 			}
-			if err := EnsureSandboxDefault(); err != nil {
+			if err := EnsureSandboxDefault(!tc.missing); err != nil {
 				t.Fatal(err)
 			}
 			// A project added later does not change what was decided.
@@ -47,7 +49,7 @@ func TestEnsureSandboxDefault(t *testing.T) {
 			if err := SaveProjectsIndex(index); err != nil {
 				t.Fatal(err)
 			}
-			if err := EnsureSandboxDefault(); err != nil {
+			if err := EnsureSandboxDefault(!tc.missing); err != nil {
 				t.Fatal(err)
 			}
 			s, err := LoadSettings()
