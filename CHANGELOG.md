@@ -1,5 +1,18 @@
 # Changelog
 
+## [12.0.1] Crucible
+
+Fixes for 12.0.0.
+
+**If you turned the sandbox on** and your system has none (Windows, or Linux with neither Landlock nor bubblewrap), agents no longer start until you turn it off or, on Linux, install bubblewrap. They ran without it before, and only the log said so.
+
+### Fixed
+
+- **A sandbox that is turned on is never skipped.** Where the system has no sandbox, agents, checks and reviewers do not start, and Watchfire says why and what to do. Updating from an earlier version on such a system now leaves the sandbox off, unless you had turned it on.
+- **A crash during checks no longer adds the checks' files to the work.** When Watchfire starts again, it ends the check that was still running and removes what it wrote before it checks the work again.
+- **Only the tested result is merged, also when the target branch moves at the last moment.** Git now refuses the merge if anybody committed to the target since the checks ran, and the work is checked again.
+- **"While you were away" only appears after you left Watchfire**, not after ten minutes on another page or in another of its windows.
+
 ## [12.0.0] Crucible
 
 Work that lands is work that passed. Watchfire can now check a finished task before merging it, send it back to the agent when something fails, and keep the run going when one task gets stuck. Runs also survive restarts, crashes and usage limits.

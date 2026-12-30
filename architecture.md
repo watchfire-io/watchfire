@@ -24,7 +24,7 @@ Watchfire orchestrates coding agent sessions (starting with Claude Code) based o
 - **System tray**: `github.com/getlantern/systray`
 - **File watching**: `github.com/fsnotify/fsnotify`
 - **MCP**: `github.com/modelcontextprotocol/go-sdk` — official Model Context Protocol Go SDK (stdio transport)
-- **Sandbox**: macOS `sandbox-exec` (Seatbelt), Linux Landlock (kernel 5.13+) / bubblewrap (fallback), Windows unsandboxed
+- **Sandbox**: macOS `sandbox-exec` (Seatbelt), Linux Landlock (kernel 5.13+) / bubblewrap (fallback), none on Windows
 
 ---
 
@@ -138,10 +138,11 @@ The `Backend` interface methods:
 | Aspect | Behavior |
 |--------|----------|
 | **Sandbox** | Cross-platform: macOS Seatbelt, Linux Landlock/bubblewrap |
-| **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on. An install from before v12 that has projects and never stored a value gets `auto` (`config.EnsureSandboxDefault`, at daemon start and in `init`) |
+| **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on. An install from before v12 that has projects and never stored a value gets `auto` (`config.EnsureSandboxDefault`, at daemon start and in `init`), or `none` where the system has no sandbox |
+| **Turned on but missing** | Nothing starts (v12.0.1): `checkSandbox` refuses the agent, the check, the reviewer and the app, and says how to turn the sandbox off. Work that could not be checked for this reason waits for the user; it does not count as a failed check |
 | **Backend selection** | `auto`: platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
 | **macOS backend** | `sandbox-exec -f <profile>` (Seatbelt) |
-| **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback → unsandboxed. If Landlock is there but its rules cannot be set, the agent is not started (v12). Landlock can only allow, so the folders that lead to a denied path are allowed entry by entry: something created directly in the home folder after the agent started is not readable to it |
+| **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback. If Landlock is there but its rules cannot be set, the agent is not started (v12). Landlock can only allow, so the folders that lead to a denied path are allowed entry by entry: something created directly in the home folder after the agent started is not readable to it |
 | **Profile storage** | Generated at runtime from `SandboxPolicy` struct |
 | **Agent permissions** | Agent runs in "yolo mode" — full permissions within sandbox |
 | **Claude Code flag** | `--dangerously-skip-permissions` |
@@ -436,7 +437,7 @@ When a task with something to pass is done and its finish action is merge, pr or
 2. **Merge:** merge the target branch's current commit into the task's branch, in the task's own worktree (its dependencies are installed there). **PR / push:** the branch is checked as it is.
 3. Run the checks one after the other in the worktree, under the project's sandbox, with `CI=1`, a time limit (`check_timeout`, 15 minutes by default) and their own process group. All checks run even if one fails, so the agent sees every failure at once.
 4. If they pass and a reviewer is set, that agent reads the diff against the acceptance criteria and answers `VERDICT: PASS` or `FAIL`. A reviewer that cannot answer (not installed, out of quota) is recorded as an error and does not hold work back.
-5. **Merge:** land exactly the tested commit. If the target branch moved meanwhile, go back to 2. The merge never resets the user's checkout; git refuses it when it would touch a file with uncommitted edits, and the work then waits as `finish_state: pending`.
+5. **Merge:** land exactly the tested commit. The merge commit is made first (`git commit-tree`) and the target is only fast-forwarded to it, so git itself refuses when anybody, inside Watchfire or not, has committed there. If the target branch moved meanwhile, go back to 2. The merge never resets the user's checkout; git refuses it when it would touch a file with uncommitted edits, and the work then waits as `finish_state: pending`.
 
 Verifications of one project run one at a time (`verifyQueues`). The project lock (`lockProject`) is only held while state is saved or the merge lands, never while checks run.
 
@@ -525,6 +526,7 @@ All of them use a throwaway `HOME` and never start a coding agent.
 | **Daemon stops or crashes mid-run** (v12) | The next daemon reads the run journal (`agents.yaml`) and resumes task, Run All and wildfire runs in the slot and worktree they had |
 | **Daemon stops between "done" and "merged"** (v12) | The next daemon runs the finish step for that task, then resumes the run |
 | **Agent process survives the daemon** (v12) | Stopped first, only if both its PID and its start time match the journal (not on Windows) |
+| **Daemon crashes during checks** (v12.0.1) | `cleanInterruptedChecks` ends the check still running (PID and start time are in `<n>.checks.yaml`) and resets the worktree to the tested commit, before anything is committed there. It acts only on a result that says `running` and a branch still at that commit, so such a result must never outlive its checks |
 | **Terminal output breaks the emulator** (v12) | The panic is logged and that chunk is dropped; the daemon and other agents go on |
 
 **What does not resume** (v12): a run the user stopped; anything after the tray's "Quit Watchfire" (`quit: true` in the journal); a run interrupted more than an hour ago, or three times in a row without finishing a task (both raise a "run interrupted" notification); chats and hand-started sessions. `watchfire daemon stop` and app updates do resume at the next start.
@@ -3198,7 +3200,7 @@ Tap repo: `watchfire/homebrew-tap` (separate repo, auto-updated on release)
 | **Architecture** | x64 only for GUI; CLI binaries available for amd64 + arm64 |
 | **Binary bundling** | `watchfire.exe` and `watchfired.exe` bundled via electron-builder `extraResources` |
 | **First-launch install** | App checks if `%LOCALAPPDATA%\Watchfire\watchfire.exe` exists and matches version. Falls back to PowerShell elevation. |
-| **Sandbox** | Not available — agent runs unsandboxed |
+| **Sandbox** | Not available. Agents run without it; with the sandbox turned on they do not start |
 | **System tray** | Headless (no CGO in cross-compiled builds) |
 | **Notifications** | Windows toast notifications via `beeep` |
 | **Auto-update** | `electron-updater` checks GitHub Releases for `latest.yml` |

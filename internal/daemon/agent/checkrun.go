@@ -75,6 +75,7 @@ type workspaceCommand struct {
 	args        []string
 	timeout     time.Duration
 	interactive bool // a person uses it: do not claim to be CI
+	started     func(pid int)
 }
 
 // shellCommand returns how to run a command line on this system.
@@ -137,6 +138,9 @@ func (w workspaceCommand) run(ctx context.Context) (string, error) {
 	if stepErr := cmd.Start(); stepErr != nil {
 		return "", stepErr
 	}
+	if w.started != nil {
+		w.started(cmd.Process.Pid)
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	timer := time.NewTimer(w.timeout)
@@ -160,13 +164,13 @@ func (w workspaceCommand) run(ctx context.Context) (string, error) {
 }
 
 // runCheck runs one of the project's checks.
-func runCheck(ctx context.Context, projectPath string, proj *models.Project, ws config.Workspace, taskNumber int, c models.Check) models.CheckResult {
+func runCheck(ctx context.Context, projectPath string, proj *models.Project, ws config.Workspace, taskNumber int, c models.Check, onStart func(pid int)) models.CheckResult {
 	shell, args := shellCommand(c.Command)
 	res := models.CheckResult{Name: c.Name, Command: c.Command, Status: models.CheckPassed}
 	started := time.Now()
 	out, err := workspaceCommand{
 		projectPath: projectPath, proj: proj, ws: ws, taskNumber: taskNumber,
-		path: shell, args: args, timeout: proj.Timeout(),
+		path: shell, args: args, timeout: proj.Timeout(), started: onStart,
 	}.run(ctx)
 	res.DurationMs = time.Since(started).Milliseconds()
 	res.Output = out
@@ -217,10 +221,10 @@ VERDICT: FAIL`
 // runReview has the project's reviewer judge the diff. A reviewer that cannot
 // give a verdict (not installed, out of quota, no answer) is recorded as an
 // error and does not hold the work back.
-func runReview(ctx context.Context, projectPath string, proj *models.Project, t *models.Task, ws config.Workspace, base, tip string) *models.ReviewResult {
+func runReview(ctx context.Context, projectPath string, proj *models.Project, t *models.Task, ws config.Workspace, base, tip string, onStart func(pid int)) *models.ReviewResult {
 	started := time.Now()
 	res := &models.ReviewResult{Agent: proj.Reviewer}
-	text, err := reviewerOutput(ctx, projectPath, proj, t, ws, base, tip)
+	text, err := reviewerOutput(ctx, projectPath, proj, t, ws, base, tip, onStart)
 	res.DurationMs = time.Since(started).Milliseconds()
 	res.Text = text
 	if err != nil {
@@ -239,7 +243,7 @@ func runReview(ctx context.Context, projectPath string, proj *models.Project, t 
 	return res
 }
 
-func reviewerOutput(ctx context.Context, projectPath string, proj *models.Project, t *models.Task, ws config.Workspace, base, tip string) (string, error) {
+func reviewerOutput(ctx context.Context, projectPath string, proj *models.Project, t *models.Task, ws config.Workspace, base, tip string, onStart func(pid int)) (string, error) {
 	be, ok := backend.Get(proj.Reviewer)
 	if !ok {
 		return "", fmt.Errorf("unknown agent %q", proj.Reviewer)
@@ -269,7 +273,7 @@ func reviewerOutput(ctx context.Context, projectPath string, proj *models.Projec
 	}
 	return workspaceCommand{
 		projectPath: projectPath, proj: proj, ws: ws, taskNumber: t.TaskNumber,
-		extras: be.SandboxExtras(), env: built.Env, path: path, args: built.Args, timeout: reviewTimeout,
+		extras: be.SandboxExtras(), env: built.Env, path: path, args: built.Args, timeout: reviewTimeout, started: onStart,
 	}.run(ctx)
 }
 

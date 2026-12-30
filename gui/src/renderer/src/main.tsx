@@ -63,6 +63,8 @@ window.addEventListener('unhandledrejection', onRejection)
     ignoreStrayFiles()
     const { connectLive } = await import('./lib/live')
     connectLive()
+    const { trackAway } = await import('./lib/away')
+    trackAway()
     await import('./global.css')
     await import('@xterm/xterm/css/xterm.css')
 

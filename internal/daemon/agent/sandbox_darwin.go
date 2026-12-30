@@ -192,6 +192,13 @@ func platformDefaults(homeDir string) PlatformDefaults {
 	}
 }
 
+func platformSandboxMissing() string {
+	if _, err := exec.LookPath("sandbox-exec"); err != nil {
+		return "sandbox-exec was not found on this Mac"
+	}
+	return ""
+}
+
 // spawnSandboxedPlatform creates a sandboxed exec.Cmd using macOS sandbox-exec.
 func spawnSandboxedPlatform(policy SandboxPolicy, command string, args ...string) (*exec.Cmd, string, error) {
 	profile := GenerateProfile(policy)

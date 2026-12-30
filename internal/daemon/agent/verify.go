@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -167,6 +168,10 @@ type verifyOutcome struct {
 // verifyWork checks a task's work: on top of the current target branch when
 // it will be merged, as it is when it will be published.
 func verifyWork(ctx context.Context, projectPath string, proj *models.Project, t *models.Task, kind string) verifyOutcome {
+	// Without it every check would fail, and an agent would be sent to fix that.
+	if err := checkSandbox(projectSandbox(proj)); err != nil {
+		return verifyOutcome{blocked: "the checks could not run: " + err.Error()}
+	}
 	ws := config.WorkspaceOf(projectPath, t)
 	if err := ensureCheckout(projectPath, ws); err != nil {
 		return verifyOutcome{blocked: err.Error()}
@@ -269,19 +274,32 @@ func verifyWork(ctx context.Context, projectPath string, proj *models.Project, t
 	// Whatever a check or the reviewer changed or left behind is not part of
 	// the work: that was all committed above. Ignored files (dependencies,
 	// caches) stay.
-	defer func() {
+	restore := func() {
 		_ = gitRun(ws.Path, "reset", "--hard", tip)
 		_ = gitRun(ws.Path, "clean", "-fd")
-	}()
+	}
+	// Recovery cleans up after a result that still says "running", so it has
+	// to say that for as long as there may be something to clean up, and no
+	// longer: see cleanInterruptedChecks.
+	stopped := func() verifyOutcome {
+		restore()
+		_ = config.RemoveVerifyResult(projectPath, t.TaskNumber)
+		return out
+	}
+	started := func(pid int) {
+		result.PID, result.ProcessStart = pid, processStart(pid)
+		save()
+	}
 
 	failed := false
 	for _, c := range proj.Checks {
 		result.Checks = append(result.Checks, models.CheckResult{Name: c.Name, Command: c.Command, Status: models.CheckRunning})
 		save()
-		r := runCheck(ctx, projectPath, proj, ws, t.TaskNumber, c)
+		r := runCheck(ctx, projectPath, proj, ws, t.TaskNumber, c, started)
 		if ctx.Err() != nil {
-			return out
+			return stopped()
 		}
+		result.PID, result.ProcessStart = 0, ""
 		result.Checks[len(result.Checks)-1] = r
 		config.ProjectLogf(proj.ProjectID, "[verify] Task #%04d: %s %s in %s", t.TaskNumber, r.Name, r.Status, time.Duration(r.DurationMs)*time.Millisecond)
 		failed = failed || r.Status != models.CheckPassed
@@ -289,13 +307,15 @@ func verifyWork(ctx context.Context, projectPath string, proj *models.Project, t
 	if !failed && proj.Reviewer != "" {
 		result.Review = &models.ReviewResult{Agent: proj.Reviewer, Status: models.CheckRunning}
 		save()
-		result.Review = runReview(ctx, projectPath, proj, t, ws, base, tip)
+		result.Review = runReview(ctx, projectPath, proj, t, ws, base, tip, started)
 		if ctx.Err() != nil {
-			return out
+			return stopped()
 		}
+		result.PID, result.ProcessStart = 0, ""
 		config.ProjectLogf(proj.ProjectID, "[verify] Task #%04d: review by %s: %s%s", t.TaskNumber, proj.Reviewer, result.Review.Status, result.Review.Error)
 		failed = result.Review.Status == models.CheckFailed
 	}
+	restore()
 	if failed {
 		finish(models.CheckFailed)
 	} else {
@@ -590,8 +610,11 @@ func (f *verifiedFinish) merge(out verifyOutcome) bool {
 			unlock()
 			return false
 		}
-		if err := landCommit(f.projectPath, ws.Branch, out.tip); err != nil {
+		if err := landCommit(f.projectPath, ws.Branch, out.base, out.tip); err != nil {
 			unlock()
+			if errors.Is(err, errTargetMoved) {
+				return false
+			}
 			f.pend("the checks passed, but the merge did not: "+err.Error(), true)
 			return true
 		}
@@ -617,19 +640,47 @@ func (f *verifiedFinish) merge(out verifyOutcome) bool {
 	return true
 }
 
-// landCommit merges tip into the branch checked out at projectPath. Unlike
-// MergeBranch it never resets the checkout: git refuses by itself when the
-// merge would touch a file the user is editing, and leaves other edits alone.
-func landCommit(projectPath, branch, tip string) error {
+// errTargetMoved means that the target branch is no longer at the commit the
+// work was tested on.
+var errTargetMoved = errors.New("the target branch moved")
+
+// landCommit merges tip, which contains base, into the branch checked out at
+// projectPath, provided that branch is still at base. The project lock does
+// not cover everybody who commits there (the user, a session in the checkout,
+// the commit before an agent starts), so the merge commit is made first, with
+// exactly the tested tree, and the branch is only fast-forwarded to it: git
+// itself refuses when the branch has moved. Unlike MergeBranch it never resets
+// the checkout: git also refuses when the merge would touch a file the user is
+// editing, and leaves other edits alone.
+func landCommit(projectPath, branch, base, tip string) error {
 	if gitRun(projectPath, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") == nil {
 		return errors.New("the project checkout has a merge in progress")
 	}
-	out, err := gitCombined(projectPath, "merge", "--no-ff", "--no-verify", "-m", "Merge "+branch, tip)
-	if err == nil {
-		return nil
+	args := []string{"commit-tree", tip + "^{tree}", "-p", base, "-p", tip, "-m", "Merge " + branch}
+	if sign, _ := gitOutputErr(projectPath, "config", "--type=bool", "commit.gpgsign"); sign == "true" {
+		args = append(args, "-S") // commit-tree does not read the setting
 	}
-	_ = gitRun(projectPath, "merge", "--abort")
-	return errors.New(out)
+	merge, err := gitOutputErr(projectPath, args...)
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return errors.New(strings.TrimSpace(string(exit.Stderr)))
+		}
+		return err
+	}
+	for try := 0; ; try++ {
+		out, err := gitCombined(projectPath, "merge", "--ff-only", "--no-verify", merge)
+		if err == nil {
+			return nil
+		}
+		if head, headErr := gitOutputErr(projectPath, "rev-parse", "HEAD"); headErr == nil && head != base {
+			return errTargetMoved
+		}
+		if try == 10 || !strings.Contains(out, "index.lock") {
+			return errors.New(out)
+		}
+		time.Sleep(200 * time.Millisecond) // somebody is committing right now
+	}
 }
 
 // fixNote is the part of a task prompt that tells an agent what to repair, or

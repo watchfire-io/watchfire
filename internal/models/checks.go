@@ -136,6 +136,10 @@ type VerifyResult struct {
 	Conflicts  []string      `yaml:"conflicts,omitempty"` // Files that conflict with the target branch
 	Checks     []CheckResult `yaml:"checks,omitempty"`
 	Review     *ReviewResult `yaml:"review,omitempty"`
+
+	// The command that is running, for a daemon that finds it orphaned.
+	PID          int    `yaml:"pid,omitempty"`
+	ProcessStart string `yaml:"process_start,omitempty"`
 }
 
 // Summary says in one line why verification failed, or "" when it did not.

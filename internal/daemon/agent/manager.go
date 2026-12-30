@@ -501,6 +501,15 @@ func (m *Manager) StartAgent(opts StartOptions) (*RunningAgent, error) {
 			return nil, denial
 		}
 	}
+	if err := checkSandbox(opts.Sandbox); err != nil {
+		m.setPreflightIssue(opts.ProjectID, &AgentIssue{
+			Type:       AgentIssueSandboxDenied,
+			DetectedAt: time.Now(),
+			Message:    "The agent was not started: " + err.Error() + ".",
+		})
+		config.ProjectLogf(opts.ProjectID, "[agent] Start refused: %v", err)
+		return nil, err
+	}
 	m.setPreflightIssue(opts.ProjectID, nil)
 
 	// key is the slot this start targets: the project ID for the primary

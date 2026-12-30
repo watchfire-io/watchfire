@@ -157,7 +157,11 @@ func SettleInterruptedChecks(projectPath string, known map[int]bool) {
 		return
 	}
 	for _, t := range tasks {
-		if t.VerifyState != models.VerifyChecking || known[t.TaskNumber] {
+		if t.VerifyState != models.VerifyChecking {
+			continue
+		}
+		cleanInterruptedChecks(projectPath, t)
+		if known[t.TaskNumber] {
 			continue
 		}
 		t.VerifyState, t.FinishState = "", models.FinishStatePending
@@ -166,5 +170,31 @@ func SettleInterruptedChecks(projectPath string, known map[int]bool) {
 		if err := config.SaveTask(projectPath, t); err != nil {
 			config.ProjectLogf("", "[recovery] could not save task #%04d: %v", t.TaskNumber, err)
 		}
+	}
+}
+
+// cleanInterruptedChecks ends the check that a crashed daemon left running and
+// drops what it wrote to the worktree. The work was all committed before the
+// checks began, and whatever is uncommitted when they begin again would be
+// committed as part of it. It has to run before anything else touches the
+// worktree.
+func cleanInterruptedChecks(projectPath string, t *models.Task) {
+	r, err := config.LoadVerifyResult(projectPath, t.TaskNumber)
+	if err != nil || r == nil || r.Status != models.CheckRunning {
+		return
+	}
+	StopOrphan(models.RunningAgentInfo{PID: r.PID, ProcessStart: r.ProcessStart})
+	ws := config.WorkspaceOf(projectPath, t)
+	// A branch that has moved on is not as the checks left it: hands off.
+	head, err := gitOutputErr(ws.Path, "rev-parse", ws.Branch, "HEAD")
+	if config.FileExists(ws.Path) && err == nil && r.Commit != "" && head == r.Commit+"\n"+r.Commit {
+		if left, _ := gitOutputErr(ws.Path, "status", "--porcelain"); left != "" {
+			config.ProjectLogf("", "[recovery] Task #%04d: removing what the interrupted checks left behind:\n%s", t.TaskNumber, left)
+		}
+		_ = gitRun(ws.Path, "reset", "--hard", r.Commit)
+		_ = gitRun(ws.Path, "clean", "-fd")
+	}
+	if err := config.RemoveVerifyResult(projectPath, t.TaskNumber); err != nil {
+		config.ProjectLogf("", "[recovery] could not remove the check result of task #%04d: %v", t.TaskNumber, err)
 	}
 }
