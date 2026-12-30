@@ -1,23 +1,12 @@
 # Changelog
 
-## [12.0.1] Crucible
-
-Fixes for 12.0.0.
-
-**If you turned the sandbox on** and your system has none (Windows, or Linux with neither Landlock nor bubblewrap), agents no longer start until you turn it off or, on Linux, install bubblewrap. They ran without it before, and only the log said so.
-
-### Fixed
-
-- **A sandbox that is turned on is never skipped.** Where the system has no sandbox, agents, checks and reviewers do not start, and Watchfire says why and what to do. Updating from an earlier version on such a system now leaves the sandbox off, unless you had turned it on.
-- **A crash during checks no longer adds the checks' files to the work.** When Watchfire starts again, it ends the check that was still running and removes what it wrote before it checks the work again.
-- **Only the tested result is merged, also when the target branch moves at the last moment.** Git now refuses the merge if anybody committed to the target since the checks ran, and the work is checked again.
-- **"While you were away" only appears after you left Watchfire**, not after ten minutes on another page or in another of its windows.
-
 ## [12.0.0] Crucible
 
 Work that lands is work that passed. Watchfire can now check a finished task before merging it, send it back to the agent when something fails, and keep the run going when one task gets stuck. Runs also survive restarts, crashes and usage limits.
 
 **Upgrading:** restart the daemon (`watchfire daemon stop && watchfire daemon start`) and update the CLI and the app together. The daemon now requires an access token, so an older CLI, app or `watchfire mcp serve` cannot talk to it. Projects without checks merge finished work exactly as before.
+
+**If you turned the sandbox on** and your system has none (Windows, or Linux with neither Landlock nor bubblewrap), agents no longer start until you turn it off or, on Linux, install bubblewrap. They ran without it before, and only the log said so.
 
 ### Added
 
@@ -42,7 +31,7 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 
 ### Changed
 
-- **The sandbox is off by default.** You choose for each project when you add it, or for all of them in Settings. **If you already use Watchfire, nothing changes by itself**: the sandbox stays on until you turn it off in Settings → Agents or with `watchfire sandbox --global off`.
+- **The sandbox is off by default.** You choose for each project when you add it, or for all of them in Settings. **If you already use Watchfire, nothing changes by itself** where your system has a sandbox: it stays on until you turn it off in Settings → Agents or with `watchfire sandbox --global off`.
 - **Adding a project takes two steps**: the project, and whether to use a sandbox. The description can be written later, by you or by an agent. `watchfire init` asks fewer questions too.
 - **Settings are regrouped.** Six pages instead of nine in the app's Settings, and a project's settings are split into General, Checks and Finished work.
 - **A project in the app has four tabs: Work, Review, Plan and Settings.** They replace eight. Definition is in Plan, Insights in Review, and Secrets, Worktrees and Trash in Settings. Insights over all projects have a page of their own.
@@ -60,6 +49,7 @@ Work that lands is work that passed. Watchfire can now check a finished task bef
 
 ### Fixed
 
+- **A sandbox that is turned on is never skipped.** Where the system has no sandbox, agents, checks and reviewers do not start, and Watchfire says why and what to do. Updating from an earlier version on such a system leaves the sandbox off, unless you had turned it on.
 - **The Linux sandbox now works for agents with a settings file in the home folder, such as Claude Code.** Landlock refused such a file, and the agent was started without any sandbox. It also did not keep agents from reading `~/.ssh` and other credentials. If Landlock's rules cannot be set, the agent now does not start. Bubblewrap no longer leaves folders named `~/.npmrc` or `~/.netrc` behind.
 - **The app no longer freezes with several terminals open.** Three project windows could be enough.
 - **Saving the inbound settings in the app no longer erases the Git host and the Slack and Discord app details**, and the GitHub address it copies is the right one.

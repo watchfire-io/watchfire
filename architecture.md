@@ -139,7 +139,7 @@ The `Backend` interface methods:
 |--------|----------|
 | **Sandbox** | Cross-platform: macOS Seatbelt, Linux Landlock/bubblewrap |
 | **Default** | **Off since v12**: a new install stores `default_sandbox: none`, and each project chooses when it is added. A stored `auto` keeps the sandbox on. An install from before v12 that has projects and never stored a value gets `auto` (`config.EnsureSandboxDefault`, at daemon start and in `init`), or `none` where the system has no sandbox |
-| **Turned on but missing** | Nothing starts (v12.0.1): `checkSandbox` refuses the agent, the check, the reviewer and the app, and says how to turn the sandbox off. Work that could not be checked for this reason waits for the user; it does not count as a failed check |
+| **Turned on but missing** | Nothing starts (v12): `checkSandbox` refuses the agent, the check, the reviewer and the app, and says how to turn the sandbox off. Work that could not be checked for this reason waits for the user; it does not count as a failed check |
 | **Backend selection** | `auto`: platform picks best. Configurable globally with a per-project override (v11.1, below). CLI flag `--sandbox`/`--no-sandbox` |
 | **macOS backend** | `sandbox-exec -f <profile>` (Seatbelt) |
 | **Linux backend** | Landlock (kernel 5.13+, zero deps) → bubblewrap fallback. If Landlock is there but its rules cannot be set, the agent is not started (v12). Landlock can only allow, so the folders that lead to a denied path are allowed entry by entry: something created directly in the home folder after the agent started is not readable to it |
@@ -526,7 +526,7 @@ All of them use a throwaway `HOME` and never start a coding agent.
 | **Daemon stops or crashes mid-run** (v12) | The next daemon reads the run journal (`agents.yaml`) and resumes task, Run All and wildfire runs in the slot and worktree they had |
 | **Daemon stops between "done" and "merged"** (v12) | The next daemon runs the finish step for that task, then resumes the run |
 | **Agent process survives the daemon** (v12) | Stopped first, only if both its PID and its start time match the journal (not on Windows) |
-| **Daemon crashes during checks** (v12.0.1) | `cleanInterruptedChecks` ends the check still running (PID and start time are in `<n>.checks.yaml`) and resets the worktree to the tested commit, before anything is committed there. It acts only on a result that says `running` and a branch still at that commit, so such a result must never outlive its checks |
+| **Daemon crashes during checks** (v12) | `cleanInterruptedChecks` ends the check still running (PID and start time are in `<n>.checks.yaml`) and resets the worktree to the tested commit, before anything is committed there. It acts only on a result that says `running` and a branch still at that commit, so such a result must never outlive its checks |
 | **Terminal output breaks the emulator** (v12) | The panic is logged and that chunk is dropped; the daemon and other agents go on |
 
 **What does not resume** (v12): a run the user stopped; anything after the tray's "Quit Watchfire" (`quit: true` in the journal); a run interrupted more than an hour ago, or three times in a row without finishing a task (both raise a "run interrupted" notification); chats and hand-started sessions. `watchfire daemon stop` and app updates do resume at the next start.
