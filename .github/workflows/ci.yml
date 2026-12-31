@@ -160,6 +160,33 @@ jobs:
       - name: Build CLI (windows-amd64)
         run: make build-windows-amd64
 
+  go-test-windows:
+    name: Go Test (Windows)
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: 0 # as released
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      # The tests that cover what is different on Windows. The others are
+      # written for a Unix shell.
+      - name: Terminal, processes and a whole task
+        run: go test -v -timeout 5m -run "Windows|Shim|ProcessAlive|DaemonLock" ./internal/config ./internal/daemon/agent ./internal/daemon/server
+      - name: Start and stop the daemon from the command line
+        shell: pwsh
+        run: |
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP "home"
+          New-Item -ItemType Directory -Force $env:USERPROFILE, bin | Out-Null
+          go build -o bin/ ./cmd/watchfire ./cmd/watchfired
+          if ($LASTEXITCODE) { exit 1 }
+          $env:PATH = "$PWD\bin;$env:PATH"
+          ./scripts/smoke-windows.ps1
+
   gui-build-linux:
     name: GUI Build (Linux)
     runs-on: ubuntu-latest

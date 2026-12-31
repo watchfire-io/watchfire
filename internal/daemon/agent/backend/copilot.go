@@ -237,7 +237,7 @@ func (c *Copilot) installForSession(sessionName, composedPrompt string) error {
 			// the session. Copilot will create it on first login / use.
 			continue
 		}
-		if err := os.Symlink(target, link); err != nil {
+		if err := linkInto(target, link); err != nil {
 			return fmt.Errorf("symlink %s -> %s: %w", link, target, err)
 		}
 	}

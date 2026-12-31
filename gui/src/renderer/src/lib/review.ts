@@ -5,7 +5,7 @@ export interface InboxItemLike {
   needsYou: boolean
   projectId: string
   sessionId: string
-  task?: { taskNumber: number }
+  task?: { taskNumber: number; failureReason?: string; finishError?: string }
   at?: { seconds: bigint }
 }
 
@@ -26,8 +26,10 @@ const KIND_LABELS: Record<string, string> = {
   review: 'To review'
 }
 
-export function inboxKindLabel(kind: string): string {
-  return KIND_LABELS[kind] ?? kind
+export function inboxKindLabel(it: InboxItemLike): string {
+  // Kept work of an agent that gave up; there may not even be checks.
+  if (it.kind === 'checks_failed' && it.task && agentGaveUp(it.task)) return KIND_LABELS.task_failed
+  return KIND_LABELS[it.kind] ?? it.kind
 }
 
 /** The row to select once `key` is gone: the one that took its place. */
@@ -134,7 +136,7 @@ const FINISHED_HEADLINES: Record<string, string> = {
  * Tells work whose agent reported a failure from work that did not pass its
  * checks: the daemon records that as the failure reason too.
  */
-export function agentGaveUp(t: { failureReason?: string; finishError: string }): boolean {
+export function agentGaveUp(t: { failureReason?: string; finishError?: string }): boolean {
   return (t.failureReason ?? '') !== '' && t.failureReason !== t.finishError
 }
 

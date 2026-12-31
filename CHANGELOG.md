@@ -1,5 +1,20 @@
 # Changelog
 
+## [12.1.0] Crucible
+
+Merging no longer touches edits you have not committed, work an agent gave up on is no longer merged, and Watchfire can run agents on Windows.
+
+### Changed
+
+- **Work of an agent that reports a failure is kept, not merged.** In projects without checks, a failed task was merged, pushed or proposed as a pull request like any other. It now waits for you in the Inbox with the agent's reason, as in projects with checks: retry it, ask for changes, merge it anyway or discard it. The run goes on with the next task, and a task that changed nothing leaves nothing behind.
+
+### Fixed
+
+- **Edits you make while a task runs survive its merge.** In projects without checks, merging reset your checkout and wiped uncommitted changes to tracked files. They are now left alone. When the work changes a file you are editing, nothing is merged and the task says so.
+- **A merge you have in progress in the checkout is not aborted** when a task finishes.
+- **Agents, the command line and the daemon work on Windows.** No agent could start there, every command thought the daemon was not running, and `watchfire daemon stop` could not stop it. Agents now run in a Windows console of their own, also those installed with npm, the terminal follows the size of its window, and only one daemon runs at a time. The app finds the daemon it comes with. On Windows, a project's setup command is still skipped and there is no sandbox.
+- **The Inbox says "Task failed"** instead of "Checks failed" when an agent gave up.
+
 ## [12.0.0] Crucible
 
 Work that lands is work that passed. Watchfire can now check a finished task before merging it, send it back to the agent when something fails, and keep the run going when one task gets stuck. Runs also survive restarts, crashes and usage limits.

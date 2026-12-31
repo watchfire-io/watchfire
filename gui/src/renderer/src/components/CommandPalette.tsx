@@ -96,7 +96,7 @@ function Palette({ onClose }: { onClose: () => void }) {
         id: `inbox:${it.projectId}:${n}`,
         group: 'Inbox',
         label: it.title,
-        hint: `${formatTaskNumber(n)} · ${it.projectName} · ${inboxKindLabel(it.kind)}`,
+        hint: `${formatTaskNumber(n)} · ${it.projectName} · ${inboxKindLabel(it)}`,
         run: () => requestFocus({ projectId: it.projectId, target: 'review', taskNumber: n })
       })
     }

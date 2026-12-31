@@ -1,12 +1,18 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { changesHint, inboxKey, nextRow, nextSelection, reviewState, stepSelection, whileAwayText } from './review.ts'
+import { changesHint, inboxKey, inboxKindLabel, nextRow, nextSelection, reviewState, stepSelection, whileAwayText } from './review.ts'
 
 const task = (over = {}) => ({
   status: 'done', success: true, failureReason: '', mergeFailureReason: '', finishState: '', finishedWith: '',
   finishError: '', verifyState: '', prUrl: '', prState: '', prNeedsAttention: false, undoneCommit: '', ...over
 })
 const state = (over = {}, opts = {}) => reviewState(task(over), { merged: false, active: false, targetBranch: 'main', ...opts })
+
+test('an agent that gave up is not reported as failed checks', () => {
+  const it = (t) => ({ kind: 'checks_failed', needsYou: true, projectId: 'p', sessionId: '', task: { taskNumber: 1, ...t } })
+  assert.equal(inboxKindLabel(it({ failureReason: 'no key', finishError: 'the agent reported failure: no key' })), 'Task failed')
+  assert.equal(inboxKindLabel(it({ failureReason: 'test failed', finishError: 'test failed' })), 'Checks failed')
+})
 
 describe('what the Review screen offers', () => {
   test('merged work: reviewed first, undo last', () => {

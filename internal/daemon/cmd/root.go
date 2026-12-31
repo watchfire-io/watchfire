@@ -54,6 +54,9 @@ func Execute() {
 }
 
 func runDaemon(cmd *cobra.Command, args []string) error {
+	if moveToOwnConsole() {
+		return nil
+	}
 	log.SetPrefix("[watchfired] ")
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
 
@@ -152,12 +155,16 @@ func runWithTray(port int, lockFile *os.File) {
 
 		log.Printf("Daemon ready on port %d (PID %d)", srv.Port(), os.Getpid())
 
-		// Handle OS signals — quit tray on SIGINT/SIGTERM
+		// Quit on SIGINT/SIGTERM, or when a client or the tray asks
 		go func() {
 			sigCh := make(chan os.Signal, 1)
 			signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-			sig := <-sigCh
-			log.Printf("Received signal %v, shutting down...", sig)
+			select {
+			case sig := <-sigCh:
+				log.Printf("Received signal %v, shutting down...", sig)
+			case <-srv.StopRequested():
+				log.Println("Asked to stop, shutting down...")
+			}
 			tray.Quit()
 		}()
 	}

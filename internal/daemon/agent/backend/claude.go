@@ -58,6 +58,9 @@ func (c *Claude) ResolveExecutable(s *models.Settings) (string, error) {
 		)
 	}
 	for _, p := range fallbacks {
+		if runtime.GOOS == "windows" {
+			p += ".exe"
+		}
 		if _, err := os.Stat(p); err == nil {
 			return p, nil
 		}
@@ -68,9 +71,19 @@ func (c *Claude) ResolveExecutable(s *models.Settings) (string, error) {
 
 // BuildCommand produces the Claude Code PTY invocation.
 func (c *Claude) BuildCommand(opts CommandOpts) (Command, error) {
+	promptFlag, prompt := "--append-system-prompt", opts.SystemPrompt
+	if runtime.GOOS == "windows" && opts.EventsFile != "" {
+		// A command line holds 32,767 characters there, and a project's
+		// definition alone can be longer.
+		file := filepath.Join(filepath.Dir(opts.EventsFile), "system-prompt.md")
+		if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
+			return Command{}, fmt.Errorf("write the system prompt: %w", err)
+		}
+		promptFlag, prompt = "--append-system-prompt-file", file
+	}
 	args := []string{
 		"--name", opts.SessionName,
-		"--append-system-prompt", opts.SystemPrompt,
+		promptFlag, prompt,
 		"--dangerously-skip-permissions",
 	}
 	stateArgs, env := claudeStateArgs(opts.EventsFile)

@@ -16,7 +16,7 @@ Watchfire orchestrates coding agent sessions (starting with Claude Code) based o
 ## Non-Negotiable Tech Choices
 
 - **Language**: Go for daemon and CLI/TUI. No exceptions.
-- **PTY**: `github.com/creack/pty`
+- **PTY**: `github.com/creack/pty`; on Windows ConPTY via `github.com/charmbracelet/x/conpty`
 - **Terminal emulation**: `github.com/hinshun/vt10x` — parses escape codes, maintains screen buffer
 - **gRPC**: `google.golang.org/grpc` with protobuf
 - **gRPC-Web**: `github.com/improbable-eng/grpc-web` — for Electron GUI support
@@ -204,7 +204,7 @@ Coding Agent (e.g., Claude Code with --dangerously-skip-permissions)
 | Aspect | Behavior |
 |--------|----------|
 | **Sandbox** | Cross-platform: auto-detected or user-selected backend |
-| **PTY** | Agent runs in PTY via `github.com/creack/pty` |
+| **PTY** | Agent runs in PTY via `github.com/creack/pty` (Windows: ConPTY, `agent/pty_windows.go`) |
 | **Terminal emulation** | Output parsed by `github.com/hinshun/vt10x` |
 | **Working directory** | Task mode: worktree (`.watchfire/worktrees/<task_number>/`). Chat mode: project root. |
 | **Modes** | With prompt (task mode) or without (chat mode) |
@@ -344,6 +344,8 @@ Rules:
 
 - **No fallback to a local merge.** If a PR or push cannot be completed, the work stays exactly where it is, the task is left `pending` with `finish_error`, and a `TASK_FAILED`-shaped notification is raised. The run-all queue continues. (The legacy auto-PR path keeps its own fall-back-to-merge behaviour.)
 - **Uncommitted edits are committed first**, whatever the action.
+- **Failed work is not landed (v12.1).** When the agent reports `success: false`, neither the legacy path nor `merge`, `pr` or `push` runs. The task is parked (`verify_state: failed`, `finish_state: pending`) with its branch and worktree, also in projects without checks, and the run goes on. A task without any changes is cleaned up as usual.
+- **The user's checkout is never reset or cleaned.** Git leaves uncommitted edits alone and refuses a merge that would touch them; a merge the user has in progress there is not aborted.
 - **An empty branch is never published**: `pr`/`push` with no commits removes the worktree and records "no changes to publish".
 - **A failed `merge`** sets `merge_failure_reason`, leaves the task `pending`, and halts the queue like the legacy merge failure.
 - **Completion work is serialised per project** (`agent.lockProject`) because several sessions can finish at once and share one checkout.
@@ -3203,6 +3205,11 @@ Tap repo: `watchfire/homebrew-tap` (separate repo, auto-updated on release)
 | **Sandbox** | Not available. Agents run without it; with the sandbox turned on they do not start |
 | **System tray** | Headless (no CGO in cross-compiled builds) |
 | **Notifications** | Windows toast notifications via `beeep` |
+| **Agent terminal** | ConPTY. It is closed when the agent's process ends, which also ends what the agent left running in it |
+| **Agents installed with npm** | Their `.cmd` script is replaced by the program it starts (`agent/shim.go`): cmd.exe would cut a prompt at its first line break. Claude Code gets its system prompt as a file, since a command line is limited to 32,767 characters |
+| **Daemon process** | Has a hidden console, so that git opens no windows; started without one, it starts itself again. Found by process handle instead of signal 0, stopped with the `Shutdown` RPC, single instance by `LockFileEx` |
+| **Agent configuration** | Linked into a session's home by hard link or junction where symlinks are not allowed |
+| **Not supported** | A project's `setup_command`; Claude Code's own state reports (its screen is read instead); stopping agents left behind by a crash |
 | **Auto-update** | `electron-updater` checks GitHub Releases for `latest.yml` |
 
 ### Install Scripts

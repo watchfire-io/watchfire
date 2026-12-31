@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
 
 	"github.com/improbable-eng/grpc-web/go/grpcweb"
@@ -73,6 +73,8 @@ type Server struct {
 	integrationsSvc *integrationsService
 	updateState     UpdateState
 	stopJournal     chan struct{}
+	stopRequested   chan struct{}
+	stopOnce        sync.Once
 	token           string // bearer token every RPC must carry (see auth.go)
 }
 
@@ -287,6 +289,7 @@ func New(port int) (*Server, error) {
 		listener:       listener,
 		port:           actualPort,
 		token:          token,
+		stopRequested:  make(chan struct{}),
 		projectManager: projectMgr,
 		taskManager:    taskMgr,
 		agentManager:   agentMgr,
@@ -1177,15 +1180,17 @@ func (t *TrayState) StartAgent(projectID, mode string) {
 	}
 }
 
-// RequestShutdown sends SIGINT to the current process to trigger a graceful shutdown.
+// StopRequested is closed when the daemon has been asked to shut down. A
+// signal to itself would not do: Windows has none.
+func (s *Server) StopRequested() <-chan struct{} { return s.stopRequested }
+
+func (s *Server) requestStop() { s.stopOnce.Do(func() { close(s.stopRequested) }) }
+
+// RequestShutdown triggers a graceful shutdown.
 // It is the tray's "Quit Watchfire": deliberate, so nothing resumes afterwards.
 func (t *TrayState) RequestShutdown() {
 	t.srv.agentManager.MarkQuit()
-	p, err := os.FindProcess(os.Getpid())
-	if err != nil {
-		return
-	}
-	_ = p.Signal(syscall.SIGINT)
+	t.srv.requestStop()
 }
 
 // FailedTaskCounts returns a per-project count of done-and-failed tasks.

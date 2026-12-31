@@ -192,6 +192,10 @@ func checkSandbox(sandboxBackend string) error {
 
 // spawnUnsandboxed creates a plain exec.Cmd with no sandboxing.
 func spawnUnsandboxed(policy SandboxPolicy, command string, args ...string) (*exec.Cmd, string, error) {
+	command, args, err := unwrapShim(command, args)
+	if err != nil {
+		return nil, "", err
+	}
 	cmd := exec.Command(command, args...)
 	cmd.Dir = policy.ProjectDir
 	cmd.Env = buildBaseEnv(policy)

@@ -128,8 +128,15 @@ func sanitizeSessionName(name string) string {
 		"\\", "_",
 		" ", "_",
 	)
-	return replacer.Replace(name)
+	name = replacer.Replace(name)
+	if runtime.GOOS == "windows" {
+		name = strings.ReplaceAll(name, ":", "_") // not allowed in a file name
+	}
+	return name
 }
+
+// SessionDirName is the name of a session's home directory.
+func SessionDirName(sessionName string) string { return sanitizeSessionName(sessionName) }
 
 // BuildCommand produces the Codex PTY invocation.
 func (c *Codex) BuildCommand(opts CommandOpts) (Command, error) {
@@ -238,7 +245,7 @@ func (c *Codex) installForSession(sessionName, composedPrompt string) error {
 			// the session. Codex will create it on first auth.
 			continue
 		}
-		if err := os.Symlink(target, link); err != nil {
+		if err := linkInto(target, link); err != nil {
 			return fmt.Errorf("symlink %s -> %s: %w", link, target, err)
 		}
 	}

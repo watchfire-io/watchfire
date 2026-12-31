@@ -69,7 +69,7 @@ func runAgentAttach(projectPath, mode string, taskNumber int32) error {
 	printStartupMessage(mode, status, taskNumber)
 
 	// Get terminal size and send resize
-	cols, rows, err := term.GetSize(int(os.Stdin.Fd()))
+	cols, rows, err := terminalSize()
 	if err == nil {
 		_, _ = client.Resize(ctx, &pb.ResizeRequest{
 			ProjectId: project.ProjectID,
@@ -146,6 +146,7 @@ func setupRawTerminal() (*term.State, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to set raw terminal: %w", err)
 	}
+	showEscapes()
 	return oldState, nil
 }
 

@@ -379,10 +379,7 @@ func verifyAndFinish(fns taskDoneFns, projectPath string, taskNumber int, bus *n
 	}
 	if f.task.Success != nil && !*f.task.Success {
 		// The agent gave up. It has been reported; there is nothing to check.
-		reason := "the agent reported failure"
-		if f.task.FailureReason != "" {
-			reason += ": " + f.task.FailureReason
-		}
+		reason := gaveUpReason(f.task)
 		if ws := config.WorkspaceOf(projectPath, f.task); len(unmergedFiles(ws.Path)) > 0 {
 			_ = gitRun(ws.Path, "merge", "--abort")
 		}
@@ -649,7 +646,7 @@ var errTargetMoved = errors.New("the target branch moved")
 // not cover everybody who commits there (the user, a session in the checkout,
 // the commit before an agent starts), so the merge commit is made first, with
 // exactly the tested tree, and the branch is only fast-forwarded to it: git
-// itself refuses when the branch has moved. Unlike MergeBranch it never resets
+// itself refuses when the branch has moved. Like MergeBranch it never resets
 // the checkout: git also refuses when the merge would touch a file the user is
 // editing, and leaves other edits alone.
 func landCommit(projectPath, branch, base, tip string) error {

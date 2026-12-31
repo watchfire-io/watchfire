@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -141,14 +139,8 @@ func runDaemonStop(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	// Send SIGTERM to the daemon process
-	process, err := os.FindProcess(info.PID)
-	if err != nil {
-		return fmt.Errorf("failed to find daemon process: %w", err)
-	}
-
-	if err := process.Signal(syscall.SIGTERM); err != nil {
-		return fmt.Errorf("failed to send stop signal: %w", err)
+	if err := askDaemonToStop(info); err != nil {
+		return fmt.Errorf("failed to ask the daemon to stop: %w", err)
 	}
 
 	// Poll for shutdown. The daemon lets a merge or pull request in progress

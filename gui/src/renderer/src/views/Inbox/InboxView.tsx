@@ -395,7 +395,7 @@ function InboxRow({ row, selected, showProject, wide, onPick }: InboxRowProps) {
           </span>
         )}
         {row.taskNumber > 0 && <span className="font-mono shrink-0">{formatTaskNumber(row.taskNumber)}</span>}
-        {it?.needsYou && <span className="truncate">{sentence(it.task?.failureReason || row.detail) || inboxKindLabel(it.kind)}</span>}
+        {it?.needsYou && <span className="truncate">{sentence(it.task?.failureReason || row.detail) || inboxKindLabel(it)}</span>}
         {it && !it.needsYou && it.files > 0 && (
           <span className="tabular-nums">
             <span className="text-[var(--wf-diff-add-text)]">+{it.additions}</span>{' '}
@@ -412,7 +412,7 @@ function AgentPane({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
     <div className="flex-1 min-w-0 overflow-y-auto px-5 py-3">
       <h2 className="font-heading text-lg font-semibold leading-snug">{item.title}</h2>
       <p className="mt-1 text-xs text-[var(--wf-text-muted)]">
-        <span className="font-medium text-[var(--wf-warning)]">{inboxKindLabel(item.kind)}</span> · {item.projectName}
+        <span className="font-medium text-[var(--wf-warning)]">{inboxKindLabel(item)}</span> · {item.projectName}
       </p>
       <p className="mt-4 text-sm whitespace-pre-wrap max-w-[75ch]">{item.detail}</p>
       <Button className="mt-4" size="sm" onClick={onOpen}>

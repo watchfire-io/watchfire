@@ -263,8 +263,8 @@ func (o *Opencode) installForSession(sessionName, composedPrompt string) error {
 				}
 			}
 			target := filepath.Join(userCfg, name)
-			if err := os.Symlink(target, link); err != nil {
-				return fmt.Errorf("symlink %s -> %s: %w", link, target, err)
+			if linkErr := linkInto(target, link); linkErr != nil {
+				return fmt.Errorf("symlink %s -> %s: %w", link, target, linkErr)
 			}
 		}
 	}

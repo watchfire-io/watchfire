@@ -143,11 +143,9 @@ func runFinishAction(fns taskDoneFns, proj *models.Project, t *models.Task, proj
 		return TaskDoneResult{Outcome: TaskDoneOK}, nil
 
 	case models.FinishMerge:
-		// MergeBranch ends with `git reset --hard`, which would silently
-		// destroy uncommitted edits to tracked files in the user's
-		// checkout. The legacy path commits a dirty checkout before the
-		// run starts; a merge chosen later (or after the user kept working
-		// during the run) has no such guarantee, so refuse instead.
+		// Git would refuse only if the merge touched the same files. Asking
+		// for a clean checkout keeps a merge the user chose, and an undo of
+		// it, apart from edits they have not committed.
 		if dirty := trackedChanges(projectPath); dirty != "" {
 			return keepPending("the project checkout has uncommitted changes — commit or stash them, then finish again:\n" + dirty)
 		}
