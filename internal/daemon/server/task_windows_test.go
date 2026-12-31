@@ -32,7 +32,13 @@ setInterval(() => {}, 1000)
 
 // A whole task on Windows: started, worked on, checked, merged, cleaned up.
 func TestWindowsTaskFromStartToMerge(t *testing.T) {
-	home := t.TempDir()
+	// Not t.TempDir: this process keeps the project's log open, and Windows
+	// does not delete open files.
+	home, err := os.MkdirTemp("", "watchfire-task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 	for _, who := range []string{"AUTHOR", "COMMITTER"} {
