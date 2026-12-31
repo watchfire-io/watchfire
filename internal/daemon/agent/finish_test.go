@@ -755,7 +755,7 @@ func TestConcurrentMergesAreSerialised(t *testing.T) {
 }
 
 // A merge chosen while the user has uncommitted edits in the checkout must
-// be refused, not carried out: the merge path ends in `git reset --hard`.
+// be refused, not carried out.
 func TestFinishMergeRefusesToClobberUncommittedCheckoutEdits(t *testing.T) {
 	dir, _, _, ws := prepared(t, models.FinishAsk, nil)
 	rec := &recorder{}

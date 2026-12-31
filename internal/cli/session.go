@@ -283,7 +283,7 @@ func runSessionNew(cmd *cobra.Command, args []string) error {
 		}
 		req.Workspace = "main"
 	}
-	if cols, rows, sizeErr := term.GetSize(int(os.Stdin.Fd())); sizeErr == nil {
+	if cols, rows, sizeErr := terminalSize(); sizeErr == nil {
 		req.Rows, req.Cols = int32(rows), int32(cols)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -525,7 +525,7 @@ func runSessionResume(cmd *cobra.Command, args []string) error {
 	defer func() { _ = env.conn.Close() }()
 
 	req := &pb.StartSessionRequest{ProjectId: env.projectID, TaskNumber: int32(n), Sandbox: sessionSandbox()}
-	if cols, rows, sizeErr := term.GetSize(int(os.Stdin.Fd())); sizeErr == nil {
+	if cols, rows, sizeErr := terminalSize(); sizeErr == nil {
 		req.Rows, req.Cols = int32(rows), int32(cols)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -657,7 +657,7 @@ func attachSession(env *sessionEnv, sess *pb.Session) error {
 	defer cancel()
 
 	projectID, sessionID := sess.ProjectId, sess.SessionId
-	if cols, rows, err := term.GetSize(int(os.Stdin.Fd())); err == nil {
+	if cols, rows, err := terminalSize(); err == nil {
 		_, _ = env.agents.Resize(ctx, &pb.ResizeRequest{
 			ProjectId: projectID, SessionId: sessionID, Rows: int32(rows), Cols: int32(cols),
 		})

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -11,7 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/creack/pty"
 	"github.com/hinshun/vt10x"
 
 	"github.com/watchfire-io/watchfire/internal/config"
@@ -49,12 +49,21 @@ type ProcessOptions struct {
 	BackendName string // agent backend running in this PTY (e.g. "claude-code")
 }
 
+// terminal is the pseudo-terminal a process runs in (pty_unix.go,
+// pty_windows.go). Wait returns once the process has ended and, like
+// exec.Cmd.Wait, says how; Read returns an error once its output is used up.
+type terminal interface {
+	io.ReadWriteCloser
+	Resize(rows, cols int) error
+	Wait() error
+}
+
 // Process manages a PTY + vt10x agent process.
 type Process struct {
 	mu          sync.RWMutex
 	projectID   string
 	cmd         *exec.Cmd
-	ptyFile     *os.File
+	term        terminal
 	vt          vt10x.Terminal
 	vtMu        sync.Mutex // serializes output, resize and snapshots of vt
 	rows, cols  int
@@ -116,11 +125,7 @@ func NewProcess(opts ProcessOptions) (*Process, error) {
 	vt := vt10x.New(vt10x.WithSize(cols, rows))
 
 	// Start command in PTY
-	winSize := &pty.Winsize{
-		Rows: uint16(rows),
-		Cols: uint16(cols),
-	}
-	ptmx, err := pty.StartWithSize(opts.Cmd, winSize)
+	term, err := startTerminal(opts.Cmd, rows, cols)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start PTY: %w", err)
 	}
@@ -128,7 +133,7 @@ func NewProcess(opts ProcessOptions) (*Process, error) {
 	p := &Process{
 		projectID:   opts.ProjectID,
 		cmd:         opts.Cmd,
-		ptyFile:     ptmx,
+		term:        term,
 		vt:          vt,
 		rows:        rows,
 		cols:        cols,
@@ -151,7 +156,7 @@ func NewProcess(opts ProcessOptions) (*Process, error) {
 func (p *Process) readLoop() {
 	buf := make([]byte, readBufferSize)
 	for {
-		n, err := p.ptyFile.Read(buf)
+		n, err := p.term.Read(buf)
 		if n > 0 {
 			data := make([]byte, n)
 			copy(data, buf[:n])
@@ -167,7 +172,7 @@ func (p *Process) readLoop() {
 	p.issueMu.Unlock()
 
 	// Wait for process to finish
-	p.exitErr = p.cmd.Wait()
+	p.exitErr = p.term.Wait()
 	close(p.done)
 }
 
@@ -267,7 +272,7 @@ func (p *Process) SendInput(data []byte) error {
 
 // write sends data that no user typed.
 func (p *Process) write(data []byte) error {
-	_, err := p.ptyFile.Write(data)
+	_, err := p.term.Write(data)
 	return err
 }
 
@@ -276,10 +281,7 @@ func (p *Process) Resize(rows, cols int) error {
 	if rows <= 0 || cols <= 0 {
 		return fmt.Errorf("invalid terminal size %dx%d", cols, rows)
 	}
-	if err := pty.Setsize(p.ptyFile, &pty.Winsize{
-		Rows: uint16(rows),
-		Cols: uint16(cols),
-	}); err != nil {
+	if err := p.term.Resize(rows, cols); err != nil {
 		return fmt.Errorf("failed to resize PTY: %w", err)
 	}
 
@@ -302,8 +304,8 @@ func (p *Process) Resize(rows, cols int) error {
 // Safe to call multiple times — only runs once.
 func (p *Process) Cleanup() {
 	p.cleanupOnce.Do(func() {
-		if p.ptyFile != nil {
-			_ = p.ptyFile.Close()
+		if p.term != nil {
+			_ = p.term.Close()
 		}
 		if p.sandboxTmp != "" {
 			_ = os.Remove(p.sandboxTmp)

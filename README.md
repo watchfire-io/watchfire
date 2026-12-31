@@ -51,6 +51,8 @@ brew tap watchfire-io/tap && brew install watchfire-io/tap/watchfire
 irm https://raw.githubusercontent.com/watchfire-io/watchfire/main/scripts/install.ps1 | iex
 ```
 
+Agents run without a sandbox on Windows, and a project's setup command is skipped.
+
 ---
 
 ## How It Works

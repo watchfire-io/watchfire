@@ -8,8 +8,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"golang.org/x/term"
-
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
@@ -18,7 +16,7 @@ func watchWindowResize(ctx context.Context, client pb.AgentServiceClient, projec
 	sigwinchCh := make(chan os.Signal, 1)
 	signal.Notify(sigwinchCh, syscall.SIGWINCH)
 	for range sigwinchCh {
-		cols, rows, err := term.GetSize(int(os.Stdin.Fd()))
+		cols, rows, err := terminalSize()
 		if err == nil {
 			_, _ = client.Resize(ctx, &pb.ResizeRequest{
 				ProjectId: projectID,
@@ -40,7 +38,7 @@ func watchSessionResize(ctx context.Context, client pb.AgentServiceClient, proje
 		case <-ctx.Done():
 			return
 		case <-sigwinchCh:
-			cols, rows, err := term.GetSize(int(os.Stdin.Fd()))
+			cols, rows, err := terminalSize()
 			if err == nil {
 				_, _ = client.Resize(ctx, &pb.ResizeRequest{
 					ProjectId: projectID,

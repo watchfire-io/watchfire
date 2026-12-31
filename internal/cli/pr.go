@@ -3,13 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	pb "github.com/watchfire-io/watchfire/proto"
 )
@@ -158,7 +156,7 @@ func runPRFix(cmd *cobra.Command, args []string) error {
 		Agent:      prFixAgent,
 		Sandbox:    sessionSandbox(),
 	}
-	if cols, rows, sizeErr := term.GetSize(int(os.Stdin.Fd())); sizeErr == nil {
+	if cols, rows, sizeErr := terminalSize(); sizeErr == nil {
 		req.Rows, req.Cols = int32(rows), int32(cols)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

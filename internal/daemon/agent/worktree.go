@@ -73,7 +73,17 @@ func MergeWorktree(projectPath string, taskNumber int) (bool, error) {
 // MergeBranch merges branchName into the branch checked out at projectPath
 // using --no-ff, after committing anything left uncommitted in worktreePath.
 // Same return contract as MergeWorktree.
+//
+// The user may be working in that checkout. Git refuses a merge that would
+// touch a file they are editing and leaves other edits alone, so nothing here
+// may reset or clean it.
 func MergeBranch(projectPath, branchName, worktreePath string) (bool, error) {
+
+	// A merge the user has open is theirs to conclude: ours would fail, and
+	// cleaning up after it would abort theirs.
+	if gitRun(projectPath, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") == nil {
+		return false, fmt.Errorf("the project checkout has a merge in progress")
+	}
 
 	// Safety net: some agents (notably Codex) sometimes mark a task done
 	// without running `git commit`. Stage and commit any uncommitted work
@@ -123,24 +133,16 @@ func MergeBranch(projectPath, branchName, worktreePath string) (bool, error) {
 		fmt.Sprintf("Merge %s", branchName))
 	merge.Dir = projectPath
 	if output, err := merge.CombinedOutput(); err != nil {
-		// Abort the failed merge to restore a clean working directory
-		abortCmd := exec.Command("git", "merge", "--abort")
-		abortCmd.Dir = projectPath
-		if abortOut, abortErr := abortCmd.CombinedOutput(); abortErr != nil {
-			log.Printf("[merge] Warning: git merge --abort failed: %s", strings.TrimSpace(string(abortOut)))
-		} else {
-			log.Printf("[merge] Aborted failed merge — working directory restored")
+		// Take back a merge that stopped halfway. One that git refused to
+		// start, to protect uncommitted edits, left nothing to take back.
+		if gitRun(projectPath, "rev-parse", "--verify", "--quiet", "MERGE_HEAD") == nil {
+			if abortOut, abortErr := gitCombined(projectPath, "merge", "--abort"); abortErr != nil {
+				log.Printf("[merge] Warning: git merge --abort failed: %s", abortOut)
+			} else {
+				log.Printf("[merge] Aborted failed merge — working directory restored")
+			}
 		}
 		return false, fmt.Errorf("merge failed: %s: %w", strings.TrimSpace(string(output)), err)
-	}
-
-	// Force-refresh working directory to match the merged state.
-	// This ensures the project root's files reflect the merge even if
-	// git's working tree cache is stale.
-	reset := exec.Command("git", "reset", "--hard", "HEAD")
-	reset.Dir = projectPath
-	if output, err := reset.CombinedOutput(); err != nil {
-		log.Printf("[merge] Warning: git reset --hard failed after merge: %s", strings.TrimSpace(string(output)))
 	}
 
 	// Verify merge landed

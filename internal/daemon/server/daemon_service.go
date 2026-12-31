@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"os"
 	"time"
 
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -68,8 +67,7 @@ func (s *daemonService) Ping(_ context.Context, _ *emptypb.Empty) (*emptypb.Empt
 func (s *daemonService) Shutdown(_ context.Context, _ *emptypb.Empty) (*emptypb.Empty, error) {
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		p, _ := os.FindProcess(os.Getpid())
-		_ = p.Signal(os.Interrupt)
+		s.server.requestStop()
 	}()
 	return &emptypb.Empty{}, nil
 }

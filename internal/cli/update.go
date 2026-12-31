@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/watchfire-io/watchfire/internal/config"
+	"github.com/watchfire-io/watchfire/internal/models"
 	"github.com/watchfire-io/watchfire/internal/updater"
 )
 
@@ -47,7 +49,7 @@ var updateCmd = &cobra.Command{
 		// Stop daemon if running
 		if daemonWasRunning && daemonInfo != nil {
 			fmt.Println("Stopping daemon...")
-			if stopErr := stopDaemonForUpdate(daemonInfo.PID); stopErr != nil {
+			if stopErr := stopDaemonForUpdate(daemonInfo); stopErr != nil {
 				fmt.Printf("Warning: failed to stop daemon: %v\n", stopErr)
 			}
 		}
@@ -114,5 +116,17 @@ var updateCmd = &cobra.Command{
 	},
 }
 
-// stopDaemonForUpdate stops the daemon process.
-// Platform-specific implementation in update_unix.go (SIGTERM) and update_windows.go (Kill).
+// stopDaemonForUpdate stops the daemon, waiting as long as it may take to
+// finish a merge and stop its agents.
+func stopDaemonForUpdate(info *models.DaemonInfo) error {
+	if err := askDaemonToStop(info); err != nil {
+		return fmt.Errorf("ask the daemon to stop: %w", err)
+	}
+	for i := 0; i < 350; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if running, _, _ := config.IsDaemonRunning(); !running {
+			return nil
+		}
+	}
+	return fmt.Errorf("daemon did not stop in time")
+}

@@ -4,18 +4,38 @@ package cli
 
 import (
 	"context"
+	"time"
 
 	pb "github.com/watchfire-io/watchfire/proto"
 )
 
-// watchWindowResize is a no-op on Windows.
-// Windows terminals handle resize via the PTY library directly.
+// watchWindowResize sends resize requests when the window's size changes.
 func watchWindowResize(ctx context.Context, client pb.AgentServiceClient, projectID string) {
-	// Block until context is done so the goroutine doesn't exit immediately
-	<-ctx.Done()
+	watchSessionResize(ctx, client, projectID, "")
 }
 
-// watchSessionResize is a no-op on Windows, like watchWindowResize.
+// watchSessionResize is watchWindowResize for one session of a project. There
+// is no signal for a new size on Windows, so it looks now and then.
 func watchSessionResize(ctx context.Context, client pb.AgentServiceClient, projectID, sessionID string) {
-	<-ctx.Done()
+	lastCols, lastRows, _ := terminalSize()
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		cols, rows, err := terminalSize()
+		if err != nil || (cols == lastCols && rows == lastRows) {
+			continue
+		}
+		lastCols, lastRows = cols, rows
+		_, _ = client.Resize(ctx, &pb.ResizeRequest{
+			ProjectId: projectID,
+			SessionId: sessionID,
+			Rows:      int32(rows),
+			Cols:      int32(cols),
+		})
+	}
 }

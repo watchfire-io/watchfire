@@ -95,22 +95,23 @@ function findDaemonBinary(): string | null {
 
   // 1. Try PATH
   try {
-    const p = execSync('which watchfired', { encoding: 'utf-8' }).trim()
+    const find = process.platform === 'win32' ? 'where' : 'which'
+    const p = execSync(`${find} ${DAEMON_BINARY}`, { encoding: 'utf-8' }).trim().split(/\r?\n/)[0]
     if (p && existsSync(p)) return p
   } catch { /* not in PATH */ }
 
   // 2. Try relative to this executable (bundled in app or dev mode)
   const exePath = app.isPackaged
-    ? join(process.resourcesPath, 'watchfired')
-    : resolve(app.getAppPath(), '..', '..', 'build', 'watchfired')
+    ? join(process.resourcesPath, DAEMON_BINARY)
+    : resolve(app.getAppPath(), '..', '..', 'build', DAEMON_BINARY)
   if (existsSync(exePath)) return exePath
 
   // 3. Try ./build/watchfired from cwd
-  const buildPath = join(process.cwd(), 'build', 'watchfired')
+  const buildPath = join(process.cwd(), 'build', DAEMON_BINARY)
   if (existsSync(buildPath)) return buildPath
 
   // 4. Try ../build/watchfired (if cwd is gui/)
-  const parentBuild = resolve(process.cwd(), '..', 'build', 'watchfired')
+  const parentBuild = resolve(process.cwd(), '..', 'build', DAEMON_BINARY)
   if (existsSync(parentBuild)) return parentBuild
 
   // 5. /opt/homebrew/bin fallback (Apple Silicon Homebrew)

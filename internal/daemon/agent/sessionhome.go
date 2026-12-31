@@ -55,7 +55,7 @@ func cleanupSessionHome(projectID, backendName, sessionName string) {
 // edge case of another project sharing the same 30-char slug while one of
 // its sessions is mid-flight.
 func (m *Manager) CleanupProjectSessionHomes(projectName string) {
-	prefix := slugify(projectName, 30) + ":"
+	prefix := backend.SessionDirName(slugify(projectName, 30) + ":")
 
 	active := map[string]bool{}
 	m.mu.RLock()

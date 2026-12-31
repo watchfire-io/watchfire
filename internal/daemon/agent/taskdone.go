@@ -127,6 +127,9 @@ func resetGHFallbackWarnedForTest() { ghFallbackWarned = sync.Map{} }
 //  2. Silent merge — the existing v6.x flow: `git merge --no-ff` the task
 //     branch into the project's default branch, then remove the worktree.
 //
+// Neither happens to a task whose agent reported a failure (v12.1): its work
+// is kept and waits for the user, see parkGivenUp.
+//
 // Returns a TaskDoneResult — `Outcome == TaskDoneOK` means chain may
 // proceed; `TaskDoneMergeFailed` halts the run-all queue and surfaces the
 // merge error string in `Reason` so the manager can fire a TASK_FAILED
@@ -222,6 +225,9 @@ func handleTaskDoneWith(fns taskDoneFns, projectPath string, taskNumber int, wor
 		config.ProjectLogf(proj.ProjectID, "[merge] Task #%04d not done (status: %s), skipping merge", taskNumber, t.Status)
 		return TaskDoneResult{Outcome: TaskDoneOK}
 	}
+	if t.Success != nil && !*t.Success && t.FinishState == "" && parkGivenUp(fns, proj, t, projectPath) {
+		return TaskDoneResult{Outcome: TaskDoneOK}
+	}
 	// v11 — a configured finish action (task override or project setting)
 	// replaces the legacy auto_merge / auto-PR decision below. Projects that
 	// set neither never reach this branch and behave exactly as in v10.
@@ -249,6 +255,51 @@ func handleTaskDoneWith(fns taskDoneFns, projectPath string, taskNumber int, wor
 	}
 
 	return runSilentMerge(fns, proj, t, projectPath, taskNumber, codeStats)
+}
+
+// gaveUpReason says why work whose agent reported a failure is not finished.
+func gaveUpReason(t *models.Task) string {
+	reason := "the agent reported failure"
+	if t.FailureReason != "" {
+		reason += ": " + t.FailureReason
+	}
+	return reason
+}
+
+// parkGivenUp keeps the work of a task whose agent reported a failure for the
+// user, instead of merging or publishing it. It reports false when the normal
+// finish step may run: it leaves the decision to the user or keeps the branch
+// anyway, or there is no work to keep.
+func parkGivenUp(fns taskDoneFns, proj *models.Project, t *models.Task, projectPath string) bool {
+	switch models.ResolveFinishAction(proj, t) {
+	case "", models.FinishMerge, models.FinishPR, models.FinishPush:
+	default:
+		return false
+	}
+	ws := config.WorkspaceOf(projectPath, t)
+	// Committing in the middle of a merge would conclude it, markers and all.
+	if len(unmergedFiles(ws.Path)) > 0 {
+		_ = gitRun(ws.Path, "merge", "--abort")
+	}
+	autoCommitUncommittedChanges(ws.Path, ws.Branch)
+	if !branchExists(projectPath, ws.Branch) || !branchHasWork(projectPath, taskBaseRef(proj, t), ws.Branch) {
+		return false
+	}
+	if fns.ComputeCodeStats != nil {
+		recordCodeStats(fns, proj, t, projectPath, false, "", fns.ComputeCodeStats(projectPath, proj.ProjectID, t.TaskNumber))
+	}
+	reason := gaveUpReason(t)
+	if t.FailureReason == "" {
+		// Clients tell this from failed checks by a reason of its own.
+		t.FailureReason = "The agent gave no reason"
+	}
+	t.VerifyState, t.FinishState, t.FinishError = models.VerifyFailed, models.FinishStatePending, reason
+	t.UpdatedAt = time.Now().UTC()
+	if err := fns.SaveTask(projectPath, t); err != nil {
+		config.ProjectLogf(proj.ProjectID, "[finish] Failed to save task #%04d: %v", t.TaskNumber, err)
+	}
+	config.ProjectLogf(proj.ProjectID, "[finish] Task #%04d: %s — work kept on %s", t.TaskNumber, reason, ws.Branch)
+	return true
 }
 
 // tryAutoPR returns true when the auto-PR flow took ownership of the merge

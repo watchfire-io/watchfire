@@ -19,8 +19,8 @@ For all decisions, use architecture document as reference. If you need to do som
 
 ## Task-completion lifecycle (v7.0 Relay)
 
-When an agent finishes a task, the daemon picks one of two merge paths via the
-on-task-done hook (`internal/daemon/agent/taskdone.go:HandleTaskDone`):
+When an agent finishes a task successfully, the daemon picks one of two merge
+paths via the on-task-done hook (`internal/daemon/agent/taskdone.go:HandleTaskDone`):
 
 - **Silent merge (default).** `git merge --no-ff watchfire/<n>` lands the work
   on the project's default branch and the worktree is removed. This matches
@@ -32,6 +32,10 @@ on-task-done hook (`internal/daemon/agent/taskdone.go:HandleTaskDone`):
   with body rendered from the task metadata + v6.0 diff stats. The local
   merge is suppressed; the user reviews and merges in GitHub. The worktree
   is still cleaned up after PR creation.
+
+A task its agent reports as failed (`success: false`) takes neither path
+(v12.1): `parkGivenUp` keeps its branch and worktree for the user. No merge
+path may reset or clean the user's checkout.
 
 Auto-PR requires the `gh` CLI on PATH and `gh auth status` returning 0. If
 either fails, the daemon logs a single WARN per project lifetime and falls
@@ -51,7 +55,7 @@ Actions (v11)". Invariants for anyone touching this code:
   (`finish_action`, `branch_template`, `worktree_root`, `base_ref`) and has
   no session tasks must take the v10 code paths exactly: worktree
   `.watchfire/worktrees/<n>`, branch `watchfire/<n>`, the two merge paths
-  above. `internal/models/v11_compat_test.go` and
+  above, and failed work kept. `internal/models/v11_compat_test.go` and
   `TestE2ELegacyProjectBehavesLikeV10` hold this.
 - **The primary agent keeps the project ID as its key.** An agent RPC with no
   `session_id` must keep meaning "the project's one agent". Additional

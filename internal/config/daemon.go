@@ -2,7 +2,6 @@ package config
 
 import (
 	"os"
-	"syscall"
 
 	"github.com/watchfire-io/watchfire/internal/models"
 )
@@ -96,16 +95,7 @@ func IsDaemonRunning() (bool, *models.DaemonInfo, error) {
 		return false, nil, nil
 	}
 
-	// Check if process is alive using kill -0
-	process, err := os.FindProcess(info.PID)
-	if err != nil {
-		// On Unix, FindProcess always succeeds
-		return false, info, nil
-	}
-
-	// Send signal 0 to check if process exists
-	err = process.Signal(syscall.Signal(0))
-	if err != nil {
+	if !processAlive(info.PID) {
 		// Process doesn't exist, clean up stale file
 		_ = RemoveDaemonInfo()
 		return false, info, nil
